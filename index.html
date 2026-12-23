@@ -45,7 +45,7 @@ button { border: 0; cursor: pointer; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .is-hidden { display: none !important; }
 .mobile-only { display: none !important; }
-.app-shell { width: 100%; height: 100dvh; min-width: 320px; display: flex; flex-direction: column; overflow: hidden; background: var(--app-bg); }
+.app-shell { width: 100%; height: 100vh; height: 100dvh; min-width: 320px; display: flex; flex-direction: column; overflow: hidden; background: var(--app-bg); }
 .topbar { height: var(--header-height); min-height: var(--header-height); display: grid; grid-template-columns: minmax(190px,1fr) auto minmax(260px,1fr); align-items: center; gap: 12px; padding: 0 12px; background: #1c1d20; border-bottom: 1px solid #111214; z-index: 20; }
 .topbar-left, .topbar-right { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .topbar-right { justify-content: flex-end; }
@@ -250,7 +250,7 @@ body[data-mode="split"] .environment-button { display: none; }
 .drawer-title-row { min-height: 43px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid var(--line); }.drawer-title-row strong { font-size: 13px; font-weight: 600; }.drawer-object-label { color: #9299a1; font-size: 10px; }
 .drawer-tabs { height: 38px; display: flex; gap: 18px; padding: 0 14px; border-bottom: 1px solid var(--line-soft); }.drawer-tabs button { position: relative; background: transparent; color: #9299a1; font-size: 9px; font-weight: 700; letter-spacing: .08em; }.drawer-tabs button.is-active { color: #e5e7e9; }.drawer-tabs button.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #aebbc5; }
 .drawer-content, .mobile-inspector-content { flex: 1; overflow: auto; padding: 10px 8px; }.drawer-content .tree-row { min-height: 37px; font-size: 12px; }.drawer-content .tree-children { padding-left: 18px; }.mobile-inspector-content .component-heading { height: 42px; }.mobile-inspector-content .component-body { padding: 4px 12px 14px; }.mobile-inspector-content .vector-group { grid-template-columns: 66px minmax(0,1fr); margin: 8px 0 12px; }.mobile-inspector-content .vector-fields { gap: 5px; }.mobile-inspector-content .vector-fields input { height: 34px; font-size: 11px; }.mobile-inspector-content .property-row { min-height: 42px; }
-.mobile-bottom-sheet { position: fixed; z-index: 46; left: 0; right: 0; bottom: 0; max-height: 72dvh; min-height: 220px; display: flex; flex-direction: column; border: 1px solid #44474c; border-bottom: 0; border-radius: 12px 12px 0 0; background: #222428; box-shadow: 0 -12px 35px rgba(0,0,0,.35); transform: translateY(110%); transition: transform .22s ease; padding-bottom: env(safe-area-inset-bottom); }
+.mobile-bottom-sheet { position: fixed; z-index: 46; left: 0; right: 0; bottom: 0; max-height: 72vh; max-height: 72dvh; min-height: 220px; display: flex; flex-direction: column; border: 1px solid #44474c; border-bottom: 0; border-radius: 12px 12px 0 0; background: #222428; box-shadow: 0 -12px 35px rgba(0,0,0,.35); transform: translateY(110%); transition: transform .22s ease; padding-bottom: env(safe-area-inset-bottom); }
 .mobile-bottom-sheet[aria-hidden="false"] { transform: translateY(0); }
 .sheet-handle-button { position: absolute; inset: 0 auto 0 0; width: 100%; display: grid; place-items: center; background: transparent; }.mobile-bottom-sheet .sheet-handle-row { height: 38px; min-height: 38px; border-bottom: 1px solid var(--line-soft); }.mobile-bottom-sheet .sheet-handle-row strong { position: absolute; left: 14px; font-size: 12px; pointer-events: none; }.mobile-bottom-sheet .close-overlay { z-index: 2; }
 .sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }.mobile-asset-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }.mobile-asset-grid button { min-width: 0; display: flex; flex-direction: column; gap: 6px; background: transparent; color: #bec3c8; font-size: 10px; }.mobile-asset-grid .asset-thumb { width: 100%; height: 72px; }
@@ -572,14 +572,21 @@ body[data-mode="split"] .environment-button { display: none; }
     if (!codeInput || !codeHighlight || !lineNumbers) return;
     const source = codeInput.value;
     const tokenPattern = /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@[a-zA-Z_][\w]*|\b\d+(?:\.\d+)?\b|\b(?:class|extends|private|public|const|let|new|return|this|number|void)\b|\b(?:Component|Vector3|Input|Rigidbody)\b)/g;
-    const highlighted = source.replace(tokenPattern, token => {
-      const type = token.startsWith('//') ? 'comment'
-        : token.startsWith('@') ? 'decorator'
-        : token.startsWith('"') || token.startsWith("'") ? 'string'
+    let highlighted = '';
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenPattern.exec(source)) !== null) {
+      const token = match[0];
+      const type = token.indexOf('//') === 0 ? 'comment'
+        : token.charAt(0) === '@' ? 'decorator'
+        : token.charAt(0) === '"' || token.charAt(0) === "'" ? 'string'
         : /^\d/.test(token) ? 'number'
         : /^(Component|Vector3|Input|Rigidbody)$/.test(token) ? 'type' : 'kw';
-      return `<span class="${type}">${escapeHtml(token)}</span>`;
-    });
+      highlighted += escapeHtml(source.slice(lastIndex, match.index));
+      highlighted += '<span class="' + type + '">' + escapeHtml(token) + '</span>';
+      lastIndex = match.index + token.length;
+    }
+    highlighted += escapeHtml(source.slice(lastIndex));
     codeHighlight.innerHTML = highlighted + (source.endsWith('\n') ? ' ' : '');
     const count = Math.max(1, source.split('\n').length);
     lineNumbers.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
@@ -590,6 +597,7 @@ body[data-mode="split"] .environment-button { display: none; }
     if (!['code', 'scene', 'split'].includes(mode)) return;
     if (window.matchMedia('(max-width: 1023px)').matches && mode === 'split') mode = 'code';
     body.dataset.mode = mode;
+    if (mode !== 'code' && codeInput && document.activeElement === codeInput) codeInput.blur();
     modeButtons.forEach(button => {
       const active = button.dataset.modeButton === mode;
       button.classList.toggle('is-active', active);
@@ -633,8 +641,10 @@ body[data-mode="split"] .environment-button { display: none; }
     body.classList.remove('sheet-open');
   }
 
-  document.getElementById('openHierarchy')?.addEventListener('click', () => openDrawer('left'));
-  document.getElementById('mobileMore')?.addEventListener('click', () => openDrawer('right'));
+  const openHierarchyButton = document.getElementById('openHierarchy');
+  if (openHierarchyButton) openHierarchyButton.addEventListener('click', () => openDrawer('left'));
+  const mobileMoreButton = document.getElementById('mobileMore');
+  if (mobileMoreButton) mobileMoreButton.addEventListener('click', () => openDrawer('right'));
   document.querySelectorAll('[data-open-drawer]').forEach(button => button.addEventListener('click', () => openDrawer(button.dataset.openDrawer)));
   document.querySelectorAll('[data-open-sheet]').forEach(button => button.addEventListener('click', () => openSheet(button.dataset.openSheet)));
   backdrop.addEventListener('click', closeOverlay);
@@ -668,18 +678,20 @@ body[data-mode="split"] .environment-button { display: none; }
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
     if (running) setMode('scene');
   });
-  document.getElementById('pauseButton')?.addEventListener('click', event => {
+  const pauseButton = document.getElementById('pauseButton');
+  if (pauseButton) pauseButton.addEventListener('click', event => {
     if (!running) return;
     event.currentTarget.classList.toggle('is-active');
     event.currentTarget.setAttribute('aria-pressed', String(event.currentTarget.classList.contains('is-active')));
   });
-  document.getElementById('stopButton')?.addEventListener('click', () => {
+  const stopButton = document.getElementById('stopButton');
+  if (stopButton) stopButton.addEventListener('click', () => {
     running = false;
     playButton.classList.remove('is-running');
     playButton.setAttribute('aria-label', 'Play');
     playButton.title = 'Play';
     playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
-    document.getElementById('pauseButton')?.classList.remove('is-active');
+    if (pauseButton) pauseButton.classList.remove('is-active');
   });
 
   document.querySelectorAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
@@ -699,13 +711,16 @@ body[data-mode="split"] .environment-button { display: none; }
     if (chevron) chevron.textContent = section.classList.contains('collapsed') ? '›' : '⌄';
   }));
   document.querySelectorAll('.tree-row').forEach(button => button.addEventListener('click', () => {
-    const siblings = button.parentElement?.querySelectorAll(':scope > .tree-row');
-    siblings?.forEach(item => item.classList.toggle('is-selected', item === button));
+    const parent = button.parentElement;
+    if (!parent) return;
+    const siblings = parent.querySelectorAll(':scope > .tree-row');
+    siblings.forEach(item => item.classList.toggle('is-selected', item === button));
   }));
 
   if (codeInput) {
     codeInput.addEventListener('input', highlightCode);
-    document.getElementById('codeEditor')?.addEventListener('scroll', event => {
+      const codeEditor = document.getElementById('codeEditor');
+    if (codeEditor) codeEditor.addEventListener('scroll', event => {
       lineNumbers.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
     });
     codeInput.addEventListener('focus', () => body.classList.add('code-focused'));
@@ -717,24 +732,31 @@ body[data-mode="split"] .environment-button { display: none; }
     if (!codeInput) return;
     const start = codeInput.selectionStart;
     const end = codeInput.selectionEnd;
-    const insertion = button.dataset.insert.replaceAll('&quot;', '"');
+    const insertion = button.dataset.insert.replace(/&quot;/g, '"');
     codeInput.setRangeText(insertion, start, end, 'end');
     codeInput.focus();
     highlightCode();
   }));
 
-  document.querySelector('.tab-close')?.addEventListener('click', () => {
-    document.querySelector('.document-tab')?.classList.add('is-closed');
+  const tabCloseButton = document.querySelector('.tab-close');
+  if (tabCloseButton) tabCloseButton.addEventListener('click', () => {
+    const documentTab = document.querySelector('.document-tab');
+    if (documentTab) documentTab.classList.add('is-closed');
   });
-  document.getElementById('snapToggle')?.addEventListener('click', event => event.currentTarget.classList.toggle('is-active'));
-  document.getElementById('spaceToggle')?.addEventListener('click', event => {
+  const snapToggle = document.getElementById('snapToggle');
+  if (snapToggle) snapToggle.addEventListener('click', event => event.currentTarget.classList.toggle('is-active'));
+  const spaceToggle = document.getElementById('spaceToggle');
+  if (spaceToggle) spaceToggle.addEventListener('click', event => {
     event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'World' ? 'Local ' : 'World ';
   });
 
-  window.matchMedia('(max-width: 1023px)').addEventListener?.('change', () => {
+  const mobileQuery = window.matchMedia('(max-width: 1023px)');
+  const handleBreakpointChange = () => {
     closeOverlay();
     if (body.dataset.mode === 'split') setMode('code');
-  });
+  };
+  if (mobileQuery.addEventListener) mobileQuery.addEventListener('change', handleBreakpointChange);
+  else if (mobileQuery.addListener) mobileQuery.addListener(handleBreakpointChange);
   setMode('code');
 })();
 
