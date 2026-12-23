@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1c1f">
+  <meta name="description" content="A responsive browser-based 3D game development workspace.">
+  <title>Web IDE — Workspace</title>
+  <style>
+:root {
+  color-scheme: dark;
+  --app-bg: #191a1d;
+  --panel: #202124;
+  --panel-raised: #25272b;
+  --panel-hover: #2d3035;
+  --panel-active: #34383d;
+  --line: #34363a;
+  --line-soft: #2b2d31;
+  --text: #e1e3e6;
+  --text-2: #b4b8be;
+  --muted: #858b93;
+  --muted-2: #666d76;
+  --accent: #aebbc5;
+  --green: #6da58a;
+  --green-soft: rgba(109,165,138,.15);
+  --amber: #b89c6d;
+  --red: #c17d7d;
+  --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --ui: Inter, "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --header-height: 46px;
+  --dock-height: 168px;
+  font-family: var(--ui);
+  font-size: 12px;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--app-bg); color: var(--text); }
+body { min-width: 320px; }
+button, input, select, textarea { font: inherit; }
+button { color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 1px solid #aebbc5; outline-offset: 1px; }
+button { border: 0; cursor: pointer; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.is-hidden { display: none !important; }
+.mobile-only { display: none !important; }
+.app-shell { width: 100%; height: 100dvh; min-width: 320px; display: flex; flex-direction: column; overflow: hidden; background: var(--app-bg); }
+.topbar { height: var(--header-height); min-height: var(--header-height); display: grid; grid-template-columns: minmax(190px,1fr) auto minmax(260px,1fr); align-items: center; gap: 12px; padding: 0 12px; background: #1c1d20; border-bottom: 1px solid #111214; z-index: 20; }
+.topbar-left, .topbar-right { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.topbar-right { justify-content: flex-end; }
+.project-name { color: #dfe2e5; font-size: 12px; font-weight: 550; white-space: nowrap; }
+.project-status { width: 6px; height: 6px; border-radius: 50%; background: #729985; margin-left: 1px; }
+.topbar-divider { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.icon-button, .subtle-icon { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; background: transparent; color: var(--muted); border-radius: 4px; flex: 0 0 auto; }
+.icon-button:hover, .subtle-icon:hover { background: var(--panel-hover); color: var(--text); }
+.icon-button svg { width: 16px; height: 16px; }
+.subtle-icon { width: 24px; height: 24px; font-size: 16px; }
+.subtle-icon svg { width: 15px; height: 15px; }
+.mode-switch { height: 30px; padding: 2px; display: flex; align-items: center; gap: 2px; border: 1px solid #34363a; border-radius: 5px; background: #17181b; }
+.mode-button { min-width: 64px; height: 24px; padding: 0 12px; border-radius: 3px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .055em; }
+.mode-button:hover { color: var(--text-2); }
+.mode-button.is-active { color: #e6e8eb; background: #373a3f; box-shadow: inset 0 0 0 1px rgba(255,255,255,.035); }
+.quality-control { display: flex; align-items: center; gap: 7px; padding-right: 8px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.quality-control select { border: 0; outline: 0; background: transparent; color: var(--text-2); font-size: 11px; padding: 3px 14px 3px 2px; }
+.quality-control option { background: #24262a; }
+.metrics { display: flex; align-items: center; gap: 11px; color: #b7bbc1; font: 10px var(--mono); white-space: nowrap; }
+.metrics b { color: var(--muted); font-size: 9px; font-weight: 500; margin-right: 3px; }
+.transport-controls { display: flex; align-items: center; gap: 4px; }
+.transport-button { width: 27px; height: 27px; display: inline-grid; place-items: center; border: 1px solid #3a3d42; border-radius: 4px; background: #25272b; color: #9da4ab; }
+.transport-button:hover { background: #303338; color: #e0e3e6; }
+.transport-button svg { width: 13px; height: 13px; }
+.transport-button.is-active { color: #d0b17b; border-color: rgba(184,156,109,.4); background: rgba(184,156,109,.12); }
+.run-button { height: 28px; min-width: 62px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid rgba(109,165,138,.34); border-radius: 4px; background: rgba(109,165,138,.13); color: #9dc4ad; font-size: 11px; font-weight: 650; }
+.run-button:hover { background: rgba(109,165,138,.22); }
+.run-button svg { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.run-button.is-running { background: rgba(184,156,109,.14); color: #d4b781; border-color: rgba(184,156,109,.35); }
+.run-button.is-running svg { fill: none; stroke: currentColor; }
+.editor-layout { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(208px,240px) minmax(320px,1fr) minmax(230px,290px); gap: 1px; background: #111214; overflow: hidden; }
+.panel { min-width: 0; min-height: 0; background: var(--panel); }
+.left-sidebar, .right-sidebar { display: flex; flex-direction: column; overflow: hidden; }
+.panel-heading { height: 38px; min-height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line-soft); }
+.panel-tabs { height: 100%; display: flex; align-items: stretch; gap: 14px; min-width: 0; }
+.panel-tab { position: relative; padding: 0 1px; background: transparent; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .08em; white-space: nowrap; }
+.panel-tab.is-active { color: #e0e3e6; }
+.panel-tab.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #aebbc5; }
+.left-tab-content, .inspector-content { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #42464b transparent; }
+.section-label { min-height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 13px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .09em; }
+.tree-list { padding: 2px 6px 8px; }
+.tree-row { width: 100%; min-height: 27px; padding: 0 7px; display: flex; align-items: center; gap: 8px; border-radius: 3px; background: transparent; color: var(--text-2); text-align: left; font-size: 11px; white-space: nowrap; }
+.tree-row:hover { background: #2b2d31; }
+.tree-row.is-selected { background: #34383d; color: #eceef0; }
+.tree-row svg { width: 14px; height: 14px; color: #9299a1; flex: 0 0 auto; }
+.tree-row .chevron { width: 12px; height: 12px; margin-left: auto; color: #737a83; }
+.tree-children { padding-left: 17px; }
+.file-row { gap: 7px; }
+.file-type { width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 3px; font: 8px var(--mono); flex: 0 0 auto; }
+.file-type.ts { background: rgba(107,139,166,.16); color: #9cb8d0; }
+.file-row.is-current { color: #e5e8eb; }
+.asset-browser { margin-top: 12px; border-top: 1px solid var(--line-soft); }
+.asset-grid { padding: 4px 10px 12px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.asset-tile { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 5px; background: transparent; color: var(--text-2); text-align: left; font-size: 10px; }
+.asset-tile:hover { color: var(--text); }
+.asset-thumb { height: 54px; min-height: 54px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.06); border-radius: 3px; overflow: hidden; }
+.material-thumb { background: radial-gradient(circle at 35% 30%, #c5bba5, #807969 42%, #3c4242 78%); }
+.mesh-thumb { background: linear-gradient(145deg,#353c40,#22272b); }
+.mesh-thumb svg, .audio-thumb svg { width: 34px; height: 34px; stroke: #a2adb0; stroke-width: 1; }
+.texture-thumb { background: repeating-linear-gradient(135deg,#777a73 0 4px,#686d68 4px 8px,#8a8b7e 8px 12px); }
+.audio-thumb { background: linear-gradient(140deg,#33333a,#23272b); }
+.audio-thumb svg { stroke: #9caaa8; }
+.object-dot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; margin: 0 3px; background: #84949b; flex: 0 0 auto; }
+.object-dot.sun-dot { border-radius: 50%; background: #c5ad7f; }
+.object-dot.camera-dot { background: #8aa4b2; }
+.object-dot.mesh-dot { background: #91a18e; }
+.center-workspace { min-width: 0; min-height: 0; display: flex; overflow: hidden; background: #1a1b1e; }
+.workspace-view { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+body[data-mode="code"] .scene-view, body[data-mode="scene"] .code-view { display: none; }
+body[data-mode="split"] .center-workspace { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1px; background: #111214; }
+body[data-mode="split"] .workspace-view { display: flex; }
+body[data-mode="split"] .scene-toolbar { flex-wrap: wrap; }
+body[data-mode="split"] .environment-button { display: none; }
+.document-tabs { height: 36px; min-height: 36px; display: flex; align-items: stretch; border-bottom: 1px solid var(--line-soft); background: #222428; }
+.document-tab { min-width: 0; max-width: 220px; padding: 0 10px; display: flex; align-items: center; gap: 7px; border-right: 1px solid var(--line-soft); border-top: 1px solid transparent; color: var(--text-2); font-size: 10px; white-space: nowrap; }
+.document-tab.is-active { background: #1a1b1e; color: #e4e6e8; border-top-color: #aebbc5; }
+.document-tab .file-type { width: 16px; height: 16px; font-size: 7px; }
+.unsaved-dot { width: 6px; height: 6px; border-radius: 50%; background: #b9a277; margin-left: 3px; }
+.tab-close { margin-left: 3px; background: none; color: var(--muted); font-size: 15px; line-height: 1; }
+.new-tab { width: 30px; background: transparent; color: var(--muted); font-size: 17px; }
+.new-tab:hover { color: var(--text); }
+.document-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; padding-right: 6px; }
+.editor-toolbar { height: 32px; min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 13px; border-bottom: 1px solid var(--line-soft); background: #1e2023; }
+.breadcrumbs, .editor-tools { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.breadcrumbs svg { width: 11px; height: 11px; }
+.breadcrumbs strong { color: #cbd0d5; font-weight: 500; }
+.editor-tools { gap: 12px; font: 9px var(--mono); color: #777e87; }
+.language-status { color: #a3abb3; }
+.editor-separator { height: 13px; width: 1px; background: var(--line); }
+.code-editor { position: relative; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: 47px minmax(0,1fr); align-content: start; background: #1a1b1e; scrollbar-width: thin; scrollbar-color: #42464b transparent; }
+.line-numbers { position: sticky; top: 0; left: 0; align-self: start; z-index: 2; padding: 18px 10px 24px 0; background: #1a1b1e; color: #646b73; font: 11px/21px var(--mono); text-align: right; user-select: none; }
+.code-highlight, #codeInput { grid-column: 2; grid-row: 1; margin: 0; width: 100%; min-width: 680px; min-height: 100%; padding: 18px 20px 28px 0; border: 0; background: transparent; font: 11px/21px var(--mono); tab-size: 2; white-space: pre; }
+.code-highlight { position: relative; pointer-events: none; color: #c8cdd2; overflow: visible; }
+#codeInput { position: relative; resize: none; color: transparent; caret-color: #f1f3f4; outline: 0; overflow: hidden; z-index: 1; -webkit-text-fill-color: transparent; }
+#codeInput::selection { background: rgba(140,158,174,.35); }
+.code-highlight .kw { color: #b5c2ce; }
+.code-highlight .type { color: #c7b795; }
+.code-highlight .decorator { color: #b49b79; }
+.code-highlight .string { color: #99b49f; }
+.code-highlight .number { color: #c5a985; }
+.code-highlight .comment { color: #707a76; font-style: italic; }
+.statusbar { height: 23px; min-height: 23px; display: flex; align-items: center; gap: 15px; padding: 0 10px; background: #24262a; border-top: 1px solid #303237; color: #89919a; font: 9px var(--mono); }
+.statusbar span:first-child { margin-right: auto; }
+.status-dot { width: 6px; height: 6px; display: inline-block; margin-right: 5px; border-radius: 50%; background: #79a58c; }
+.scene-toolbar { height: 39px; min-height: 39px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #222428; border-bottom: 1px solid var(--line-soft); }
+.tool-group { display: flex; align-items: center; gap: 2px; padding: 2px; background: #1a1b1e; border: 1px solid #32353a; border-radius: 4px; }
+.tool-button { width: 28px; height: 27px; display: grid; place-items: center; border-radius: 3px; background: transparent; color: #9299a1; }
+.tool-button svg { width: 15px; height: 15px; }
+.tool-button:hover { background: #303339; color: var(--text); }
+.tool-button.is-active { background: #41464c; color: #e0e4e7; }
+.toolbar-divider { width: 1px; height: 20px; background: var(--line); }
+.tool-select { height: 27px; display: inline-flex; align-items: center; gap: 8px; padding: 0 7px; background: transparent; color: #b1b6bd; font-size: 10px; }
+.tool-select svg { width: 12px; height: 12px; color: var(--muted); }
+.tool-button.compact { width: 27px; }
+.scene-toolbar-spacer { flex: 1; }
+.viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #6a7d82; isolation: isolate; touch-action: pan-y; }
+.environment-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.viewport-vignette { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg,rgba(11,17,20,.23),transparent 23%,transparent 68%,rgba(8,12,13,.35)); }
+.viewport-info { position: absolute; left: 13px; top: 12px; display: flex; align-items: center; gap: 7px; color: rgba(245,246,241,.78); font-size: 9px; text-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.viewport-scene-name { color: #fff; font-weight: 600; }
+.viewport-separator { color: rgba(255,255,255,.48); }
+.viewport-info-spacer { width: clamp(10px,12vw,100px); }
+.camera-label { letter-spacing: .08em; font-size: 8px; }
+.axis-gizmo { position: absolute; top: 12px; right: 15px; width: 54px; height: 54px; border: 1px solid rgba(255,255,255,.3); border-radius: 50%; background: rgba(18,25,26,.22); color: #f2f3ed; font: 9px var(--mono); }
+.axis-gizmo::before, .axis-gizmo::after { content: ""; position: absolute; left: 50%; top: 50%; background: rgba(255,255,255,.62); transform: translate(-50%,-50%); }
+.axis-gizmo::before { width: 1px; height: 38px; }
+.axis-gizmo::after { height: 1px; width: 38px; }
+.axis-gizmo span { position: absolute; z-index: 1; text-shadow: 0 1px 2px #111; }
+.axis-y { top: 2px; left: 23px; color: #d9c49d; }.axis-x { right: 3px; top: 23px; color: #c68f83; }.axis-z { left: 4px; top: 23px; color: #9eb7a6; }
+.axis-gizmo i { position: absolute; z-index: 2; width: 6px; height: 6px; border-radius: 50%; background: #e5e8e3; top: 24px; left: 24px; }
+.transform-gizmo { position: absolute; left: 54%; top: 58%; width: 96px; height: 96px; opacity: .82; }
+.transform-gizmo::before, .transform-gizmo::after { content: ""; position: absolute; left: 47px; top: 13px; width: 2px; height: 76px; background: #c5b88d; transform-origin: bottom; }
+.transform-gizmo::after { background: #a8b8ad; transform: rotate(90deg); }
+.gizmo-y { position: absolute; left: 46px; top: 3px; width: 3px; height: 54px; background: #d4bd81; }
+.gizmo-x { position: absolute; left: 47px; top: 54px; height: 3px; width: 57px; background: #d18d7e; }
+.gizmo-center { position: absolute; left: 41px; top: 48px; width: 13px; height: 13px; border: 2px solid #e6e6df; border-radius: 50%; background: #303a3b; }
+.viewport-bottom-left, .viewport-bottom-right { position: absolute; bottom: 12px; display: flex; align-items: center; gap: 10px; color: rgba(245,247,242,.75); font: 9px var(--mono); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.viewport-bottom-left { left: 13px; }.viewport-bottom-right { right: 13px; font-size: 8px; letter-spacing: .04em; }
+.coord-label { padding: 3px 5px; border-radius: 2px; background: rgba(20,27,27,.3); }
+.scene-status { height: 23px; min-height: 23px; padding: 0 10px; display: flex; align-items: center; gap: 15px; background: #222428; border-top: 1px solid #303237; color: #848c95; font: 9px var(--mono); }
+.scene-status span:first-child { margin-right: auto; }
+.scene-status .status-dot { background: #88a8a0; }
+.right-sidebar { border-left: 0; }
+.object-header { min-height: 60px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line-soft); }
+.object-icon { width: 31px; height: 31px; border: 1px solid #46433a; border-radius: 4px; display: grid; place-items: center; background: #39362e; color: #c7b183; }
+.object-icon svg { width: 18px; height: 18px; }
+.object-header div:nth-child(2) { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.object-header strong { color: #e1e4e7; font-size: 11px; font-weight: 600; }
+.object-header span { color: var(--muted); font-size: 9px; }
+.object-header .subtle-icon { margin-left: auto; }
+.component-section { border-bottom: 1px solid var(--line-soft); }
+.component-heading { width: 100%; height: 35px; display: flex; align-items: center; gap: 8px; padding: 0 11px; background: transparent; text-align: left; color: #d5d9dc; }
+.component-heading:hover { background: rgba(255,255,255,.025); }
+.component-heading strong { font-size: 10px; font-weight: 600; }
+.component-chevron { width: 10px; color: #878f97; font-size: 15px; line-height: 1; }
+.component-symbol { width: 17px; color: #9ca6ae; font-size: 14px; text-align: center; }
+.transform-symbol { color: #a5b6bf; }.light-symbol { color: #c0a979; }
+.component-menu { margin-left: auto; color: #7b838c; letter-spacing: 2px; font-size: 13px; }
+.component-body { padding: 0 11px 10px 12px; }
+.vector-group { display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 8px; align-items: center; margin: 4px 0 7px; }
+.vector-group > label, .property-row > label { color: #9299a1; font-size: 10px; }
+.vector-fields { min-width: 0; display: grid; grid-template-columns: 11px minmax(0,1fr) 11px minmax(0,1fr) 11px minmax(0,1fr); align-items: center; gap: 3px; }
+.axis-label { font: 8px var(--mono); text-align: center; }.x-label { color: #c58c80; }.y-label { color: #a9c49e; }.z-label { color: #9ab5c5; }
+.vector-fields input, .value-input { min-width: 0; width: 100%; height: 25px; padding: 0 5px; border: 1px solid #3a3d42; border-radius: 3px; outline: 0; background: #1b1d20; color: #cbd0d4; font: 9px var(--mono); text-align: right; }
+.vector-fields input:focus, .value-input:focus { border-color: #87949d; }
+.property-row { min-height: 31px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.color-field { min-width: 104px; height: 24px; padding: 0 6px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid #3a3d42; border-radius: 3px; background: #1b1d20; color: #bcc2c8; font: 9px var(--mono); }
+.color-field i { width: 15px; height: 15px; border-radius: 2px; background: #fff1d6; }
+.slider-field { flex: 1; display: flex; align-items: center; gap: 8px; color: #c3c8cd; font: 9px var(--mono); }
+.fake-slider { flex: 1; height: 3px; border-radius: 3px; background: #41454a; overflow: hidden; }.fake-slider i { height: 100%; display: block; background: #9ba9b2; }
+.toggle { width: 28px; height: 16px; padding: 2px; border-radius: 10px; background: #494d52; }
+.toggle i { width: 12px; height: 12px; display: block; border-radius: 50%; background: #c4c8cc; transition: transform .16s ease; }
+.toggle.is-on { background: #647e70; }.toggle.is-on i { transform: translateX(12px); background: #e0e8e2; }
+.component-section.collapsed .component-heading { height: 36px; }
+.add-component { width: calc(100% - 22px); height: 29px; margin: 11px; border: 1px dashed #4a4e53; border-radius: 3px; background: transparent; color: #b3bac1; font-size: 10px; }
+.add-component:hover { background: #2b2e32; }.add-component span { margin-right: 5px; font-size: 14px; }
+.environment-heading { display: flex; flex-direction: column; gap: 4px; padding: 15px 13px 13px; border-bottom: 1px solid var(--line-soft); }
+.environment-heading strong { font-size: 12px; }.environment-heading span { color: var(--muted); font-size: 9px; }
+.bottom-dock { height: var(--dock-height); min-height: var(--dock-height); display: flex; flex-direction: column; border-top: 1px solid #101113; }
+.dock-header { height: 34px; min-height: 34px; display: flex; align-items: stretch; justify-content: space-between; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line-soft); background: #202124; }
+.dock-tabs { display: flex; align-items: stretch; gap: 16px; }
+.dock-tab { position: relative; padding: 0 1px; background: transparent; color: #858c94; font-size: 9px; letter-spacing: .07em; font-weight: 700; }
+.dock-tab.is-active { color: #e0e3e6; }.dock-tab.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #aebbc5; }
+.count-pill { padding: 1px 4px; border-radius: 8px; background: #303338; color: #a8afb6; font: 8px var(--mono); }
+.dock-actions { display: flex; align-items: center; gap: 7px; }
+.console-filter { height: 23px; width: 140px; padding: 0 6px; display: flex; align-items: center; gap: 5px; border: 1px solid #393c41; border-radius: 3px; background: #1a1b1e; color: #7e8790; }
+.console-filter svg { width: 12px; height: 12px; }.console-filter input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 9px; }
+.dock-content { flex: 1; min-height: 0; overflow: auto; background: #1b1c1f; }
+.empty-console { display: flex; align-items: center; gap: 9px; padding: 16px 14px; color: #838b93; font: 10px var(--mono); }
+.console-prompt { color: #8ca89a; font-size: 14px; }
+.profiler-summary { display: flex; align-items: center; gap: 26px; padding: 13px 15px 7px; color: #8f969d; font-size: 10px; }.profiler-summary b { margin-left: 5px; color: #d2d7db; font: 10px var(--mono); font-weight: 500; }
+.profiler-track { height: 34px; margin: 0 15px; display: flex; align-items: end; gap: 3px; }.profiler-track i { flex: 1; height: 24%; background: #697e73; border-radius: 2px 2px 0 0; }.profiler-track i:nth-child(2){height:43%}.profiler-track i:nth-child(3){height:30%}.profiler-track i:nth-child(4){height:74%}.profiler-track i:nth-child(5){height:52%}.profiler-track i:nth-child(6){height:34%}
+.mobile-bottom-bar, .mobile-symbolbar { display: none; }
+.modal-backdrop[hidden] { display: none; }
+.modal-backdrop { position: fixed; inset: var(--header-height) 0 0; z-index: 40; background: rgba(5,7,9,.56); }
+.mobile-drawer { position: fixed; z-index: 45; top: var(--header-height); bottom: 0; width: min(88vw,360px); display: flex; flex-direction: column; overflow: hidden; background: #222428; border: 1px solid #3a3d42; box-shadow: 0 10px 36px rgba(0,0,0,.35); transition: transform .2s ease; }
+.mobile-drawer[aria-hidden="true"] { display: none; }
+.left-drawer { left: 0; border-left: 0; }.right-drawer { right: 0; border-right: 0; }
+.sheet-handle-row { height: 25px; min-height: 25px; display: flex; align-items: center; justify-content: center; position: relative; }
+.sheet-handle { display: block; width: 34px; height: 4px; border-radius: 5px; background: #636a71; }
+.sheet-handle-row .close-overlay { position: absolute; right: 8px; top: 1px; color: #aab0b7; font-size: 18px; }
+.drawer-title-row { min-height: 43px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid var(--line); }.drawer-title-row strong { font-size: 13px; font-weight: 600; }.drawer-object-label { color: #9299a1; font-size: 10px; }
+.drawer-tabs { height: 38px; display: flex; gap: 18px; padding: 0 14px; border-bottom: 1px solid var(--line-soft); }.drawer-tabs button { position: relative; background: transparent; color: #9299a1; font-size: 9px; font-weight: 700; letter-spacing: .08em; }.drawer-tabs button.is-active { color: #e5e7e9; }.drawer-tabs button.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #aebbc5; }
+.drawer-content, .mobile-inspector-content { flex: 1; overflow: auto; padding: 10px 8px; }.drawer-content .tree-row { min-height: 37px; font-size: 12px; }.drawer-content .tree-children { padding-left: 18px; }.mobile-inspector-content .component-heading { height: 42px; }.mobile-inspector-content .component-body { padding: 4px 12px 14px; }.mobile-inspector-content .vector-group { grid-template-columns: 66px minmax(0,1fr); margin: 8px 0 12px; }.mobile-inspector-content .vector-fields { gap: 5px; }.mobile-inspector-content .vector-fields input { height: 34px; font-size: 11px; }.mobile-inspector-content .property-row { min-height: 42px; }
+.mobile-bottom-sheet { position: fixed; z-index: 46; left: 0; right: 0; bottom: 0; max-height: 72dvh; min-height: 220px; display: flex; flex-direction: column; border: 1px solid #44474c; border-bottom: 0; border-radius: 12px 12px 0 0; background: #222428; box-shadow: 0 -12px 35px rgba(0,0,0,.35); transform: translateY(110%); transition: transform .22s ease; padding-bottom: env(safe-area-inset-bottom); }
+.mobile-bottom-sheet[aria-hidden="false"] { transform: translateY(0); }
+.sheet-handle-button { position: absolute; inset: 0 auto 0 0; width: 100%; display: grid; place-items: center; background: transparent; }.mobile-bottom-sheet .sheet-handle-row { height: 38px; min-height: 38px; border-bottom: 1px solid var(--line-soft); }.mobile-bottom-sheet .sheet-handle-row strong { position: absolute; left: 14px; font-size: 12px; pointer-events: none; }.mobile-bottom-sheet .close-overlay { z-index: 2; }
+.sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }.mobile-asset-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }.mobile-asset-grid button { min-width: 0; display: flex; flex-direction: column; gap: 6px; background: transparent; color: #bec3c8; font-size: 10px; }.mobile-asset-grid .asset-thumb { width: 100%; height: 72px; }
+@media (max-width: 1180px) and (min-width: 1024px) { .editor-layout { grid-template-columns: minmax(190px,215px) minmax(320px,1fr) minmax(220px,250px); }.metrics { gap: 7px; font-size: 9px; }.metrics span:last-child { display: none; }.mode-button { min-width: 58px; padding-inline: 9px; } }
+@media (max-width: 1023px) {
+  :root { --header-height: 48px; }
+  .desktop-only { display: none !important; }
+  .mobile-only { display: inline-grid !important; }
+  .app-shell { height: 100dvh; }
+  .topbar { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 7px; padding: 0 9px; }
+  .topbar-left { gap: 4px; }.topbar-left .icon-button { width: 34px; height: 34px; }
+  .project-name { font-size: 11px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-right { gap: 5px; }.topbar-right .run-button { width: 33px; min-width: 33px; height: 32px; padding: 0; }.topbar-right .run-button svg { width: 14px; height: 14px; }.run-label { display: none; }
+  .mode-switch { height: 32px; gap: 1px; }.mode-button { min-width: 61px; height: 26px; padding: 0 10px; }
+  .split-mode-button { display: none; }
+  .editor-layout { display: block; position: relative; background: #111214; }
+  .left-sidebar, .right-sidebar { display: none; }
+  .center-workspace { width: 100%; height: 100%; }
+  .workspace-view { height: 100%; }
+  .mobile-bottom-bar { height: 58px; min-height: 58px; padding: 4px 8px max(4px,env(safe-area-inset-bottom)); display: grid !important; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: center; background: #202124; border-top: 1px solid #34363a; z-index: 12; }
+  .mobile-nav-item { min-width: 0; height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; background: transparent; color: #9299a1; font-size: 9px; }
+  .mobile-nav-item svg { width: 17px; height: 17px; }.mobile-nav-item:active { color: #e5e8ea; }
+  .mobile-symbolbar { height: 38px; min-height: 38px; display: none; align-items: center; gap: 5px; overflow-x: auto; padding: 0 8px; background: #27292d; border-top: 1px solid #373a3f; scrollbar-width: none; }
+  body.code-focused .mobile-symbolbar { display: flex; }
+  .mobile-symbolbar button { min-width: 35px; height: 27px; padding: 0 8px; border: 1px solid #41454a; border-radius: 4px; background: #202226; color: #c5cbd0; font: 10px var(--mono); }
+  .mobile-symbolbar button:active { background: #3a3e43; }
+  .document-tabs { height: 39px; min-height: 39px; }.document-tab { height: 100%; max-width: 65%; }.document-actions { display: none; }
+  .editor-toolbar { height: 33px; min-height: 33px; padding: 0 11px; }.editor-tools { gap: 8px; }
+  .code-editor { grid-template-columns: 41px minmax(0,1fr); }.line-numbers { padding-right: 9px; font-size: 11px; }.code-highlight, #codeInput { min-width: 700px; padding-top: 17px; font-size: 11px; }
+  .scene-toolbar { height: 43px; min-height: 43px; gap: 5px; padding: 0 7px; }.tool-button { width: 29px; height: 29px; }.tool-select { gap: 4px; padding: 0 5px; }.environment-button { max-width: 78px; overflow: hidden; white-space: nowrap; }.camera-label { display: none; }
+  .viewport-info { left: 10px; top: 10px; }.axis-gizmo { right: 10px; top: 10px; transform: scale(.9); transform-origin: top right; }.transform-gizmo { left: 52%; top: 57%; transform: scale(.88); transform-origin: center; }
+  .scene-status { display: none; }
+  .statusbar { height: 22px; min-height: 22px; }.statusbar span:nth-child(3), .statusbar span:nth-child(4) { display: none; }
+  .modal-backdrop { inset: var(--header-height) 0 0; }
+  .mobile-drawer { top: var(--header-height); bottom: 0; width: min(88vw,380px); }
+  .mobile-bottom-sheet { display: flex; }
+  body.sheet-open .modal-backdrop { display: block; }
+}
+@media (max-width: 520px) {
+  .topbar { grid-template-columns: 1fr auto 1fr; padding: 0 6px; gap: 4px; }
+  .project-name, .project-status { display: none; }
+  .topbar-left { justify-content: flex-start; }.topbar-right { justify-content: flex-end; }
+  .mode-button { min-width: 57px; padding: 0 8px; font-size: 9px; }
+  .topbar-right .run-button, .topbar-right .icon-button { width: 31px; min-width: 31px; height: 31px; }
+  .editor-toolbar { gap: 4px; }.breadcrumbs { gap: 4px; font-size: 9px; }.editor-tools { font-size: 8px; gap: 6px; }
+  .editor-tools span:nth-last-child(1) { display: none; }
+  .document-tab { padding: 0 7px; gap: 5px; font-size: 9px; }
+  .scene-toolbar { gap: 3px; padding-inline: 5px; }.tool-group { gap: 0; }.tool-button { width: 27px; }.tool-select { font-size: 9px; }.environment-button { max-width: 67px; }
+  .viewport-bottom-right { display: none; }.viewport-bottom-left { gap: 4px; bottom: 8px; left: 7px; }.coord-label { font-size: 8px; padding: 3px; }
+  .mobile-nav-item { font-size: 8px; }
+  .mobile-asset-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 360px) {
+  .mode-button { min-width: 51px; padding-inline: 6px; }
+  .topbar { padding-inline: 4px; }
+  .topbar-left .icon-button { width: 30px; }
+  .topbar-right .run-button, .topbar-right .icon-button { width: 28px; min-width: 28px; }
+  .scene-toolbar .toolbar-divider, #snapToggle { display: none; }
+  .tool-button { width: 25px; }
+  .environment-button { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+
+  </style>
+</head>
+<body data-mode="code">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-button mobile-only" id="openHierarchy" aria-label="Open hierarchy" title="Hierarchy">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <span class="project-name">Untitled Project</span>
+        <span class="project-status" title="All changes saved"></span>
+        <span class="topbar-divider"></span>
+        <button class="icon-button desktop-only" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
+        <button class="icon-button desktop-only" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5H10a6 6 0 0 0 0 12h2"/></svg></button>
+      </div>
+
+      <nav class="mode-switch" aria-label="Workspace mode">
+        <button class="mode-button is-active" data-mode-button="code" aria-pressed="true">CODE</button>
+        <button class="mode-button" data-mode-button="scene" aria-pressed="false">SCENE</button>
+        <button class="mode-button split-mode-button" data-mode-button="split" aria-pressed="false">SPLIT</button>
+      </nav>
+
+      <div class="topbar-right">
+        <label class="quality-control desktop-only">
+          <span>QUALITY</span>
+          <select id="qualitySelect" aria-label="Rendering quality">
+            <option>Auto</option><option>Mobile</option><option>Balanced</option><option selected>High</option><option>Ultra</option>
+          </select>
+        </label>
+        <div class="metrics desktop-only" aria-label="Performance metrics">
+          <span><b>FPS</b> 60</span><span><b>DRAW</b> 124</span><span><b>MEM</b> 486 MB</span>
+        </div>
+        <span class="topbar-divider desktop-only"></span>
+        <button class="icon-button desktop-only" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
+        <div class="transport-controls">
+          <button class="run-button" id="playButton" aria-label="Play" title="Play"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span></button>
+          <button class="transport-button desktop-only" id="pauseButton" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+          <button class="transport-button desktop-only" id="stopButton" aria-label="Stop" title="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+        </div>
+        <button class="icon-button mobile-only" id="mobileMore" aria-label="More actions" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+      </div>
+    </header>
+
+    <main class="editor-layout" id="editorLayout">
+      <aside class="left-sidebar panel" aria-label="Project and hierarchy">
+        <div class="panel-heading">
+          <div class="panel-tabs"><button class="panel-tab is-active" data-left-tab="project">PROJECT</button><button class="panel-tab" data-left-tab="hierarchy">SCENE</button></div>
+          <button class="subtle-icon" aria-label="Panel options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+        </div>
+        <section class="left-tab-content" data-left-content="project">
+          <div class="section-label"><span>FILES</span><button class="subtle-icon" aria-label="Add file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="tree-list">
+            <button class="tree-row is-selected"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Scripts</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <div class="tree-children">
+              <button class="tree-row file-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button>
+              <button class="tree-row file-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button>
+              <button class="tree-row file-row"><span class="file-type ts">TS</span><span>GameManager.ts</span></button>
+            </div>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Scenes</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Materials</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Textures</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Audio</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+          <div class="asset-browser">
+            <div class="section-label"><span>ASSETS</span><button class="subtle-icon" aria-label="Import asset"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
+            <div class="asset-grid">
+              <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>Materials</span></button>
+              <button class="asset-tile"><span class="asset-thumb mesh-thumb"><svg viewBox="0 0 40 40"><path d="m20 5 14 8v14l-14 8-14-8V13zM6 13l14 8 14-8M20 21v14"/></svg></span><span>Meshes</span></button>
+              <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>Textures</span></button>
+              <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>Audio</span></button>
+            </div>
+          </div>
+        </section>
+        <section class="left-tab-content is-hidden" data-left-content="hierarchy">
+          <div class="section-label"><span>SCENE HIERARCHY</span><button class="subtle-icon" aria-label="Create object"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="tree-list scene-tree">
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>Environment</span></button>
+            <div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>Directional Light</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Terrain</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Water</span></button></div>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>Gameplay</span></button>
+            <div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Player</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Spawn Point</span></button></div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="center-workspace" aria-label="Main workspace">
+        <div class="workspace-view code-view" id="codeView">
+          <div class="document-tabs">
+            <div class="document-tab is-active"><span class="file-type ts">TS</span><span>PlayerController.ts</span><span class="unsaved-dot" title="Unsaved changes"></span><button class="tab-close" aria-label="Close tab">×</button></div>
+            <button class="new-tab" aria-label="New tab">+</button>
+            <div class="document-actions"><button class="subtle-icon" aria-label="Split editor"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/></svg></button><button class="subtle-icon" aria-label="More editor options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+          </div>
+          <div class="editor-toolbar"><div class="breadcrumbs"><span>Scripts</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>PlayerController.ts</strong></div><div class="editor-tools"><span class="language-status">TypeScript</span><span class="editor-separator"></span><span>UTF-8</span><span>LF</span></div></div>
+          <div class="code-editor" id="codeEditor">
+            <div class="line-numbers" id="lineNumbers" aria-hidden="true"></div>
+            <pre class="code-highlight" id="codeHighlight" aria-hidden="true"></pre>
+            <textarea id="codeInput" aria-label="Code editor" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" autocorrect="off">class PlayerController extends Component {
+  @exposed speed: number = 5.0;
+  @exposed jumpForce: number = 8.5;
+
+  private velocity = new Vector3();
+
+  onUpdate(deltaTime: number) {
+    const input = Input.getVector(
+      'moveLeft', 'moveRight',
+      'moveForward', 'moveBack'
+    );
+
+    const direction = this.transform
+      .forward.multiplyScalar(input.y)
+      .add(this.transform.right
+        .multiplyScalar(input.x));
+
+    this.velocity.x = direction.x * this.speed;
+    this.velocity.z = direction.z * this.speed;
+    this.entity.get(Rigidbody)
+      .move(this.velocity, deltaTime);
+  }
+}</textarea>
+          </div>
+          <div class="statusbar"><span><i class="status-dot"></i> No errors</span><span>Ln 18, Col 24</span><span>Spaces: 2</span><span>TypeScript</span></div>
+        </div>
+
+        <div class="workspace-view scene-view" id="sceneView">
+          <div class="scene-toolbar">
+            <div class="tool-group">
+              <button class="tool-button is-active" data-tool="select" title="Select"><svg viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></svg></button>
+              <button class="tool-button" data-tool="move" title="Move"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+              <button class="tool-button" data-tool="rotate" title="Rotate"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L4 8m0-5v5h5M4 13a8 8 0 0 0 14 5l2-2m0 5v-5h-5"/></svg></button>
+              <button class="tool-button" data-tool="scale" title="Scale"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M4 4l6 6m10 5v5h-5m5 0-6-6M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg></button>
+            </div>
+            <span class="toolbar-divider"></span>
+            <button class="tool-select" id="spaceToggle">World <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-button compact" id="snapToggle" title="Toggle snapping"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
+            <div class="scene-toolbar-spacer"></div>
+            <button class="tool-select environment-button" id="environmentButton">Daylight <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-button compact" title="Focus selection"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
+          </div>
+          <div class="viewport" id="viewport" aria-label="3D scene viewport">
+            <svg class="environment-art" viewBox="0 0 1400 820" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Mountain lake environment in the scene viewport">
+              <defs>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#687d88"/><stop offset=".55" stop-color="#a5b3b2"/><stop offset="1" stop-color="#d0d0c3"/></linearGradient>
+                <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#657d80"/><stop offset="1" stop-color="#293c42"/></linearGradient>
+                <linearGradient id="sunlight" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e8d7b6" stop-opacity=".8"/><stop offset="1" stop-color="#e8d7b6" stop-opacity="0"/></linearGradient>
+                <linearGradient id="mountain" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#74858a"/><stop offset="1" stop-color="#475c61"/></linearGradient>
+                <linearGradient id="foreground" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#43564f"/><stop offset="1" stop-color="#1d302d"/></linearGradient>
+                <pattern id="waterlines" width="88" height="27" patternUnits="userSpaceOnUse"><path d="M0 12h38m17 0h29M15 22h47" stroke="#c2c9bb" stroke-opacity=".13" stroke-width="1"/></pattern>
+              </defs>
+              <rect width="1400" height="820" fill="url(#sky)"/>
+              <circle cx="1030" cy="170" r="94" fill="#e7d8bc" opacity=".78"/>
+              <circle cx="1030" cy="170" r="190" fill="url(#sunlight)"/>
+              <path d="M0 420 135 315 215 365 355 215 482 355 610 260 760 380 884 252 1010 358 1150 235 1400 410V530H0Z" fill="#849397" opacity=".62"/>
+              <path d="m0 455 150-150 82 84 172-218 130 192 102-104 166 180 134-162 118 116 120-154 226 190v160H0Z" fill="url(#mountain)"/>
+              <path d="m354 171 44 65 42-45 42 63-75-19-56 12-42 28zM851 252l34-40 37 43-39-15-36 22zM1147 235l45 64 40-37 51 51-85-24-47 17-45-30z" fill="#c5c9c1" opacity=".82"/>
+              <path d="M0 470q230-46 450-3t460-7 490 15v345H0Z" fill="#66796f"/>
+              <path d="M0 500q310-58 650-4t750-5v329H0Z" fill="url(#lake)"/>
+              <path d="M0 500q310-58 650-4t750-5v329H0Z" fill="url(#waterlines)"/>
+              <path d="M0 547q290-31 520 6t445-1 435 12v60q-325-17-512 2t-468-3-420 8Z" fill="#b3b7a5" opacity=".1"/>
+              <path d="M0 618q210-18 380 11t310-1 340 13 370-1v180H0Z" fill="#1d3030" opacity=".23"/>
+              <path d="M0 500 125 445l135 29 130-45 109 52 108-20 90 52 140-41 95 41 133-50 118 37 117-46v75H0Z" fill="#394e46"/>
+              <path d="M0 517 104 463l76 27 80-34 76 38 80-28 92 48 77-29 88 35 72-23 92 39 87-37 82 26 95-35 92 31 109-30v95H0Z" fill="url(#foreground)"/>
+              <g fill="#263b35"><path d="m90 486 28-78 28 78h-17l25 42H82l25-42z"/><path d="m210 487 24-67 24 67h-14l22 38h-64l22-38z"/><path d="m1190 477 35-100 35 100h-21l29 48h-86l29-48z"/><path d="m1300 492 26-75 26 75h-15l24 39h-70l24-39z"/><path d="m1040 483 22-62 22 62h-13l20 34h-58l20-34z"/></g>
+              <path d="M0 790q180-76 340-46t295-7 318 12 447-15v86H0Z" fill="#1b2927"/>
+            </svg>
+            <div class="viewport-vignette"></div>
+            <div class="viewport-info"><span class="viewport-scene-name">MainScene</span><span class="viewport-separator">/</span><span>Environment</span><span class="viewport-info-spacer"></span><span class="camera-label">PERSPECTIVE</span></div>
+            <div class="axis-gizmo" aria-label="View orientation"><span class="axis-y">Y</span><span class="axis-x">X</span><span class="axis-z">Z</span><i></i></div>
+            <div class="transform-gizmo" aria-hidden="true"><span class="gizmo-y"></span><span class="gizmo-x"></span><span class="gizmo-center"></span></div>
+            <div class="viewport-bottom-left"><span class="coord-label">X&nbsp; 0.00</span><span class="coord-label">Y&nbsp; 1.25</span><span class="coord-label">Z&nbsp; 0.00</span></div>
+            <div class="viewport-bottom-right"><span>GRID ON</span><span>SNAP OFF</span></div>
+          </div>
+          <div class="scene-status"><span><i class="status-dot"></i> 3D Viewport</span><span>Perspective</span><span>Selected: Directional Light</span><span>World Space</span></div>
+        </div>
+      </section>
+
+      <aside class="right-sidebar panel" aria-label="Inspector">
+        <div class="panel-heading inspector-heading"><div class="panel-tabs"><button class="panel-tab is-active" data-inspector-tab="inspector">INSPECTOR</button><button class="panel-tab" data-inspector-tab="environment">ENVIRONMENT</button></div><button class="subtle-icon" aria-label="Inspector options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+        <section class="inspector-content" data-inspector-content="inspector">
+          <div class="object-header"><div class="object-icon sun-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></div><div><strong>Directional Light</strong><span>Light Object</span></div><button class="subtle-icon" aria-label="More object actions"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong><span class="component-menu">···</span></button><div class="component-body"><div class="vector-group"><label>Position</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00" aria-label="Position X"><span class="axis-label y-label">Y</span><input value="8.00" aria-label="Position Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Position Z"></div></div><div class="vector-group"><label>Rotation</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00" aria-label="Rotation X"><span class="axis-label y-label">Y</span><input value="-30.00" aria-label="Rotation Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Rotation Z"></div></div><div class="vector-group"><label>Scale</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00" aria-label="Scale X"><span class="axis-label y-label">Y</span><input value="1.00" aria-label="Scale Y"><span class="axis-label z-label">Z</span><input value="1.00" aria-label="Scale Z"></div></div></div></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong><span class="component-menu">···</span></button><div class="component-body"><div class="property-row"><label>Color</label><button class="color-field"><i></i><span>#FFF1D6</span></button></div><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Temperature</label><input class="value-input" value="6500 K" aria-label="Temperature"></div><div class="property-row"><label>Shadows</label><button class="toggle is-on" aria-label="Shadows enabled"><i></i></button></div></div></div>
+          <div class="component-section collapsed"><button class="component-heading"><span class="component-chevron">›</span><span class="component-symbol">◈</span><strong>Shadow Settings</strong><span class="component-menu">···</span></button></div>
+          <button class="add-component"><span>+</span> Add Component</button>
+        </section>
+        <section class="inspector-content is-hidden" data-inspector-content="environment">
+          <div class="environment-heading"><strong>Environment</strong><span>Scene settings</span></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>Preset</label><select class="value-input"><option>Daylight</option><option>Sunset</option><option>Night</option><option>Studio</option></select></div><div class="property-row"><label>Exposure</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>Fog</label><button class="toggle is-on"><i></i></button></div></div></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>Lighting</strong></button><div class="component-body"><div class="property-row"><label>Ambient Intensity</label><input class="value-input" value="0.65"></div><div class="property-row"><label>Reflections</label><button class="toggle is-on"><i></i></button></div></div></div>
+        </section>
+      </aside>
+    </main>
+
+    <section class="bottom-dock panel desktop-only" aria-label="Output panels">
+      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">PROFILER</button><button class="dock-tab" data-dock-tab="shader">SHADER</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
+      <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
+      <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>CPU <b>2.4 ms</b></span><span>GPU <b>5.8 ms</b></span><span>Memory <b>486 MB</b></span><span>Draw Calls <b>124</b></span></div><div class="profiler-track"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+      <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">Select a material to inspect its shader graph.</div></div>
+    </section>
+
+    <div class="mobile-symbolbar" id="mobileSymbolbar" aria-label="Code quick symbols">
+      <button data-insert="  ">Tab</button><button data-insert="()">( )</button><button data-insert="{}">{ }</button><button data-insert="[]">[ ]</button><button data-insert=" = ">=</button><button data-insert="&quot;">&quot;</button><button data-insert=";">;</button><button data-insert="=>">=&gt;</button>
+    </div>
+
+    <nav class="mobile-bottom-bar mobile-only" aria-label="Mobile panels">
+      <button class="mobile-nav-item" data-open-drawer="left"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg><span>Hierarchy</span></button>
+      <button class="mobile-nav-item" data-open-sheet="assets"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Assets</span></button>
+      <button class="mobile-nav-item" data-open-sheet="console"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></svg><span>Console</span></button>
+      <button class="mobile-nav-item" data-open-drawer="right"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16"/></svg><span>Inspector</span></button>
+    </nav>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden></div>
+  <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="Hierarchy drawer" aria-hidden="true">
+    <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="drawer-title-row"><strong>Hierarchy</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
+    <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">SCENE</button><button data-drawer-tab="files">FILES</button></div>
+    <div class="drawer-content" data-drawer-content="hierarchy"><div class="tree-list"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Environment</span></button><div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>Directional Light</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Terrain</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Water</span></button></div><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Gameplay</span></button><div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Player</span></button></div></div></div>
+    <div class="drawer-content is-hidden" data-drawer-content="files"><div class="tree-list"><button class="tree-row"><span>▸</span><span>Scripts</span></button><div class="tree-children"><button class="tree-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button><button class="tree-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button></div><button class="tree-row"><span>▸</span><span>Scenes</span></button><button class="tree-row"><span>▸</span><span>Materials</span></button></div></div>
+  </aside>
+
+  <aside class="mobile-drawer right-drawer" id="rightDrawer" aria-label="Inspector drawer" aria-hidden="true">
+    <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="drawer-title-row"><strong>Inspector</strong><span class="drawer-object-label">Directional Light</span></div>
+    <div class="mobile-inspector-content">
+      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong></button><div class="component-body"><div class="vector-group"><label>Position</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00"><span class="axis-label y-label">Y</span><input value="8.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Rotation</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00"><span class="axis-label y-label">Y</span><input value="-30.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Scale</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00"><span class="axis-label y-label">Y</span><input value="1.00"><span class="axis-label z-label">Z</span><input value="1.00"></div></div></div></div>
+      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong></button><div class="component-body"><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Shadows</label><button class="toggle is-on"><i></i></button></div></div></div>
+      <button class="add-component"><span>+</span> Add Component</button>
+    </div>
+  </aside>
+
+  <section class="mobile-bottom-sheet" id="bottomSheet" aria-label="Bottom panel" aria-hidden="true">
+    <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="Close bottom panel"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">Assets</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>Materials</button><button><span class="asset-thumb mesh-thumb"></span>Meshes</button><button><span class="asset-thumb texture-thumb"></span>Textures</button><button><span class="asset-thumb audio-thumb"></span>Audio</button></div></div>
+    <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
+  </section>
+
+  <script>
+(() => {
+  'use strict';
+
+  const body = document.body;
+  const modeButtons = [...document.querySelectorAll('[data-mode-button]')];
+  const playButton = document.getElementById('playButton');
+  const leftDrawer = document.getElementById('leftDrawer');
+  const rightDrawer = document.getElementById('rightDrawer');
+  const bottomSheet = document.getElementById('bottomSheet');
+  const backdrop = document.getElementById('modalBackdrop');
+  const codeInput = document.getElementById('codeInput');
+  const codeHighlight = document.getElementById('codeHighlight');
+  const lineNumbers = document.getElementById('lineNumbers');
+  let running = false;
+  let activeOverlay = null;
+
+  const escapeHtml = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+  function highlightCode() {
+    if (!codeInput || !codeHighlight || !lineNumbers) return;
+    const source = codeInput.value;
+    const tokenPattern = /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@[a-zA-Z_][\w]*|\b\d+(?:\.\d+)?\b|\b(?:class|extends|private|public|const|let|new|return|this|number|void)\b|\b(?:Component|Vector3|Input|Rigidbody)\b)/g;
+    const highlighted = source.replace(tokenPattern, token => {
+      const type = token.startsWith('//') ? 'comment'
+        : token.startsWith('@') ? 'decorator'
+        : token.startsWith('"') || token.startsWith("'") ? 'string'
+        : /^\d/.test(token) ? 'number'
+        : /^(Component|Vector3|Input|Rigidbody)$/.test(token) ? 'type' : 'kw';
+      return `<span class="${type}">${escapeHtml(token)}</span>`;
+    });
+    codeHighlight.innerHTML = highlighted + (source.endsWith('\n') ? ' ' : '');
+    const count = Math.max(1, source.split('\n').length);
+    lineNumbers.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
+    lineNumbers.style.height = `${Math.max(codeInput.scrollHeight, 100)}px`;
+  }
+
+  function setMode(mode) {
+    if (!['code', 'scene', 'split'].includes(mode)) return;
+    if (window.matchMedia('(max-width: 1023px)').matches && mode === 'split') mode = 'code';
+    body.dataset.mode = mode;
+    modeButtons.forEach(button => {
+      const active = button.dataset.modeButton === mode;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    closeOverlay();
+  }
+
+  modeButtons.forEach(button => button.addEventListener('click', () => setMode(button.dataset.modeButton)));
+
+  function updateOverlayState() {
+    const isSheet = activeOverlay === 'assets' || activeOverlay === 'console';
+    backdrop.hidden = !activeOverlay;
+    body.classList.toggle('sheet-open', isSheet);
+    leftDrawer.setAttribute('aria-hidden', String(activeOverlay !== 'left'));
+    rightDrawer.setAttribute('aria-hidden', String(activeOverlay !== 'right'));
+    bottomSheet.setAttribute('aria-hidden', String(!isSheet));
+  }
+
+  function openDrawer(side) {
+    if (side !== 'left' && side !== 'right') return;
+    if (activeOverlay === side) return closeOverlay();
+    activeOverlay = side;
+    updateOverlayState();
+  }
+
+  function openSheet(kind) {
+    if (!['assets', 'console'].includes(kind)) return;
+    activeOverlay = kind;
+    document.getElementById('bottomSheetTitle').textContent = kind === 'assets' ? 'Assets' : 'Console';
+    document.querySelectorAll('[data-sheet-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.sheetContent !== kind));
+    updateOverlayState();
+  }
+
+  function closeOverlay() {
+    activeOverlay = null;
+    leftDrawer.setAttribute('aria-hidden', 'true');
+    rightDrawer.setAttribute('aria-hidden', 'true');
+    bottomSheet.setAttribute('aria-hidden', 'true');
+    backdrop.hidden = true;
+    body.classList.remove('sheet-open');
+  }
+
+  document.getElementById('openHierarchy')?.addEventListener('click', () => openDrawer('left'));
+  document.getElementById('mobileMore')?.addEventListener('click', () => openDrawer('right'));
+  document.querySelectorAll('[data-open-drawer]').forEach(button => button.addEventListener('click', () => openDrawer(button.dataset.openDrawer)));
+  document.querySelectorAll('[data-open-sheet]').forEach(button => button.addEventListener('click', () => openSheet(button.dataset.openSheet)));
+  backdrop.addEventListener('click', closeOverlay);
+  document.querySelectorAll('.close-overlay, .sheet-handle-button').forEach(button => button.addEventListener('click', closeOverlay));
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeOverlay(); });
+
+  document.querySelectorAll('[data-left-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-left-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-left-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.leftContent !== button.dataset.leftTab));
+  }));
+  document.querySelectorAll('[data-inspector-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-inspector-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-inspector-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.inspectorContent !== button.dataset.inspectorTab));
+  }));
+  document.querySelectorAll('[data-dock-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-dock-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-dock-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.dockContent !== button.dataset.dockTab));
+  }));
+  document.querySelectorAll('[data-drawer-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-drawer-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-drawer-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.drawerContent !== button.dataset.drawerTab));
+  }));
+
+  playButton.addEventListener('click', () => {
+    running = !running;
+    playButton.classList.toggle('is-running', running);
+    playButton.setAttribute('aria-label', running ? 'Stop play mode' : 'Play');
+    playButton.title = running ? 'Stop play mode' : 'Play';
+    playButton.innerHTML = running
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
+    if (running) setMode('scene');
+  });
+  document.getElementById('pauseButton')?.addEventListener('click', event => {
+    if (!running) return;
+    event.currentTarget.classList.toggle('is-active');
+    event.currentTarget.setAttribute('aria-pressed', String(event.currentTarget.classList.contains('is-active')));
+  });
+  document.getElementById('stopButton')?.addEventListener('click', () => {
+    running = false;
+    playButton.classList.remove('is-running');
+    playButton.setAttribute('aria-label', 'Play');
+    playButton.title = 'Play';
+    playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
+    document.getElementById('pauseButton')?.classList.remove('is-active');
+  });
+
+  document.querySelectorAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('.tool-button[data-tool]').forEach(item => item.classList.toggle('is-active', item === button));
+  }));
+  document.querySelectorAll('.toggle').forEach(button => button.addEventListener('click', () => {
+    button.classList.toggle('is-on');
+    button.setAttribute('aria-pressed', String(button.classList.contains('is-on')));
+  }));
+  document.querySelectorAll('.component-heading').forEach(button => button.addEventListener('click', () => {
+    const section = button.closest('.component-section');
+    if (!section) return;
+    section.classList.toggle('collapsed');
+    const body = section.querySelector('.component-body');
+    if (body) body.classList.toggle('is-hidden', section.classList.contains('collapsed'));
+    const chevron = button.querySelector('.component-chevron');
+    if (chevron) chevron.textContent = section.classList.contains('collapsed') ? '›' : '⌄';
+  }));
+  document.querySelectorAll('.tree-row').forEach(button => button.addEventListener('click', () => {
+    const siblings = button.parentElement?.querySelectorAll(':scope > .tree-row');
+    siblings?.forEach(item => item.classList.toggle('is-selected', item === button));
+  }));
+
+  if (codeInput) {
+    codeInput.addEventListener('input', highlightCode);
+    document.getElementById('codeEditor')?.addEventListener('scroll', event => {
+      lineNumbers.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+    });
+    codeInput.addEventListener('focus', () => body.classList.add('code-focused'));
+    codeInput.addEventListener('blur', () => body.classList.remove('code-focused'));
+    highlightCode();
+  }
+
+  document.querySelectorAll('[data-insert]').forEach(button => button.addEventListener('click', () => {
+    if (!codeInput) return;
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+    const insertion = button.dataset.insert.replaceAll('&quot;', '"');
+    codeInput.setRangeText(insertion, start, end, 'end');
+    codeInput.focus();
+    highlightCode();
+  }));
+
+  document.querySelector('.tab-close')?.addEventListener('click', () => {
+    document.querySelector('.document-tab')?.classList.add('is-closed');
+  });
+  document.getElementById('snapToggle')?.addEventListener('click', event => event.currentTarget.classList.toggle('is-active'));
+  document.getElementById('spaceToggle')?.addEventListener('click', event => {
+    event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'World' ? 'Local ' : 'World ';
+  });
+
+  window.matchMedia('(max-width: 1023px)').addEventListener?.('change', () => {
+    closeOverlay();
+    if (body.dataset.mode === 'split') setMode('code');
+  });
+  setMode('code');
+})();
+
+  </script>
+</body>
+</html>
