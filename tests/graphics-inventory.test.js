@@ -55,6 +55,6 @@ test("the canonical graphics feature inventory contains every required feature n
     assert.ok(status.includes("| " + feature + " | Implemented — not GPU-validated |"), "implementation status missing or overstated: " + feature);
   }
   assert.match(status, /CPU-integrated deterministic particle state/);
-  assert.match(status, /compute\\/transform-feedback simulation/);
+  assert.match(status, /compute\/transform-feedback simulation/);
   assert.match(status, /GPU Particle System.*not completed/s);
 });
