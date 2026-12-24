@@ -6,6 +6,7 @@ const backendBadge = document.getElementById("engineRuntimeBadge");
 const metrics = document.getElementById("rendererMetrics");
 const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
+const qualitySelect = document.getElementById("qualitySelect");
 let canvas = document.getElementById("engineCanvas");
 let requestedBackend = "auto";
 let engine;
@@ -48,6 +49,8 @@ async function startEngine() {
     console.error("[Web IDE Renderer]", error);
   }
 }
+
+qualitySelect?.addEventListener("change", () => engine?.setQuality(qualitySelect.value));
 
 if (backendButton) {
   backendButton.addEventListener("click", async () => {
