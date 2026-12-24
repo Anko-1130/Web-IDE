@@ -218,3 +218,25 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(clusters,/clusterOffsets/);
   assert.match(clusters,/lightIndices/);
 });
+
+
+test("both native renderers integrate height-dependent volumetric scattering with shadow visibility", async () => {
+  const [webgl,webgpu] = await Promise.all([
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("webgpu-backend.js")
+  ]);
+  assert.match(webgpu,/fn integrateVolumetricFog/);
+  assert.match(webgpu,/fn fogShadowVisibility/);
+  assert.match(webgpu,/anisotropy=0\.68/);
+  assert.match(webgpu,/phaseDenominator/);
+  assert.match(webgpu,/heightDensity=exp/);
+  assert.match(webgpu,/stepIndex:i32=0;stepIndex<32/);
+  assert.match(webgpu,/inScattering\+=transmittance/);
+  assert.match(webgpu,/surfaceColor\*transmittance\+inScattering/);
+  assert.match(webgl,/vec3 integrateVolumetricFog/);
+  assert.match(webgl,/float fogShadowVisibility/);
+  assert.match(webgl,/anisotropy=0\.68/);
+  assert.match(webgl,/stepIndex<32/);
+  assert.match(webgl,/inScattering\+=transmittance/);
+  assert.match(webgl,/integrateVolumetricFog\(baseColor\.rgb,vWorldPosition,vViewDepth\)/);
+});
