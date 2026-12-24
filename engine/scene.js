@@ -3,7 +3,7 @@ import { createCube, createGrid, createPlane, createPyramid, createSphere } from
 export function createDefaultScene() {
   return {
     clearColor: [0.035, 0.055, 0.075, 0],
-    lightDirection: [-0.45, 0.82, 0.34],
+    lightDirection: [-0.45, -0.82, -0.34],
     objects: [
       { name: "Ground", geometry: createPlane(120), position: [0, -0.035, 0], scale: [1,1,1], color: [0.115,0.16,0.17], metalness: 0.12, roughness: 0.88 },
       { name: "Grid", geometry: createGrid(40, 40), position: [0,0,0], scale: [1,1,1], color: [0.28,0.39,0.42], metalness: 0, roughness: 1, unlit: true, opacity: 0.52 },
