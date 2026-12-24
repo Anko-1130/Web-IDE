@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const readEngineFile = name => readFile(new URL("../engine/" + name, import.meta.url), "utf8");
+
+test("WebGL2 and WebGPU are independent native backends", async () => {
+  const [webgl, webgpu, renderer] = await Promise.all([
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("renderer.js")
+  ]);
+  assert.match(webgl, /getContext\("webgl2"/);
+  assert.match(webgpu, /getContext\("webgpu"/);
+  assert.match(webgl, /distributionGGX/);
+  assert.match(webgpu, /distributionGGX/);
+  assert.match(webgl, /shadowVisibility/);
+  assert.match(webgpu, /textureSampleCompare/);
+  assert.match(renderer, /new WebGPUBackend/);
+  assert.match(renderer, /new WebGL2Backend/);
+});
+
+test("quality presets can change shadow-map resolution at runtime", async () => {
+  const [webgl, webgpu, renderer] = await Promise.all([
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("renderer.js")
+  ]);
+  assert.match(webgl, /setShadowResolution\(size\)/);
+  assert.match(webgpu, /setShadowResolution\(size\)/);
+  assert.match(renderer, /setQuality\(name\)/);
+  assert.match(renderer, /renderScale/);
+});
+
+test("engine modules contain no Three.js runtime import", async () => {
+  const names = [
+    "math.js", "geometry.js", "scene.js", "renderer.js",
+    "webgl2-backend.js", "webgpu-backend.js", "entry.js"
+  ];
+  const sources = await Promise.all(names.map(readEngineFile));
+  for (const source of sources) {
+    assert.doesNotMatch(source, /from\s+["']three["']/);
+    assert.doesNotMatch(source, /import\s*\(\s*["']three["']\s*\)/);
+  }
+});
