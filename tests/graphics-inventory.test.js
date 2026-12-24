@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 test("the canonical graphics feature inventory contains every required feature name", async () => {
-  const spec = await readFile(new URL("../engine/GRAPHICS-ABSOLUTE-PRINCIPLES.md", import.meta.url), "utf8");
+  const [spec, status] = await Promise.all([
+    readFile(new URL("../engine/GRAPHICS-ABSOLUTE-PRINCIPLES.md", import.meta.url), "utf8"),
+    readFile(new URL("../engine/GRAPHICS-IMPLEMENTATION-STATUS.md", import.meta.url), "utf8")
+  ]);
   const required = [
     "PBR Lighting", "HDR Lighting", "Image-Based Lighting (IBL)", "GGX Specular",
     "Multiple Light Sources", "Area Lights", "Emissive Materials", "Light Attenuation",
@@ -44,4 +47,14 @@ test("the canonical graphics feature inventory contains every required feature n
   assert.match(spec, /No implicit quality degradation/);
   assert.match(spec, /Optimize the implementation, not the image/);
   assert.match(spec, /GPU-validated/);
+  for (const feature of [
+    "Dynamic Rain System", "Rain Particle Simulation", "GPU Particle Rendering",
+    "Rain Streak Rendering", "Wind-Driven Rain", "Rain Accumulation",
+    "Wet Surface Shading", "Dynamic Puddles", "Water Ripple Simulation", "Emissive Materials"
+  ]) {
+    assert.ok(status.includes("| " + feature + " | Implemented — not GPU-validated |"), "implementation status missing or overstated: " + feature);
+  }
+  assert.match(status, /CPU-simulated/);
+  assert.match(status, /GPU-compute solver/);
+  assert.match(status, /GPU Particle System.*not completed/s);
 });
