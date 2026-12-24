@@ -314,7 +314,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
     normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
   let waterUv=fract(input.worldPosition.xz/WATER_WORLD_SIZE+vec2<f32>(0.5));
-  let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(256.0,256.0)));
+  let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(f32(WATER_FIELD_SIZE),f32(WATER_FIELD_SIZE))));
   let waterLeft=waterFieldAt(waterPixel+vec2<i32>(-1,0));
   let waterRight=waterFieldAt(waterPixel+vec2<i32>(1,0));
   let waterDown=waterFieldAt(waterPixel+vec2<i32>(0,-1));
