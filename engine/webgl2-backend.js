@@ -210,7 +210,10 @@ export class WebGL2Backend {
     this.canvas = canvas;
     this.kind = "WebGL2";
     this.resources = new Map();
+    this.usedResources = new Set();
     this.drawCalls = 0;
+    this.viewMatrixScratch = new Float32Array(16);
+    this.cascadeMatrixScratch = new Float32Array(48);
     this.gl = null;
     this.program = null;
     this.uniforms = null;
@@ -458,6 +461,8 @@ export class WebGL2Backend {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2,2,gl.FLOAT,false,32,24);
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    const initialInstanceBytes = 128;
+    gl.bufferData(gl.ARRAY_BUFFER, initialInstanceBytes, gl.DYNAMIC_DRAW);
     for (let column = 0; column < 8; column++) {
       const location = column + 3;
       gl.enableVertexAttribArray(location);
@@ -465,15 +470,23 @@ export class WebGL2Backend {
       gl.vertexAttribDivisor(location, 1);
     }
     gl.bindVertexArray(null);
-    resource = { vao, buffer, instanceBuffer, count: geometry.count, topology: geometry.topology };
+    resource = { vao, buffer, instanceBuffer, instanceCapacity: initialInstanceBytes, count: geometry.count, topology: geometry.topology };
     this.resources.set(geometry, resource);
+    this.usedResources.add(geometry);
     return resource;
   }
 
   uploadInstances(resource, data) {
     const gl = this.gl;
+    const bytes = data.byteLength;
     gl.bindBuffer(gl.ARRAY_BUFFER, resource.instanceBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    if (bytes > resource.instanceCapacity) {
+      let capacity = resource.instanceCapacity;
+      while (capacity < bytes) capacity *= 2;
+      resource.instanceCapacity = capacity;
+      gl.bufferData(gl.ARRAY_BUFFER, capacity, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
   }
 
   render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null) {
@@ -483,8 +496,9 @@ export class WebGL2Backend {
     this.drawCalls = 0;
     const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
       geometry: object._resolvedGeometry || object.geometry, material: object,
-      instanceCount: 1, instanceData: new Float32Array(32)
+      instanceCount: 1, instanceData: object._fallbackInstanceData || (object._fallbackInstanceData = new Float32Array(32))
     }));
+    this.usedResources.clear();
     const shadowBatches = batches?.shadowBatches || [];
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
     gl.viewport(0, 0, this.shadowSize * 3, this.shadowSize);
@@ -511,23 +525,10 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uShadowMap, 0);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
-    const viewMatrix = new Float32Array(16);
-    // Reconstruct camera view matrix from the view-projection and camera data supplied by the facade.
-    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    const cameraTarget = scene.cameraTarget || [0, 0.85, 0];
-    const viewDirection = [
-      cameraTarget[0] - cameraPosition[0],
-      cameraTarget[1] - cameraPosition[1],
-      cameraTarget[2] - cameraPosition[2]
-    ];
-    const target = [
-      cameraPosition[0] + viewDirection[0],
-      cameraPosition[1] + viewDirection[1],
-      cameraPosition[2] + viewDirection[2]
-    ];
-    mat4LookAt(viewMatrix, cameraPosition, target);
+    const viewMatrix = this.viewMatrixScratch;
+    mat4LookAt(viewMatrix, cameraPosition, scene.cameraTarget || [0, 0.85, 0]);
     gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, viewMatrix);
-    const packedCascades = new Float32Array(48);
+    const packedCascades = this.cascadeMatrixScratch;
     for (let cascade = 0; cascade < 3; cascade++) packedCascades.set(cascades.matrices[cascade], cascade * 16);
     gl.uniformMatrix4fv(this.uniforms["uLightViewProjection[0]"], false, packedCascades);
     gl.uniform3fv(this.uniforms.uCascadeSplits, cascades.splits.subarray(1, 4));
@@ -592,6 +593,14 @@ export class WebGL2Backend {
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
     gl.enable(gl.DEPTH_TEST);
+    for (const [geometry, resource] of this.resources) {
+      if (!this.usedResources.has(geometry)) {
+        gl.deleteBuffer(resource.buffer);
+        gl.deleteBuffer(resource.instanceBuffer);
+        gl.deleteVertexArray(resource.vao);
+        this.resources.delete(geometry);
+      }
+    }
   }
 
   dispose() {
