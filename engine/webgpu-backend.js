@@ -1,5 +1,5 @@
 import { floatToHalf } from "./half-float.js";
-import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights, selectLocalLights } from "./lighting.js";
+import { buildClusteredLightLists } from "./clustered-lighting.js";
 
 const WGSL = `
 struct SceneUniforms {
@@ -21,9 +21,10 @@ struct SceneUniforms {
   emissive: vec4<f32>,
   surfaceParams: vec4<f32>,
   weatherParams: vec4<f32>,
+  clusterGrid: vec4<f32>,
+  clusterDepth: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
-struct LightUniforms { meta: vec4<f32>, data: array<vec4<f32>,64> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
 @group(0) @binding(1) var shadowTexture: texture_depth_2d_array;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
@@ -33,7 +34,9 @@ struct LightUniforms { meta: vec4<f32>, data: array<vec4<f32>,64> };
 @group(0) @binding(6) var baseColorMap: texture_2d<f32>;
 @group(0) @binding(7) var baseColorSampler: sampler;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
-@group(2) @binding(0) var<uniform> lighting: LightUniforms;
+@group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
+@group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
+@group(2) @binding(2) var<storage,read> clusterLightIndices: array<u32>;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -200,7 +203,7 @@ fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
 }
 
 @fragment
-fn fragmentMain(input:VertexOutput)->SceneOutput {
+fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->SceneOutput {
   var baseColor=uniforms.baseColor;
   if(uniforms.material.w>0.5){
     let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);
@@ -244,13 +247,26 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   let l=normalize(-uniforms.lightDirection.xyz);
   let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
   var localDirect=vec3<f32>(0.0);
-  for(var lightIndex:i32=0;lightIndex<16;lightIndex=lightIndex+1){
-    if(f32(lightIndex)>=lighting.meta.x){break;}
-    let base=u32(lightIndex*4);
-    let positionRadius=lighting.data[base];
-    let colorIntensity=lighting.data[base+1u];
-    let directionType=lighting.data[base+2u];
-    let cone=lighting.data[base+3u].xy;
+  let tilesX=max(u32(uniforms.clusterGrid.x),1u);
+  let tilesY=max(u32(uniforms.clusterGrid.y),1u);
+  let slices=max(u32(uniforms.clusterGrid.z),1u);
+  let tileSize=max(u32(uniforms.clusterGrid.w),1u);
+  let tileX=min(u32(fragCoord.x)/tileSize,tilesX-1u);
+  let pixelFromBottom=max(uniforms.clusterDepth.w-fragCoord.y,0.0);
+  let tileY=min(u32(pixelFromBottom)/tileSize,tilesY-1u);
+  let viewDepth=clamp(input.viewDepth,uniforms.clusterDepth.x,uniforms.clusterDepth.y);
+  let sliceValue=floor(log(viewDepth/uniforms.clusterDepth.x)*uniforms.clusterDepth.z);
+  let slice=min(u32(max(sliceValue,0.0)),slices-1u);
+  let clusterIndex=(slice*tilesY+tileY)*tilesX+tileX;
+  let firstLight=clusterOffsets[clusterIndex];
+  let endLight=clusterOffsets[clusterIndex+1u];
+  for(var item=firstLight;item<endLight;item=item+1u){
+    let lightIndex=clusterLightIndices[item];
+    let base=lightIndex*4u;
+    let positionRadius=lightData[base];
+    let colorIntensity=lightData[base+1u];
+    let directionType=lightData[base+2u];
+    let cone=lightData[base+3u].xy;
     let toLight=positionRadius.xyz-input.worldPosition;
     let distanceSquared=max(dot(toLight,toLight),0.0001);
     let distanceToLight=sqrt(distanceSquared);
@@ -636,7 +652,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:528}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:560}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -647,7 +663,16 @@ export class WebGPUBackend {
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
-    this.lightBindGroupLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:1040}}]});
+    this.lightBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:4}},
+      {binding:2,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:4}}
+    ]});
+    this.clusterBufferCapacities={light:16,offset:4,index:4};
+    this.clusterLightBuffer=this.device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.clusterOffsetBuffer=this.device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.clusterIndexBuffer=this.device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.clusterBindGroup=this.createClusterBindGroup();
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -846,23 +871,16 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:528,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:560,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
-      const lightUniformBuffer=this.device.createBuffer({size:1040,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      const lightBindGroup=this.device.createBindGroup({
-        layout:this.lightBindGroupLayout,entries:[{binding:0,resource:{buffer:lightUniformBuffer}}]
-      });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        lightUniformBuffer,lightBindGroup,
-        lightUniformScratch:new Float32Array(4+MAX_LOCAL_LIGHTS*LOCAL_LIGHT_FLOATS_PER_LIGHT),
-        localLightScratch:new Float32Array(MAX_LOCAL_LIGHTS*LOCAL_LIGHT_FLOATS_PER_LIGHT),
-        uniformScratch:new Float32Array(132)
+        uniformScratch:new Float32Array(140)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -902,20 +920,59 @@ export class WebGPUBackend {
     data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,0],124);
     const weather=scene.weather||{};
     data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0],128);
+    const clusters=this.clusteredLighting;
+    data.set([clusters.grid.tilesX,clusters.grid.tilesY,clusters.depthSlices,clusters.grid.tileSize],132);
+    data.set([clusters.near,clusters.far,clusters.depthSlices/Math.log(clusters.far/clusters.near),clusters.grid.height],136);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
-  writeBatchLights(resource,scene,batch) {
-    const selected=selectLocalLights(scene.lights,batch.objects||[batch.material]);
-    const packed=packLocalLights(selected.lights,resource.localLightScratch);
-    const values=resource.lightUniformScratch;
-    values.set([packed.count,0,0,0],0);
-    values.set(packed.data,4);
-    this.device.queue.writeBuffer(resource.lightUniformBuffer,0,values);
-    if(selected.overflowCount>0&&!this.localLightOverflowReported){
-      console.warn(`[WebGPU] ${selected.overflowCount} intersecting local light(s) exceed the per-draw capacity of ${MAX_LOCAL_LIGHTS}; strongest lights are selected per batch. Use a storage-buffer/tiled path before increasing this capacity.`);
-      this.localLightOverflowReported=true;
+  createClusterBindGroup() {
+    return this.device.createBindGroup({
+      layout:this.lightBindGroupLayout,
+      entries:[
+        {binding:0,resource:{buffer:this.clusterLightBuffer}},
+        {binding:1,resource:{buffer:this.clusterOffsetBuffer}},
+        {binding:2,resource:{buffer:this.clusterIndexBuffer}}
+      ]
+    });
+  }
+
+  ensureClusterBuffer(kind,requiredBytes) {
+    const key=kind==="light"?"clusterLightBuffer":kind==="offset"?"clusterOffsetBuffer":"clusterIndexBuffer";
+    const minimum=kind==="offset"?4:16;
+    const required=Math.max(minimum,Math.ceil(requiredBytes/4)*4);
+    if(required>this.device.limits.maxStorageBufferBindingSize||required>this.device.limits.maxBufferSize) {
+      throw new RangeError("Clustered lighting "+kind+" buffer exceeds WebGPU storage-buffer limits; no lights are silently discarded.");
     }
+    if(this.clusterBufferCapacities[kind]>=required) return false;
+    const doubled=2**Math.ceil(Math.log2(required));
+    const size=doubled<=this.device.limits.maxStorageBufferBindingSize?doubled:required;
+    this.retireResource(this[key]);
+    this[key]=this.device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.clusterBufferCapacities[kind]=size;
+    return true;
+  }
+
+  updateClusteredLighting(scene,viewMatrix,projectionMatrix) {
+    const clustered=buildClusteredLightLists({
+      lights:Array.isArray(scene.lights)?scene.lights:[],
+      viewMatrix,projectionMatrix,
+      width:this.canvas.width,height:this.canvas.height,
+      near:0.08,far:180,tileSize:64,depthSlices:24
+    });
+    const emptyLightData=new Float32Array(4);
+    const emptyIndices=new Uint32Array(1);
+    const lightData=clustered.lightData.length?clustered.lightData:emptyLightData;
+    const indices=clustered.lightIndices.length?clustered.lightIndices:emptyIndices;
+    let changed=false;
+    changed=this.ensureClusterBuffer("light",lightData.byteLength)||changed;
+    changed=this.ensureClusterBuffer("offset",clustered.clusterOffsets.byteLength)||changed;
+    changed=this.ensureClusterBuffer("index",indices.byteLength)||changed;
+    if(changed) this.clusterBindGroup=this.createClusterBindGroup();
+    this.device.queue.writeBuffer(this.clusterLightBuffer,0,lightData);
+    this.device.queue.writeBuffer(this.clusterOffsetBuffer,0,clustered.clusterOffsets);
+    this.device.queue.writeBuffer(this.clusterIndexBuffer,0,indices);
+    return clustered;
   }
 
   uploadInstances(resource,batch) {
@@ -981,6 +1038,7 @@ export class WebGPUBackend {
     const colorBatches=batches?.colorBatches||[];
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
+    this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
     const encoder=this.device.createCommandEncoder();
 
     for(const batch of colorBatches){
@@ -988,7 +1046,6 @@ export class WebGPUBackend {
       const geometry=this.getGeometryResource(batch.geometry);
       this.uploadInstances(resource,batch);
       this.writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,batch.material);
-      this.writeBatchLights(resource,scene,batch);
     }
     for(const batch of shadowBatches){
       const resource=this.getBatchResource(batch);
@@ -1036,7 +1093,7 @@ export class WebGPUBackend {
         : (this.pipelines[geometry.topology]||this.pipelines["triangle-list"]));
       scenePass.setBindGroup(0,resource.bindGroup);
       scenePass.setBindGroup(1,this.emptyBindGroup);
-      scenePass.setBindGroup(2,resource.lightBindGroup);
+      scenePass.setBindGroup(2,this.clusterBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
       scenePass.draw(geometry.count,batch.instanceCount);
@@ -1074,7 +1131,6 @@ export class WebGPUBackend {
       if(!this.usedBatchResources.has(key)) {
         this.retireResource(resource.uniformBuffer);
         this.retireResource(resource.instanceBuffer);
-        this.retireResource(resource.lightUniformBuffer);
         this.batchResources.delete(key);
       }
     }
@@ -1091,13 +1147,14 @@ export class WebGPUBackend {
     if(!device) return;
     const resources=[];
     for(const resource of this.batchResources.values()){
-      resources.push(resource.uniformBuffer,resource.instanceBuffer,resource.lightUniformBuffer);
+      resources.push(resource.uniformBuffer,resource.instanceBuffer);
     }
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
+      this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
       this.postUniformBuffer
     );
     this.batchResources.clear();
