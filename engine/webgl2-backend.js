@@ -739,12 +739,22 @@ export class WebGL2Backend {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
+        // Transparent overlays contribute only to HDR color. They must not
+        // replace opaque normal/material or environment-reflection MRT data.
+        gl.colorMaski(1,false,false,false,false);
+        gl.colorMaski(2,false,false,false,false);
       } else {
         gl.disable(gl.BLEND);
         gl.depthMask(true);
+        gl.colorMaski(1,true,true,true,true);
+        gl.colorMaski(2,true,true,true,true);
       }
       gl.bindVertexArray(resource.vao);
       gl.drawArraysInstanced(resource.topology === "line-list" ? gl.LINES : gl.TRIANGLES, 0, resource.count, batch.instanceCount);
+      if (batch.transparent) {
+        gl.colorMaski(1,true,true,true,true);
+        gl.colorMaski(2,true,true,true,true);
+      }
       this.drawCalls++;
     }
     gl.depthMask(true);
