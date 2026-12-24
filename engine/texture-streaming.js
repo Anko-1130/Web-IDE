@@ -19,7 +19,9 @@ export class TextureStreamManager {
 
   releaseEntry(entry, nextState = "evicted") {
     if (!entry) return;
+    const wasQueued = entry.state === "queued";
     entry.controller?.abort();
+    if (wasQueued) entry.rejectPromise(new DOMException("Aborted", "AbortError"));
     if (entry.gpuResource) {
       this.onEvict(entry.id, entry.gpuResource);
       entry.gpuResource.dispose?.();
