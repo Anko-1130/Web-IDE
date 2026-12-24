@@ -30,8 +30,8 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
   if (!Array.isArray(lights)) return { data: output, count: 0 };
 
   let count = 0;
+  let overflowCount = 0;
   for (const light of lights) {
-    if (count >= MAX_LOCAL_LIGHTS) break;
     if (!light || (light.type !== "point" && light.type !== "spot")) continue;
 
     const position = readVec3(light.position, null);
@@ -47,6 +47,7 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
     const directionLength = Math.hypot(...direction);
     if (light.type === "spot" && directionLength < 1e-6) continue;
     direction = direction.map(value => value / (directionLength || 1));
+    if (count >= MAX_LOCAL_LIGHTS) { overflowCount++; continue; }
 
     let inner = clamp(finite(light.innerConeCos) ? Number(light.innerConeCos) : 0.92, -1, 1);
     let outer = clamp(finite(light.outerConeCos) ? Number(light.outerConeCos) : 0.82, -1, 0.9999);
@@ -60,5 +61,5 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
     output.set([inner, outer, 0, 0], offset + 12);
     count++;
   }
-  return { data: output, count };
+  return { data: output, count, overflowCount };
 }
