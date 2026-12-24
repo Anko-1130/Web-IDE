@@ -75,8 +75,8 @@ The ranks below preserve the agreed implementation order. Status is evidence-bas
 | 18 | Planar Reflections | Not started | No planar reflection capture/render pass exists. |
 | 19 | Reflection Probes | Not started | No local probe volume, probe capture lifecycle or parallax-corrected blending exists. |
 | 20 | GPU Particle System | Not started | GPU instancing renders rain particles, but particle state is still simulated on CPU; compute/transform-feedback simulation and GPU-resident state are not implemented. |
-| 21 | Volumetric Fog | Not started | The current distance fog is an exponential depth-based surface blend, not a froxel/volume integration system. |
-| 22 | Volumetric Lighting | Not started | No participating-media light integration or volumetric shadowing pass exists. |
+| 21 | Volumetric Fog | In progress | 32-step height-dependent participating-medium integration with Beer-Lambert transmittance and Henyey-Greenstein phase, using cascaded directional shadow visibility in both shaders. Local density volumes, temporal history and multiple scattering remain open. |
+| 22 | Volumetric Lighting | In progress | Directional-light in-scattering is shadowed using cascaded directional shadow maps during volumetric integration. Point/spot volumetric injection, independent volumetric shadow maps and dedicated light-shaft reconstruction remain open. |
 | 23 | Area Lights | Not started | No finite-area emitter BRDF or LTC lookup integration exists. |
 | 24 | Cascaded Shadow Maps | In progress | Three directional cascades with cascade-edge blending and filtered depth comparison are implemented. Stabilization, full bias/overlap evaluation and both-backend shader-source and render-target contract tests remain open. |
 | 25 | High-Resolution Shadow Mapping | In progress | Depth shadow targets and a configurable shadow-target allocation path exist; default resolution and precision still require deterministic scene fixtures and automated shadow-target contract tests. |
