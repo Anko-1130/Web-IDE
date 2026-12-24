@@ -51,7 +51,7 @@ test("invalid rain controls and simulation inputs are rejected", () => {
   assert.throws(() => rain.update(-0.1, [0, 0, 0]), RangeError);
   assert.throws(() => rain.update(0.1, [0, Infinity, 0]), TypeError);
   assert.throws(() => new RainSystem(null), TypeError);
-  assert.throws(() => new RainSystem(createRainStreakGeometry(), { count: RAIN_PARTICLE_COUNT + 1 }), RangeError);
+  assert.throws(() => new RainSystem(createRainStreakGeometry(), { count: 8193 }), RangeError);
 });
 
 test("rain streaks are rendered in one transparent instanced batch and cast no shadows", () => {
