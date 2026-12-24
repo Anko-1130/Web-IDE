@@ -14,7 +14,7 @@ The following ten feature entries have an implementation in the current PR branc
 
 | Required feature | Status | Implementation evidence / exact boundary |
 |---|---|---|
-| Dynamic Rain System | Implemented — not GPU-validated | `RainSystem`, fixed-seed camera-relative rain field, renderer weather API, per-frame update. |
+| Dynamic Rain System | Implemented — not GPU-validated | `RainSystem`, fixed-seed 2,048-particle camera-relative rain field, renderer weather API, per-frame update. |
 | Rain Particle Simulation | Implemented — not GPU-validated | CPU-integrated deterministic particle state, bounded timestep, wrap/reseed, finite-input validation. This is not a GPU-compute simulation. |
 | GPU Particle Rendering | Implemented — not GPU-validated | Shared streak geometry and GPU instancing through the WebGL2 and WebGPU batch render paths. |
 | Rain Streak Rendering | Implemented — not GPU-validated | Two-sided vertical streak quads, per-particle length, wind-dependent tilt, transparent HDR color pass. |
