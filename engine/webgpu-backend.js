@@ -302,7 +302,7 @@ export class WebGPUBackend {
     this.device = await adapter.requestDevice();
     this.device.lost.then(info => {
       this.lostReason = info.message || info.reason || "WebGPU device lost";
-      window.dispatchEvent(new CustomEvent("engine-device-lost", { detail: this.lostReason }));
+      window.dispatchEvent(new CustomEvent("engine-device-lost", { detail: { backend: "WebGPU", reason: this.lostReason } }));
     });
     this.context = this.canvas.getContext("webgpu");
     if (!this.context) throw new Error("Unable to create a WebGPU canvas context.");
