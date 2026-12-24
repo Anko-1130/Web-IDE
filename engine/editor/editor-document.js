@@ -2,11 +2,13 @@ export class EditorDocument {
   constructor(initialValue = "", options = {}) {
     this.maxHistory = Math.max(2, options.maxHistory ?? 100);
     this.maxBytes = Math.max(1024, options.maxBytes ?? 10 * 1024 * 1024);
+    this.maxHistoryBytes = Math.max(1, options.maxHistoryBytes ?? 32 * 1024 * 1024);
     this.groupDelayMs = Math.max(0, options.groupDelayMs ?? 700);
     this.value = String(initialValue ?? "");
     this.version = 0;
     this.savedValue = this.value;
     this.history = [this.value];
+    this.historyBytes = new TextEncoder().encode(this.value).byteLength;
     this.historyIndex = 0;
     this.lastEditAt = 0;
     this.listeners = new Set();
@@ -56,20 +58,25 @@ export class EditorDocument {
 
     if (record) {
       if (this.historyIndex < this.history.length - 1) {
-        this.history.splice(this.historyIndex + 1);
+        const removed = this.history.splice(this.historyIndex + 1);
+        for (const entry of removed) this.historyBytes -= new TextEncoder().encode(entry).byteLength;
       }
       const withinTypingGroup = this.historyIndex > 0 &&
         now - this.lastEditAt <= this.groupDelayMs;
       if (withinTypingGroup) {
+        const previousBytes = new TextEncoder().encode(this.history[this.historyIndex]).byteLength;
+        this.historyBytes += byteLength - previousBytes;
         this.history[this.historyIndex] = next;
       } else {
         this.history.push(next);
+        this.historyBytes += byteLength;
         this.historyIndex++;
       }
-      if (this.history.length > this.maxHistory) {
-        const excess = this.history.length - this.maxHistory;
-        this.history.splice(0, excess);
-        this.historyIndex = Math.max(0, this.historyIndex - excess);
+      while (this.history.length > 1 &&
+        (this.history.length > this.maxHistory || this.historyBytes > this.maxHistoryBytes)) {
+        const removed = this.history.shift();
+        this.historyBytes -= new TextEncoder().encode(removed).byteLength;
+        this.historyIndex = Math.max(0, this.historyIndex - 1);
       }
       this.lastEditAt = now;
     }
@@ -82,6 +89,7 @@ export class EditorDocument {
     this.value = String(value ?? "");
     this.version++;
     this.history = [this.value];
+    this.historyBytes = new TextEncoder().encode(this.value).byteLength;
     this.historyIndex = 0;
     this.lastEditAt = 0;
     this.savedValue = this.value;
