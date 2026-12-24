@@ -36,8 +36,12 @@ test("quality presets can change shadow-map resolution at runtime", async () => 
   assert.match(renderer, /setQuality\(name\)/);
   assert.match(renderer, /renderScale/);
   assert.match(renderer, /this.canvas.width \/ Math.max\(1, this.canvas.height\)/);
-  assert.match(webgpu, /minBindingSize: 320/);
-  assert.match(webgpu, /size: 320/);
+  assert.match(webgpu, /minBindingSize: 384/);
+  assert.match(webgpu, /size: 384/);
+  assert.match(webgpu, /objectResources/);
+  assert.match(webgpu, /getResource\(object\)/);
+  assert.match(webgl, /uNormalMatrix/);
+  assert.match(webgpu, /normalMatrix: mat4x4<f32>/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
