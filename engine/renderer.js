@@ -430,6 +430,19 @@ export class EngineRenderer {
     }
   }
 
+  setWeather(settings = {}) {
+    this.rainSystem.setWeather(settings);
+    const state = this.rainSystem.getState();
+    Object.assign(this.scene.weather, {
+      timeSeconds: state.elapsed,
+      rainIntensity: state.rainIntensity,
+      windX: state.windX,
+      windZ: state.windZ,
+      surfaceWetness: state.surfaceWetness
+    });
+    return state;
+  }
+
   async loadEnvironmentHDR(url, options = {}) {
     if (!this.backend) throw new Error("Renderer backend is not initialized.");
     this.environmentController?.abort();
