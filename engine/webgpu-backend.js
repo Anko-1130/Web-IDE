@@ -563,7 +563,7 @@ export class WebGPUBackend {
     this.mipmapPipeline=this.device.createRenderPipeline({
       layout:this.device.createPipelineLayout({bindGroupLayouts:[this.mipmapBindGroupLayout]}),
       vertex:{module,entryPoint:"vertexMain"},
-      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba8unorm"}]},
+      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba8unorm-srgb"}]},
       primitive:{topology:"triangle-list"}
     });
     this.mipmapSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
@@ -682,7 +682,7 @@ export class WebGPUBackend {
     const width=asset.bitmap.width,height=asset.bitmap.height;
     const mipLevelCount=Math.floor(Math.log2(Math.max(width,height)))+1;
     const texture=this.device.createTexture({
-      size:{width,height},mipLevelCount,format:"rgba8unorm",
+      size:{width,height},mipLevelCount,format:"rgba8unorm-srgb",
       usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT
     });
     this.device.queue.copyExternalImageToTexture(
