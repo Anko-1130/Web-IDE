@@ -29,6 +29,8 @@ export class EngineRenderer {
     this.textureManager = null;
     this.environmentController = null;
     this.environmentUrl = null;
+    this.environmentFile = null;
+    this.environmentIbl = null;
     this.cascadeData = null;
     this.postSettings = getPostProcessSettings("High");
     this.lastRenderBatches = null;
@@ -134,6 +136,9 @@ export class EngineRenderer {
   async initialize(preference = "auto") {
     this.preference = preference;
     this.stopLoop();
+    this.environmentController?.abort();
+    this.textureManager?.dispose();
+    this.textureManager = null;
     const switchingContext = Boolean(this.backend);
     if (this.backend) {
       this.backend.dispose();
@@ -151,8 +156,6 @@ export class EngineRenderer {
       this.lastHeight = 0;
     }
 
-    this.textureManager?.dispose();
-    this.textureManager = null;
     const attempts = preference === "webgl2" ? ["webgl2"] :
       preference === "webgpu" ? ["webgpu", "webgl2"] : ["webgpu", "webgl2"];
     let lastError = null;
@@ -177,7 +180,13 @@ export class EngineRenderer {
         });
         const qualitySelect = document.getElementById("qualitySelect");
         this.setQuality(qualitySelect?.value || "High");
-        if (this.environmentUrl) await this.loadEnvironmentHDR(this.environmentUrl);
+        if (this.environmentIbl) {
+          await this.backend.setEnvironmentIBL?.(this.environmentIbl);
+        } else if (this.environmentUrl) {
+          await this.loadEnvironmentHDR(this.environmentUrl);
+        } else if (this.environmentFile) {
+          await this.loadEnvironmentHDRFile(this.environmentFile);
+        }
         this.onState({
           status: "ready",
           backend: this.backend.kind,
@@ -399,6 +408,7 @@ export class EngineRenderer {
     const controller = new AbortController();
     this.environmentController = controller;
     this.environmentUrl = url;
+    this.environmentFile = null;
     this.onState({ status: "environment", message: "Loading HDR environment and prefiltering GGX mips…" });
     const result = await loadRadianceHDR(url, {
       signal: controller.signal,
@@ -410,6 +420,7 @@ export class EngineRenderer {
     });
     if (controller.signal.aborted || !this.backend) return null;
     await this.backend.setEnvironmentIBL?.(result.ibl);
+    this.environmentIbl = result.ibl;
     this.onState({ status: "ready", backend: this.backend.kind, message: "HDR environment and GGX prefilter mips are ready." });
     return result;
   }
@@ -428,6 +439,8 @@ export class EngineRenderer {
     const controller = new AbortController();
     this.environmentController = controller;
     const { parseRadianceHDRAsync, prefilterRadianceHDR } = await import("./hdr-environment.js");
+    this.environmentFile = file;
+    this.environmentUrl = null;
     const hdr = await parseRadianceHDRAsync(await file.arrayBuffer(), { signal: controller.signal });
     const ibl = await prefilterRadianceHDR(hdr, {
       signal: controller.signal,
@@ -439,6 +452,7 @@ export class EngineRenderer {
     });
     if (controller.signal.aborted || !this.backend) return null;
     await this.backend.setEnvironmentIBL?.(ibl);
+    this.environmentIbl = ibl;
     return { hdr, ibl };
   }
 
