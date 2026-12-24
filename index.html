@@ -528,7 +528,7 @@ body[data-mode="split"] .environment-button { display: none; }
     <section class="bottom-dock panel desktop-only" aria-label="Output panels">
       <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">PROFILER</button><button class="dock-tab" data-dock-tab="shader">SHADER</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
       <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
-      <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>CPU <b>2.4 ms</b></span><span>GPU <b>5.8 ms</b></span><span>Memory <b>486 MB</b></span><span>Draw Calls <b>124</b></span></div><div class="profiler-track"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+      <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>Frame CPU <b>—</b></span><span>GPU <b>—</b></span><span>GPU Memory <b>N/A</b></span><span>Draw Calls <b>—</b></span></div><div class="webide-empty">GPU time is only available when the WebGL2 timer-query extension is supported. Browser APIs do not expose a reliable total GPU-memory counter.</div></div>
       <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">Select a material to inspect its shader graph.</div></div>
     </section>
 
@@ -581,42 +581,14 @@ body[data-mode="split"] .environment-button { display: none; }
   const bottomSheet = document.getElementById('bottomSheet');
   const backdrop = document.getElementById('modalBackdrop');
   const codeInput = document.getElementById('codeInput');
-  const codeHighlight = document.getElementById('codeHighlight');
   const lineNumbers = document.getElementById('lineNumbers');
-  let running = false;
   let activeOverlay = null;
-
-  const escapeHtml = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-
-  function highlightCode() {
-    if (!codeInput || !codeHighlight || !lineNumbers) return;
-    const source = codeInput.value;
-    const tokenPattern = /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@[a-zA-Z_][\w]*|\b\d+(?:\.\d+)?\b|\b(?:class|extends|private|public|const|let|new|return|this|number|void)\b|\b(?:Component|Vector3|Input|Rigidbody)\b)/g;
-    let highlighted = '';
-    let lastIndex = 0;
-    let match;
-    while ((match = tokenPattern.exec(source)) !== null) {
-      const token = match[0];
-      const type = token.indexOf('//') === 0 ? 'comment'
-        : token.charAt(0) === '@' ? 'decorator'
-        : token.charAt(0) === '"' || token.charAt(0) === "'" ? 'string'
-        : /^\d/.test(token) ? 'number'
-        : /^(Component|Vector3|Input|Rigidbody)$/.test(token) ? 'type' : 'kw';
-      highlighted += escapeHtml(source.slice(lastIndex, match.index));
-      highlighted += '<span class="' + type + '">' + escapeHtml(token) + '</span>';
-      lastIndex = match.index + token.length;
-    }
-    highlighted += escapeHtml(source.slice(lastIndex));
-    codeHighlight.innerHTML = highlighted + (source.endsWith('\n') ? ' ' : '');
-    const count = Math.max(1, source.split('\n').length);
-    lineNumbers.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
-    lineNumbers.style.height = `${Math.max(codeInput.scrollHeight, 100)}px`;
-  }
 
   function setMode(mode) {
     if (!['code', 'scene', 'split'].includes(mode)) return;
     if (window.matchMedia('(max-width: 1023px)').matches && mode === 'split') mode = 'code';
     body.dataset.mode = mode;
+    if (mode === 'code') requestRuntimeAction('pause');
     if (mode !== 'code' && codeInput && document.activeElement === codeInput) codeInput.blur();
     modeButtons.forEach(button => {
       const active = button.dataset.modeButton === mode;
@@ -688,31 +660,19 @@ body[data-mode="split"] .environment-button { display: none; }
     document.querySelectorAll('[data-drawer-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.drawerContent !== button.dataset.drawerTab));
   }));
 
+  const requestRuntimeAction = action => {
+    window.dispatchEvent(new CustomEvent('webide:runtime-action', {
+      detail: { action }
+    }));
+  };
   playButton.addEventListener('click', () => {
-    running = !running;
-    playButton.classList.toggle('is-running', running);
-    playButton.setAttribute('aria-label', running ? 'Stop play mode' : 'Play');
-    playButton.title = running ? 'Stop play mode' : 'Play';
-    playButton.innerHTML = running
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
-    if (running) setMode('scene');
+    requestRuntimeAction('toggle');
+    if (body.dataset.mode === 'code') setMode('scene');
   });
   const pauseButton = document.getElementById('pauseButton');
-  if (pauseButton) pauseButton.addEventListener('click', event => {
-    if (!running) return;
-    event.currentTarget.classList.toggle('is-active');
-    event.currentTarget.setAttribute('aria-pressed', String(event.currentTarget.classList.contains('is-active')));
-  });
+  if (pauseButton) pauseButton.addEventListener('click', () => requestRuntimeAction('pause'));
   const stopButton = document.getElementById('stopButton');
-  if (stopButton) stopButton.addEventListener('click', () => {
-    running = false;
-    playButton.classList.remove('is-running');
-    playButton.setAttribute('aria-label', 'Play');
-    playButton.title = 'Play';
-    playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
-    if (pauseButton) pauseButton.classList.remove('is-active');
-  });
+  if (stopButton) stopButton.addEventListener('click', () => requestRuntimeAction('stop'));
 
   document.querySelectorAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
     document.querySelectorAll('.tool-button[data-tool]').forEach(item => item.classList.toggle('is-active', item === button));
@@ -738,14 +698,12 @@ body[data-mode="split"] .environment-button { display: none; }
   }));
 
   if (codeInput) {
-    codeInput.addEventListener('input', highlightCode);
       const codeEditor = document.getElementById('codeEditor');
     if (codeEditor) codeEditor.addEventListener('scroll', event => {
       lineNumbers.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
     });
     codeInput.addEventListener('focus', () => body.classList.add('code-focused'));
     codeInput.addEventListener('blur', () => body.classList.remove('code-focused'));
-    highlightCode();
   }
 
   document.querySelectorAll('[data-insert]').forEach(button => button.addEventListener('click', () => {
@@ -755,7 +713,7 @@ body[data-mode="split"] .environment-button { display: none; }
     const insertion = button.dataset.insert.replace(/&quot;/g, '"');
     codeInput.setRangeText(insertion, start, end, 'end');
     codeInput.focus();
-    highlightCode();
+    codeInput.dispatchEvent(new Event('input', { bubbles: true }));
   }));
 
   const tabCloseButton = document.querySelector('.tab-close');
@@ -781,6 +739,7 @@ body[data-mode="split"] .environment-button { display: none; }
 })();
 
   </script>
+  <script type="module" src="./engine/editor/editor-entry.js"></script>
   <script type="module" src="./engine/entry.js"></script>
 </body>
 </html>

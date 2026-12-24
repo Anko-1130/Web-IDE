@@ -62,6 +62,9 @@ export class EngineRenderer {
     this.sceneVisibilityObserver?.observe(this.sceneView || this.canvas);
     this.frameId = 0;
     this.running = false;
+    this.previewState = "stopped";
+    this.previewElapsedMs = 0;
+    this.previewStartedAt = 0;
     this.lastTime = 0;
     this.frameCount = 0;
     this.fps = 0;
@@ -364,6 +367,37 @@ export class EngineRenderer {
     }
   }
 
+  getPreviewTimeSeconds(now = performance.now()) {
+    const elapsed = this.previewElapsedMs + (this.previewState === "running"
+      ? Math.max(0, now - this.previewStartedAt)
+      : 0);
+    return elapsed * 0.001;
+  }
+
+  setPreviewState(nextState) {
+    if (!["stopped", "running", "paused"].includes(nextState)) {
+      throw new TypeError("Invalid preview state: " + nextState);
+    }
+    if (nextState === this.previewState) return false;
+    const now = performance.now();
+    if (this.previewState === "running" && nextState !== "running") {
+      this.previewElapsedMs = this.getPreviewTimeSeconds(now) * 1000;
+    }
+    if (nextState === "stopped") {
+      this.previewElapsedMs = 0;
+      this.previewStartedAt = 0;
+    } else if (nextState === "running") {
+      this.previewStartedAt = now;
+    }
+    this.previewState = nextState;
+    this.onState({
+      status: "preview",
+      previewState: nextState,
+      message: "Scene preview " + nextState + "."
+    });
+    return true;
+  }
+
   frame(now) {
     if (!this.running) return;
     if (document.hidden || !this.sceneVisible || !this.isSceneVisible()) { this.stopLoop(); return; }
@@ -373,7 +407,7 @@ export class EngineRenderer {
     }
     this.frameId = requestAnimationFrame(this.boundFrame);
     this.resize();
-    const seconds = now * 0.001;
+    const seconds = this.getPreviewTimeSeconds(now);
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
@@ -395,6 +429,7 @@ export class EngineRenderer {
         backend: this.backend.kind,
         fps: Math.round(this.fps),
         frameMs: Number(this.frameMs.toFixed(2)),
+        gpuTimeMs: Number.isFinite(this.backend.gpuTimeMs) ? Number(this.backend.gpuTimeMs.toFixed(3)) : null,
         drawCalls: this.backend.drawCalls,
         resolution: this.canvas.width + "×" + this.canvas.height,
         quality: "Fixed",

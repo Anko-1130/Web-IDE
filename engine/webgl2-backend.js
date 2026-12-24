@@ -228,6 +228,9 @@ export class WebGL2Backend {
     this.resources = new Map();
     this.usedResources = new Set();
     this.drawCalls = 0;
+    this.timerExtension = null;
+    this.pendingGpuQueries = [];
+    this.gpuTimeMs = null;
     this.viewMatrixScratch = new Float32Array(16);
     this.cascadeMatrixScratch = new Float32Array(48);
     this.cascadeSplitScratch = new Float32Array(3);
@@ -250,6 +253,7 @@ export class WebGL2Backend {
     });
     if (!gl) throw new Error("WebGL2 is unavailable on this device.");
     this.gl = gl;
+    this.timerExtension = gl.getExtension("EXT_disjoint_timer_query_webgl2");
     this.floatColorBufferExtension = gl.getExtension("EXT_color_buffer_float");
     if (!this.floatColorBufferExtension) {
       throw new Error("WebGL2 requires EXT_color_buffer_float for invariant HDR rendering; refusing an LDR quality downgrade.");
@@ -511,10 +515,60 @@ export class WebGL2Backend {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
   }
 
+  pollGpuTimerQueries() {
+    const gl = this.gl;
+    const extension = this.timerExtension;
+    if (!gl || !extension || !this.pendingGpuQueries.length) return;
+
+    let disjoint = false;
+    try {
+      disjoint = Boolean(gl.getParameter(extension.GPU_DISJOINT_EXT));
+    } catch {
+      return;
+    }
+
+    if (disjoint) {
+      for (const query of this.pendingGpuQueries) gl.deleteQuery(query);
+      this.pendingGpuQueries.length = 0;
+      this.gpuTimeMs = null;
+      return;
+    }
+
+    let writeIndex = 0;
+    for (const query of this.pendingGpuQueries) {
+      const available = gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE);
+      if (available) {
+        const nanoseconds = gl.getQueryParameter(query, gl.QUERY_RESULT);
+        if (Number.isFinite(nanoseconds) && nanoseconds >= 0) this.gpuTimeMs = nanoseconds / 1e6;
+        gl.deleteQuery(query);
+      } else {
+        this.pendingGpuQueries[writeIndex++] = query;
+      }
+    }
+    this.pendingGpuQueries.length = writeIndex;
+  }
+
   render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
-    if (postSettings) this.postSettings = postSettings;
+    this.pollGpuTimerQueries();
+    const extension = this.timerExtension;
+    let timerQuery = null;
+    let timerStarted = false;
+    if (extension && this.pendingGpuQueries.length < 4) {
+      try {
+        timerQuery = gl.createQuery();
+        if (timerQuery) {
+          gl.beginQuery(extension.TIME_ELAPSED_EXT, timerQuery);
+          timerStarted = true;
+        }
+      } catch {
+        if (timerQuery) gl.deleteQuery(timerQuery);
+        timerQuery = null;
+      }
+    }
+    try {
+      if (postSettings) this.postSettings = postSettings;
     this.drawCalls = 0;
     const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
       geometry: object._resolvedGeometry || object.geometry, material: object,
@@ -635,10 +689,18 @@ export class WebGL2Backend {
         this.resources.delete(geometry);
       }
     }
+    } finally {
+      if (timerStarted) {
+        gl.endQuery(extension.TIME_ELAPSED_EXT);
+        this.pendingGpuQueries.push(timerQuery);
+      }
+    }
   }
 
   dispose() {
     if (!this.gl) return;
+    for (const query of this.pendingGpuQueries) this.gl.deleteQuery(query);
+    this.pendingGpuQueries.length = 0;
     for (const resource of this.resources.values()) {
       this.gl.deleteBuffer(resource.buffer);
       this.gl.deleteBuffer(resource.instanceBuffer);

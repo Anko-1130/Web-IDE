@@ -1,16 +1,46 @@
 import { EngineRenderer } from "./renderer.js";
+import { RuntimeController } from "./runtime/runtime-controller.js";
 
 const viewport = document.getElementById("viewport");
 const backendBadge = document.getElementById("engineRuntimeBadge");
 const metrics = document.getElementById("rendererMetrics");
 const headerFps = document.getElementById("headerFps");
 const headerDrawCalls = document.getElementById("headerDrawCalls");
+const profilerValues = [...document.querySelectorAll(".profiler-summary b")];
 const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
 const importHdrButton = document.getElementById("importHdrButton");
 const hdrFileInput = document.getElementById("hdrFileInput");
 let canvas = document.getElementById("engineCanvas");
 let engine;
+let runtimeController = null;
+
+const playButton = document.getElementById("playButton");
+const pauseButton = document.getElementById("pauseButton");
+const stopButton = document.getElementById("stopButton");
+playButton && (playButton.disabled = true);
+if (pauseButton) pauseButton.disabled = true;
+if (stopButton) stopButton.disabled = true;
+
+function updateRuntimeButtons({ state }) {
+  if (!playButton) return;
+  const playing = state === "running";
+  const paused = state === "paused";
+  const label = playing ? "Stop" : paused ? "Resume" : "Play";
+  playButton.disabled = false;
+  playButton.classList.toggle("is-running", playing);
+  playButton.setAttribute("aria-label", label);
+  playButton.title = label;
+  playButton.innerHTML = playing
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">' + label + '</span>';
+  if (pauseButton) {
+    pauseButton.disabled = !playing;
+    pauseButton.classList.toggle("is-active", paused);
+    pauseButton.setAttribute("aria-pressed", String(paused));
+  }
+  if (stopButton) stopButton.disabled = state === "stopped";
+}
 
 function updateState(state) {
   if (backendBadge) {
@@ -22,9 +52,16 @@ function updateState(state) {
   if (state.status === "ready" && state.fps !== undefined) {
     if (headerFps) headerFps.textContent = String(state.fps);
     if (headerDrawCalls) headerDrawCalls.textContent = String(state.drawCalls);
-    if (metrics) metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS · " +
-      state.drawCalls + " DRAWS · " + state.resolution +
-      (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
+    if (profilerValues[0]) profilerValues[0].textContent = state.frameMs + " ms";
+    if (profilerValues[1]) profilerValues[1].textContent = Number.isFinite(state.gpuTimeMs) ? state.gpuTimeMs + " ms" : "N/A";
+    if (profilerValues[2]) profilerValues[2].textContent = "N/A";
+    if (profilerValues[3]) profilerValues[3].textContent = String(state.drawCalls);
+    if (metrics) {
+      const gpu = Number.isFinite(state.gpuTimeMs) ? " · GPU " + state.gpuTimeMs + " MS" : "";
+      metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS" + gpu + " · " +
+        state.drawCalls + " DRAWS · " + state.resolution +
+        (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
+    }
   }
   if (statusLine) {
     const message = state.message || (state.backend ? state.backend + " renderer" : "Initializing graphics");
@@ -44,6 +81,8 @@ async function startEngine() {
   engine = new EngineRenderer(canvas, { onCanvas: updateCanvas, onState: updateState });
   try {
     await engine.initialize("auto");
+    runtimeController = new RuntimeController(engine, { onChange: updateRuntimeButtons });
+    updateRuntimeButtons({ state: "stopped" });
     viewport?.classList.add("engine-ready");
   } catch (error) {
     if (backendBadge) backendBadge.textContent = "GPU UNAVAILABLE";
@@ -109,5 +148,16 @@ environmentButton?.addEventListener("click", () => {
   }
 });
 
-window.addEventListener("beforeunload", () => engine?.dispose(), { once: true });
+window.addEventListener("webide:runtime-action", event => {
+  if (!runtimeController) return;
+  const action = event.detail?.action;
+  if (action === "toggle") runtimeController.toggle();
+  else if (action === "pause") runtimeController.pause();
+  else if (action === "stop") runtimeController.stop();
+});
+
+window.addEventListener("beforeunload", () => {
+  runtimeController?.dispose();
+  engine?.dispose();
+}, { once: true });
 startEngine();
