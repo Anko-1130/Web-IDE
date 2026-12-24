@@ -361,6 +361,7 @@ export class EngineRenderer {
   updateVisibleObjects() {
     this.visibleObjects.length = 0;
     for (const object of this.scene.objects) {
+      if (object.instanceBatchGroup === "weather-rain" && this.rainSystem.rainIntensity <= 0) continue;
       const scaleX = Math.abs(object.scale[0]);
       const scaleY = Math.abs(object.scale[1]);
       const scaleZ = Math.abs(object.scale[2]);
