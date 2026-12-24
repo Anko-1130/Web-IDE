@@ -6,6 +6,8 @@ import {
   mat4Perspective,
   mat4LookAt,
   mat4Orthographic,
+  extractFrustumPlanes,
+  sphereIntersectsFrustum,
   mat4Model
 } from "../engine/math.js";
 import {
@@ -86,5 +88,33 @@ test("sphere normals are unit length within floating-point tolerance", () => {
       sphere.vertices[index + 2]
     );
     assert.ok(Math.abs(length - 1) < 1e-5);
+  }
+});
+
+test("frustum culling retains in-view geometry and rejects distant spheres", () => {
+  const view = mat4LookAt(new Float32Array(16), [0, 0, 5], [0, 0, 0]);
+  const projection = mat4Perspective(new Float32Array(16), Math.PI / 3, 16 / 9, 0.1, 100);
+  const viewProjection = new Float32Array(16);
+  mat4Multiply(viewProjection, projection, view);
+  const planes = extractFrustumPlanes(viewProjection);
+  assert.equal(sphereIntersectsFrustum(planes, [0, 0, 0], 1), true);
+  assert.equal(sphereIntersectsFrustum(planes, [100, 0, 0], 1), false);
+  assert.equal(sphereIntersectsFrustum(planes, [0, 0, 120], 1), false);
+});
+
+test("geometry bounds conservatively contain every generated vertex", () => {
+  const geometries = [
+    createCube(), createSphere(24, 16), createPlane(20), createGrid(20, 20), createPyramid()
+  ];
+  for (const geometry of geometries) {
+    assert.ok(Number.isFinite(geometry.boundsRadius));
+    for (let index = 0; index < geometry.vertices.length; index += 6) {
+      const radius = Math.hypot(
+        geometry.vertices[index],
+        geometry.vertices[index + 1],
+        geometry.vertices[index + 2]
+      );
+      assert.ok(radius <= geometry.boundsRadius + 1e-4);
+    }
   }
 });
