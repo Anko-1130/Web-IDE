@@ -4,6 +4,8 @@ const viewport = document.getElementById("viewport");
 const backendButton = document.getElementById("backendToggle");
 const backendBadge = document.getElementById("engineRuntimeBadge");
 const metrics = document.getElementById("rendererMetrics");
+const headerFps = document.getElementById("headerFps");
+const headerDrawCalls = document.getElementById("headerDrawCalls");
 const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
 const qualitySelect = document.getElementById("qualitySelect");
@@ -18,9 +20,12 @@ function updateState(state) {
       : state.backend ? state.backend.toUpperCase() + " · LIVE" : "GPU INITIALIZING";
     backendBadge.dataset.state = state.status;
   }
-  if (metrics && state.status === "ready" && state.fps !== undefined) {
-    metrics.textContent = "FPS " + state.fps + " · " + state.frameMs + " MS · " +
-      state.drawCalls + " DRAWS · " + state.resolution;
+  if (state.status === "ready" && state.fps !== undefined) {
+    if (headerFps) headerFps.textContent = String(state.fps);
+    if (headerDrawCalls) headerDrawCalls.textContent = String(state.drawCalls);
+    if (metrics) metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS · " +
+      state.drawCalls + " DRAWS · " + state.resolution +
+      (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
   }
   if (statusLine) {
     const message = state.message || (state.backend ? state.backend + " renderer" : "Initializing graphics");
