@@ -22,8 +22,15 @@ The following ten feature entries have an implementation in the current PR branc
 | Rain Accumulation | Implemented — not GPU-validated | Bounded surface-wetness integration with drainage/evaporation. |
 | Wet Surface Shading | Implemented — not GPU-validated | Rain accumulation modulates base-color darkening and GGX roughness in both material shaders. |
 | Dynamic Puddles | Implemented — not GPU-validated | World-space procedural puddle mask restricted to upward-facing surfaces and driven by rainfall/accumulation. This is a shader mask, not displaced fluid geometry. |
-| Water Ripple Simulation | Implemented — not GPU-validated | Time-varying analytic ripple field perturbs the surface normal in puddle regions. This is not a hydrodynamic solver. |
+| Water Ripple Simulation | Implemented — not GPU-validated | Three directional traveling-wave fields with distinct wavelengths and analytic gradients perturb the surface normal in puddle regions; wave amplitude is coupled to the water-film/puddle mask. This remains an analytic surface model, not a hydrodynamic solver. |
 | Emissive Materials | Implemented — not GPU-validated | Per-material linear emissive color/intensity added to HDR scene radiance before tone mapping. |
+
+## Wet-surface refinement in the current PR update
+
+- Replaced the single repeating radial ripple with three directional traveling-wave components at distinct spatial frequencies in both WGSL and GLSL.
+- Uses analytic wave gradients to perturb the shading normal without extra texture fetches or finite-difference samples.
+- Added a continuous water-film factor that couples wetness and puddle coverage to the GGX roughness response.
+- The formulas and coefficients are mirrored between WebGPU and WebGL2. This is source-level parity only until browser GPU captures are compared.
 
 ## Validation still required for this milestone
 
