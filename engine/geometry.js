@@ -68,7 +68,7 @@ export function createGrid(size = 40, divisions = 40) {
     data.push(-half,0.012,p,0,1,0,0,0, half,0.012,p,0,1,0,1,0);
     data.push(p,0.012,-half,0,1,0,0,0, p,0.012,half,0,1,0,0,1);
   }
-  return { vertices: new Float32Array(data), count: data.length / 8, topology: "line-list", boundsRadius: Math.SQRT2 * size * 0.5 };
+  return { vertices: new Float32Array(data), count: data.length / 8, topology: "line-list", boundsRadius: Math.hypot(Math.SQRT2 * size * 0.5, 0.012) + 0.001 };
 }
 
 export function createPyramid() {
