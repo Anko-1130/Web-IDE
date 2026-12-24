@@ -116,7 +116,7 @@ export class RainSystem {
     const windZ = this.windZ * intensity;
     const fallSpeedScale = 0.72 + intensity * 0.28;
 
-    for (let index = 0; index < this.count; index++) {
+    for (let index = 0; intensity > 0 && index < this.count; index++) {
       const offset = index * 4;
       let x = this.offsets[offset] + windX * dt;
       let y = this.offsets[offset + 1] - this.offsets[offset + 3] * fallSpeedScale * dt;
