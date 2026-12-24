@@ -111,7 +111,7 @@ const FRAGMENT_SHADER = [
 "}",
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
-"  if(uHasBaseColorMap>0.5) baseColor.rgb*=texture(uBaseColorMap,vUv).rgb;",
+"  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
 "  if (uMaterial.w > 0.5) { outColor=vec4(baseColor.rgb,baseColor.a); return; }",
 "  vec3 n=normalize(vWorldNormal); vec3 v=normalize(uCameraPosition-vWorldPosition);",
 "  vec3 l=normalize(-uLightDirection); vec3 h=normalize(v+l);",
