@@ -1,0 +1,126 @@
+import { mat4Model, mat4NormalModel } from "./math.js";
+
+const geometryIds = new WeakMap();
+let nextGeometryId = 1;
+function geometryId(geometry) {
+  let id = geometryIds.get(geometry);
+  if (!id) { id = nextGeometryId++; geometryIds.set(geometry, id); }
+  return id;
+}
+
+function materialKey(object) {
+  const color = object.color || [1, 1, 1];
+  const map = object.baseColorMap?.id || object.baseColorMap || "";
+  return [
+    object.unlit ? 1 : 0,
+    Number(object.metalness || 0).toFixed(3),
+    Number(object.roughness ?? 0.72).toFixed(3),
+    color.map(value => Number(value).toFixed(3)).join(","),
+    map,
+    object.opacity === undefined ? 1 : Number(object.opacity).toFixed(3)
+  ].join("|");
+}
+
+/**
+ * Reuses batch records and typed-array capacity across frames. Opaque meshes
+ * are grouped by geometry/material. Transparent meshes remain individually
+ * ordered to avoid incorrect blending.
+ */
+export class RenderBatcher {
+  constructor() {
+    this.records = new Map();
+    this.active = [];
+    this.shadowActive = [];
+    this.sequence = 0;
+  }
+
+  build(objects, timeSeconds, cameraPosition, visibleObjects = objects) {
+    this.active.length = 0;
+    this.shadowActive.length = 0;
+    const visibleSet = new Set(visibleObjects);
+    const visibleMap = new Map();
+    const shadowMap = new Map();
+
+    for (const object of objects) {
+      const geometry = object._resolvedGeometry || object.geometry;
+      if (!geometry || !geometry.vertices || !geometry.count) continue;
+      const transparent = (object.opacity ?? 1) < 0.999;
+      const keyBase = geometryId(geometry) + "|" + materialKey(object);
+      const distance = Math.hypot(
+        object.position[0] - cameraPosition[0],
+        object.position[1] - cameraPosition[1],
+        object.position[2] - cameraPosition[2]
+      );
+      const key = transparent ? keyBase + "|transparent|" + this.sequence++ : keyBase;
+      let record = this.records.get(key);
+      if (!record) {
+        record = {
+          key, geometry, material: object, transparent,
+          objects: [], instanceData: new Float32Array(0), instanceCount: 0,
+          drawDistance: distance, timeSeconds
+        };
+        this.records.set(key, record);
+      }
+      record.objects.length = 0;
+      record.instanceCount = 0;
+      record.drawDistance = distance;
+      record.timeSeconds = timeSeconds;
+      if (visibleSet.has(object)) {
+        const map = transparent ? visibleMap : visibleMap;
+        map.set(key, record);
+        record.objects.push(object);
+      }
+      if (object.castShadow !== false && geometry.topology !== "line-list") {
+        let shadowRecord = shadowMap.get(keyBase);
+        if (!shadowRecord) {
+          shadowRecord = {
+            key: "shadow|" + keyBase, geometry, material: object, transparent: false,
+            objects: [], instanceData: new Float32Array(0), instanceCount: 0,
+            drawDistance: distance, timeSeconds
+          };
+          shadowMap.set(keyBase, shadowRecord);
+        }
+        shadowRecord.objects.push(object);
+      }
+    }
+
+    for (const record of visibleMap.values()) {
+      if (!record.objects.length) continue;
+      record.instanceCount = record.objects.length;
+      const required = record.instanceCount * 32;
+      if (record.instanceData.length < required) {
+        let capacity = Math.max(1, record.instanceData.length / 32);
+        while (capacity < record.instanceCount) capacity *= 2;
+        record.instanceData = new Float32Array(capacity * 32);
+      }
+      let offset = 0;
+      for (const object of record.objects) {
+        const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
+        record.instanceData.set(mat4Model(new Float32Array(16), object.position, rotation, object.scale), offset);
+        record.instanceData.set(mat4NormalModel(new Float32Array(16), rotation, object.scale), offset + 16);
+        offset += 32;
+      }
+      this.active.push(record);
+    }
+    for (const record of shadowMap.values()) {
+      if (!record.objects.length) continue;
+      record.instanceCount = record.objects.length;
+      const required = record.instanceCount * 32;
+      if (record.instanceData.length < required) {
+        let capacity = Math.max(1, record.instanceData.length / 32);
+        while (capacity < record.instanceCount) capacity *= 2;
+        record.instanceData = new Float32Array(capacity * 32);
+      }
+      let offset = 0;
+      for (const object of record.objects) {
+        const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
+        record.instanceData.set(mat4Model(new Float32Array(16), object.position, rotation, object.scale), offset);
+        record.instanceData.set(mat4NormalModel(new Float32Array(16), rotation, object.scale), offset + 16);
+        offset += 32;
+      }
+      this.shadowActive.push(record);
+    }
+    this.active.sort((a, b) => Number(a.transparent) - Number(b.transparent) || (b.transparent ? b.drawDistance - a.drawDistance : 0));
+    return { colorBatches: this.active, shadowBatches: this.shadowActive };
+  }
+}
