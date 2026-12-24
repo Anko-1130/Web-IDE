@@ -19,11 +19,16 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/uPrefilterMap/);
   assert.match(webgpu,/textureSampleLevel\(prefilteredMap/);
   assert.match(webgl,/uLightViewProjection\[3\]/);
+  assert.match(webgl,/smoothstep\(blendStart,uCascadeSplits\.y,vViewDepth\)/);
+  assert.match(webgl,/gl\.bufferSubData/);
   assert.match(webgpu,/texture_depth_2d_array/);
   assert.match(webgl,/gl\.drawArraysInstanced/);
   assert.match(webgpu,/pass\.draw\(geometry\.count,batch\.instanceCount\)/);
   assert.match(webgl,/gl\.vertexAttribDivisor/);
   assert.match(webgpu,/stepMode:"instance"/);
+  assert.match(webgpu,/textureSampleCompare/);
+  assert.match(webgpu,/retireTexture\(texture\)/);
+  assert.match(webgpu,/postUniformScratch/);
   assert.match(batching,/class RenderBatcher/);
   assert.match(cascades,/buildDirectionalCascades/);
   assert.match(renderer,/buildDirectionalCascades/);
@@ -38,6 +43,8 @@ test("HDR environment and texture streaming use precomputed GPU resources", asyn
     readEngineFile("renderer.js")
   ]);
   assert.match(hdr,/parseRadianceHDR/);
+  assert.match(hdr,/parseRadianceHDRAsync/);
+  assert.match(renderer,/parseRadianceHDRAsync/);
   assert.match(hdr,/prefilterRadianceHDR/);
   assert.match(hdr,/importanceSampleGGX/);
   assert.match(hdr,/yieldToBrowser/);
@@ -48,6 +55,7 @@ test("HDR environment and texture streaming use precomputed GPU resources", asyn
   assert.match(webgl,/gl\.generateMipmap/);
   assert.match(webgpu,/setEnvironmentIBL/);
   assert.match(webgpu,/createMipmapPipeline/);
+  assert.match(webgpu,/format:"rgba8unorm-srgb"/);
   assert.match(renderer,/loadEnvironmentHDR/);
   assert.match(renderer,/loadTexture/);
 });
@@ -83,6 +91,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
+  assert.match(geometry,/boundsRadius: Math\.hypot/);
   assert.match(renderer,/this\.canvas\.width \/ Math\.max\(1, this\.canvas\.height\)/);
   assert.match(renderer,/selectGeometryLOD/);
 });
