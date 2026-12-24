@@ -316,7 +316,10 @@ body[data-mode="split"] .environment-button { display: none; }
   .editor-toolbar { gap: 4px; }.breadcrumbs { gap: 4px; font-size: 9px; }.editor-tools { font-size: 8px; gap: 6px; }
   .editor-tools span:nth-last-child(1) { display: none; }
   .document-tab { padding: 0 7px; gap: 5px; font-size: 9px; }
-  .scene-toolbar { gap: 3px; padding-inline: 5px; }.tool-group { gap: 0; }.tool-button { width: 27px; }.tool-select { font-size: 9px; }.environment-button { max-width: 67px; }
+  .scene-toolbar { gap: 3px; padding-inline: 5px; }.tool-group { gap: 0; }.tool-button { width: 27px; }.tool-select { font-size: 9px; }.environment-button { max-width: 58px; }
+  .scene-toolbar .backend-toggle { max-width: 66px; padding-inline: 3px; font-size: 7px; }
+  .scene-toolbar .hdr-import-button { min-width: 31px; padding-inline: 3px; justify-content: center; }
+  .scene-toolbar > .tool-button[title="Focus selection"] { display: none; }
   .viewport-bottom-right { display: none; }.viewport-bottom-left { gap: 4px; bottom: 8px; left: 7px; }.coord-label { font-size: 8px; padding: 3px; }
   .mobile-nav-item { font-size: 8px; }
   .mobile-asset-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -326,8 +329,9 @@ body[data-mode="split"] .environment-button { display: none; }
   .topbar { padding-inline: 4px; }
   .topbar-left .icon-button { width: 30px; }
   .topbar-right .run-button, .topbar-right .icon-button { width: 28px; min-width: 28px; }
-  .scene-toolbar .toolbar-divider, #snapToggle { display: none; }
+  .scene-toolbar .toolbar-divider, #snapToggle, #spaceToggle { display: none; }
   .tool-button { width: 25px; }
+  .scene-toolbar .backend-toggle { max-width: 54px; }
   .environment-button { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
