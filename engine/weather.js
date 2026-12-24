@@ -89,7 +89,7 @@ export class RainSystem {
     this.windZ = Math.max(-18, Math.min(18, windZ));
   }
 
-  update(deltaSeconds, cameraPosition, groundMaterial = null) {
+  update(deltaSeconds, cameraPosition) {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) {
       throw new RangeError("Rain delta time must be a finite non-negative number.");
     }
@@ -139,7 +139,6 @@ export class RainSystem {
     const wetGain = 0.075 * intensity;
     const drying = 0.006 + this.surfaceWetness * 0.012;
     this.surfaceWetness = Math.max(0, Math.min(1, this.surfaceWetness + (wetGain - drying) * dt));
-    if (groundMaterial) groundMaterial.wetness = this.surfaceWetness;
     return this.surfaceWetness;
   }
 
