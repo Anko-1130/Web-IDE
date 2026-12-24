@@ -19,6 +19,10 @@ test("WebGL2 and WebGPU are independent native backends", async () => {
   assert.match(webgpu, /textureSampleCompare/);
   assert.match(renderer, /new WebGPUBackend/);
   assert.match(renderer, /new WebGL2Backend/);
+  assert.match(renderer, /extractFrustumPlanes/);
+  assert.match(renderer, /updateVisibleObjects/);
+  assert.match(webgl, /visibleObjects = scene.objects/);
+  assert.match(webgpu, /visibleObjects = scene.objects/);
 });
 
 test("quality presets can change shadow-map resolution at runtime", async () => {
