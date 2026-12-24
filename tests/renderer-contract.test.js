@@ -129,6 +129,9 @@ test("HDR post-process pipeline includes SSAO, bloom, depth of field and tone ma
   assert.match(webgl,/postColorFormat = gl\.RGBA16F/);
   assert.doesNotMatch(webgl,/postColorFormat = gl\.getExtension\("EXT_color_buffer_float"\) \? gl\.RGBA16F : gl\.RGBA8/);
   assert.match(webgpu,/format:"rgba16float"/);
+  assert.match(webgpu,/settings\.depth\.y/);
+  assert.match(webgl,/uExposure/);
+  assert.match(post,/exposure: 1\.0/);
   assert.match(post,/renderScale: 1/);
   assert.match(post,/FIXED_SETTINGS/);
   assert.doesNotMatch(post,/const PROFILES/);
