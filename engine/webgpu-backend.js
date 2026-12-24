@@ -24,19 +24,22 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(3) var irradianceMap: texture_cube<f32>;
 @group(0) @binding(4) var environmentSampler: sampler;
 @group(0) @binding(5) var prefilteredMap: texture_cube<f32>;
+@group(0) @binding(6) var baseColorMap: texture_2d<f32>;
+@group(0) @binding(7) var baseColorSampler: sampler;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
-  @location(2) model0: vec4<f32>,
-  @location(3) model1: vec4<f32>,
-  @location(4) model2: vec4<f32>,
-  @location(5) model3: vec4<f32>,
-  @location(6) normal0: vec4<f32>,
-  @location(7) normal1: vec4<f32>,
-  @location(8) normal2: vec4<f32>,
-  @location(9) normal3: vec4<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(3) model0: vec4<f32>,
+  @location(4) model1: vec4<f32>,
+  @location(5) model2: vec4<f32>,
+  @location(6) model3: vec4<f32>,
+  @location(7) normal0: vec4<f32>,
+  @location(8) normal1: vec4<f32>,
+  @location(9) normal2: vec4<f32>,
+  @location(10) normal3: vec4<f32>,
 };
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
@@ -46,6 +49,7 @@ struct VertexOutput {
   @location(3) lightPosition1: vec4<f32>,
   @location(4) lightPosition2: vec4<f32>,
   @location(5) viewDepth: f32,
+  @location(6) uv: vec2<f32>,
 };
 
 fn modelMatrix(input: VertexInput) -> mat4x4<f32> {
@@ -67,6 +71,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   output.lightPosition1 = uniforms.lightViewProjection1 * world;
   output.lightPosition2 = uniforms.lightViewProjection2 * world;
   output.viewDepth = dot(world.xyz-uniforms.cameraPosition.xyz,uniforms.cameraForward.xyz);
+  output.uv = input.uv;
   return output;
 }
 
@@ -138,7 +143,9 @@ fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
 
 @fragment
 fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
-  if(uniforms.material.w>0.5){return vec4<f32>(uniforms.baseColor.rgb,uniforms.baseColor.a);}
+  var baseColor=uniforms.baseColor;
+  if(uniforms.material.w>0.5){baseColor.rgb*=textureSample(baseColorMap,baseColorSampler,input.uv).rgb;}
+  if(uniforms.material.z>0.5){return vec4<f32>(baseColor.rgb,baseColor.a);}
   let n=normalize(input.worldNormal);
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
@@ -147,21 +154,21 @@ fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
   let roughness=clamp(uniforms.material.y,0.045,1.0);
   let ndl=max(dot(n,l),0.0);
   let ndv=max(dot(n,v),0.001);
-  let f0=mix(vec3<f32>(0.04),uniforms.baseColor.rgb,metallic);
+  let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
   let f=fresnelSchlick(max(dot(h,v),0.0),f0);
   let d=distributionGGX(n,h,roughness);
   let g=geometrySmith(n,v,l,roughness);
   let specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);
   let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
-  let direct=(kd*uniforms.baseColor.rgb/3.14159265+specular)*ndl*3.2*shadowVisibility(input,n,l);
+  let direct=(kd*baseColor.rgb/3.14159265+specular)*ndl*3.2*shadowVisibility(input,n,l);
   let diffuseEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(n.y*0.5+0.5,0.0,1.0));
-  var ambient=uniforms.baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);
+  var ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
   let environmentFresnel=fresnelSchlick(ndv,f0);
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
-    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*uniforms.baseColor.rgb*(1.0-metallic);
+    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*(1.0-metallic);
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
   var color=direct+ambient+specularEnvironment;
@@ -335,6 +342,7 @@ export class WebGPUBackend {
     };
     this.irradianceTexture=createCube();
     this.prefilterTexture=createCube();
+    this.materialTextures=new Map();
     this.irradianceView=this.irradianceTexture.createView({dimension:"cube"});
     this.prefilterView=this.prefilterTexture.createView({dimension:"cube"});
     this.environmentSampler=this.device.createSampler({
@@ -343,6 +351,14 @@ export class WebGPUBackend {
     });
     this.environmentReady=0;
     this.prefilterMaxMip=0;
+    const whiteData=new Uint8Array([255,255,255,255]);
+    this.whiteTexture=this.device.createTexture({
+      size:{width:1,height:1},format:"rgba8unorm",
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
+    });
+    this.device.queue.writeTexture({texture:this.whiteTexture},whiteData,{bytesPerRow:4,rowsPerImage:1},{width:1,height:1});
+    this.whiteView=this.whiteTexture.createView();
+    this.whiteSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
   }
 
   uploadCubeMap(levels) {
@@ -399,7 +415,9 @@ export class WebGPUBackend {
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}}
+      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
+      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
@@ -422,16 +440,17 @@ export class WebGPUBackend {
     const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout]});
     const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.emptyBindGroupLayout,this.shadowBindGroupLayout]});
     const geometryBuffer=[{
-      arrayStride:24,stepMode:"vertex",
+      arrayStride:32,stepMode:"vertex",
       attributes:[
         {shaderLocation:0,offset:0,format:"float32x3"},
-        {shaderLocation:1,offset:12,format:"float32x3"}
+        {shaderLocation:1,offset:12,format:"float32x3"},
+        {shaderLocation:2,offset:24,format:"float32x2"}
       ]
     }];
     const instanceBuffer=[{
       arrayStride:128,stepMode:"instance",
       attributes:Array.from({length:8},(_,index)=>({
-        shaderLocation:index+2,offset:index*16,format:"float32x4"
+        shaderLocation:index+3,offset:index*16,format:"float32x4"
       }))
     }];
     const makePipeline=(topology,transparent=false)=>this.device.createRenderPipeline({
@@ -554,6 +573,7 @@ export class WebGPUBackend {
   }
 
   rebuildBatchBindGroup(resource) {
+    const textureAsset=resource.materialId?this.materialTextures.get(resource.materialId):null;
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
@@ -562,7 +582,9 @@ export class WebGPUBackend {
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
         {binding:4,resource:this.environmentSampler},
-        {binding:5,resource:this.prefilterView}
+        {binding:5,resource:this.prefilterView},
+        {binding:6,resource:textureAsset?.view||this.whiteView},
+        {binding:7,resource:textureAsset?.sampler||this.whiteSampler}
       ]
     });
   }
@@ -583,7 +605,8 @@ export class WebGPUBackend {
         size:instanceCapacity*128,
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
-      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity};
+      const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
+      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId};
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
     }
@@ -603,7 +626,8 @@ export class WebGPUBackend {
     data.set(viewProjection,0);
     const color=material.color||[1,1,1];
     data.set([color[0],color[1],color[2],material.opacity??1],16);
-    data.set([material.metalness||0,material.roughness??0.72,0,material.unlit?1:0],20);
+    const textureId=material.baseColorMap?.id||material.baseColorMap||null;
+    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,textureId&&this.materialTextures.has(textureId)?1:0],20);
     data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],24);
     data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],28);
     data.set(cascades.matrices[0],32);
@@ -621,6 +645,14 @@ export class WebGPUBackend {
   uploadInstances(resource,batch) {
     const used=batch.instanceData.subarray(0,batch.instanceCount*32);
     this.device.queue.writeBuffer(resource.instanceBuffer,0,used);
+  }
+
+  setMaterialTexture(id,resource) {
+    if(!id||!resource) return;
+    const previous=this.materialTextures.get(id);
+    if(previous&&previous!==resource) previous.dispose?.();
+    this.materialTextures.set(id,resource);
+    for(const batch of this.batchResources.values()) if(batch.materialId===id) this.rebuildBatchBindGroup(batch);
   }
 
   async uploadTexture(asset) {
@@ -764,6 +796,7 @@ export class WebGPUBackend {
     this.shadowTexture?.destroy();
     this.irradianceTexture?.destroy();
     this.prefilterTexture?.destroy();
+    this.whiteTexture?.destroy();
     this.postUniformBuffer?.destroy();
     this.device?.destroy();
     this.device=null;
