@@ -172,7 +172,7 @@ fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
 `;
 
 const POST_WGSL = `
-struct PostUniforms { params: vec4<f32>, lens: vec4<f32> };
+struct PostUniforms { params: vec4<f32>, lens: vec4<f32>, depth: vec4<f32> };
 @group(0) @binding(0) var sceneTexture: texture_2d<f32>;
 @group(0) @binding(1) var depthTexture: texture_depth_2d;
 @group(0) @binding(2) var postSampler: sampler;
@@ -223,7 +223,7 @@ fn aces(x:vec3<f32>)->vec3<f32>{
   }
   bloom*=settings.params.y/8.0;
   let focusDelta=abs(centerDepth-settings.lens.w);
-  let blurAmount=clamp(focusDelta/max(settings.params.z,0.001),0.0,1.0)*settings.params.z;
+  let blurAmount=clamp((focusDelta-settings.depth.x)/max(settings.depth.x,0.001),0.0,1.0)*settings.params.z;
   let blur=(
     textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(2.0,0.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(2.0,0.0)).rgb+
@@ -299,6 +299,7 @@ export class WebGPUBackend {
     this.createFallbackEnvironment();
     this.createLayoutsAndPipelines();
     this.createMipmapPipeline();
+    await this.createPostPipeline();
     this.createPostTargets();
     return this;
   }
@@ -391,6 +392,7 @@ export class WebGPUBackend {
   }
 
   createLayoutsAndPipelines() {
+    this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:416}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
@@ -399,6 +401,7 @@ export class WebGPUBackend {
       {binding:4,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}}
     ]});
+    this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -417,7 +420,7 @@ export class WebGPUBackend {
     const errors=info.messages.filter(message=>message.type==="error");
     if(errors.length) throw new Error("WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
     const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout]});
-    const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.shadowBindGroupLayout]});
+    const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.emptyBindGroupLayout,this.shadowBindGroupLayout]});
     const geometryBuffer=[{
       arrayStride:24,stepMode:"vertex",
       attributes:[
@@ -431,16 +434,21 @@ export class WebGPUBackend {
         shaderLocation:index+2,offset:index*16,format:"float32x4"
       }))
     }];
-    const makePipeline=topology=>this.device.createRenderPipeline({
+    const makePipeline=(topology,transparent=false)=>this.device.createRenderPipeline({
       layout:mainLayout,
       vertex:{module,entryPoint:"vertexMain",buffers:[...geometryBuffer,...instanceBuffer]},
-      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float"}]},
+      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float",blend:transparent?{
+        color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},
+        alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}
+      }:undefined}]},
       primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
-      depthStencil:{format:"depth24plus",depthWriteEnabled:true,depthCompare:"less-equal"}
+      depthStencil:{format:"depth24plus",depthWriteEnabled:!transparent,depthCompare:"less-equal"}
     });
     this.pipelines={
       "triangle-list":makePipeline("triangle-list"),
-      "line-list":makePipeline("line-list")
+      "line-list":makePipeline("line-list"),
+      "transparent-triangle-list":makePipeline("triangle-list",true),
+      "transparent-line-list":makePipeline("line-list",true)
     };
     this.shadowPipeline=this.device.createRenderPipeline({
       layout:shadowLayout,
@@ -448,10 +456,17 @@ export class WebGPUBackend {
       primitive:{topology:"triangle-list",cullMode:"back"},
       depthStencil:{format:"depth32float",depthWriteEnabled:true,depthCompare:"less"}
     });
-    const error=await this.device.popErrorScope?.();
+    const error=await this.device.popErrorScope();
     if(error) throw new Error("WebGPU pipeline validation failed: "+error.message);
 
     this.shadowDummyLayout=this.mainBindGroupLayout;
+  }
+
+  async setShadowResolution(size) {
+    if(!this.device||size===this.shadowSize) return;
+    this.shadowSize=size;
+    this.createShadowTexture();
+    for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
   }
 
   createPostTargets() {
@@ -470,7 +485,7 @@ export class WebGPUBackend {
     });
     this.depthView=this.depthTexture.createView();
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
-    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.postBindGroup=this.device.createBindGroup({
       layout:this.postBindGroupLayout,
       entries:[
@@ -482,12 +497,12 @@ export class WebGPUBackend {
     });
   }
 
-  createPostPipeline() {
+  async createPostPipeline() {
     this.postBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:32}}
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:48}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -700,7 +715,9 @@ export class WebGPUBackend {
     for(const batch of colorBatches){
       const resource=this.getBatchResource(batch);
       const geometry=this.getGeometryResource(batch.geometry);
-      scenePass.setPipeline(this.pipelines[geometry.topology]||this.pipelines["triangle-list"]);
+      scenePass.setPipeline(batch.transparent
+        ? (this.pipelines["transparent-"+geometry.topology]||this.pipelines["transparent-triangle-list"])
+        : (this.pipelines[geometry.topology]||this.pipelines["triangle-list"]));
       scenePass.setBindGroup(0,resource.bindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
@@ -716,7 +733,8 @@ export class WebGPUBackend {
       this.postSettings.bloomThreshold,
       0.08,180,
       this.postSettings.bloomRadius,
-      this.postSettings.focusDistance
+      this.postSettings.focusDistance,
+      this.postSettings.focusRange,0,0,0
     ]);
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const finalPass=encoder.beginRenderPass({
