@@ -5,8 +5,8 @@ This ledger complements `GRAPHICS-ABSOLUTE-PRINCIPLES.md`. It records implementa
 Status meanings:
 - **Not started** — no engine implementation exists.
 - **In progress** — a partial implementation exists, dependencies or required behavior are still missing.
-- **Implemented — automated validation passed** — implementation exists, but required repository tests or static contracts have not yet passed.
-- **Implemented — automated validation passed** — implementation exists, but the latest branch-head repository test suite has not yet completed successfully. Physical-device GPU validation is optional and is not required for completion.
+- **Implemented — automated validation pending** — implementation exists, but required repository tests or static contracts have not yet passed.
+- **Implemented — automated validation passed** — implementation exists and the latest branch-head repository test suite has completed successfully. Physical-device GPU validation is optional and is not required for completion.
 
 ## Current milestone: rain, wet surfaces and emissive lighting
 
@@ -99,7 +99,7 @@ The top 30 are implemented as a dependency graph, not 30 isolated toggles:
 
 ## Latest implementation increment
 
-- Local-light selection now runs per render batch on both backends, rather than selecting a single scene-global first-16 list. WebGPU stores a distinct light uniform buffer/bind group per batch so successive batch uploads cannot overwrite one another before the draw submission.
+- A lossless logarithmic-Z clustered-light list now replaces the fixed 16-light shader array on both backends. WebGPU consumes CSR lists through read-only storage buffers; WebGL2 consumes the same lists through RGBA32F/RG32UI/R32UI textures. Cluster lists have no fixed per-cluster light cap; API storage/texture limits fail closed rather than silently dropping lights.
 - GGX visibility now uses the height-correlated Smith formulation on both backends; IBL uses roughness-aware Fresnel and energy-weighted diffuse contribution.
 - Wet-surface normal perturbations are transformed into view space and written to the normal MRT used by SSR. Puddle coverage uses upward-facing normals rather than absolute normal-Y, and water-film roughness is applied once rather than attenuated twice.
 - Both backends now apply an explicit fixed exposure parameter immediately before ACES tone mapping. This is an authored constant/configuration, not auto exposure or device-dependent quality adaptation.
