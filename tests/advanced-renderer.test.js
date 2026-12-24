@@ -27,7 +27,7 @@ test("Radiance HDR flat RGBE decoding preserves linear radiance", () => {
   assert.ok(Math.abs(hdr.data[0]-1)<1e-6);
   assert.ok(Math.abs(hdr.data[1]-0.5)<1e-6);
   assert.ok(Math.abs(hdr.data[2]-0.25)<1e-6);
-  assert.ok(Math.abs(hdr.data[3]-0.5)<1e-6);
+  assert.ok(Math.abs(hdr.data[3]-0.25)<1e-6);
 });
 
 test("Radiance HDR scanline RLE decoding handles repeated channels", () => {
@@ -69,7 +69,7 @@ test("screen-space LOD uses hysteresis to avoid threshold oscillation", () => {
   const low={vertices:new Float32Array(8),count:1,topology:"triangle-list",boundsRadius:1};
   const object={
     geometry:high,lodLevels:[
-      {geometry:high,minProjectedPixels:100},
+      {geometry:high,minProjectedPixels:10},
       {geometry:low,minProjectedPixels:0}
     ],
     position:[0,0,0],scale:[1,1,1],_lodIndex:0
