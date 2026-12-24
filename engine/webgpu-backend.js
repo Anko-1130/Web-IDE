@@ -397,7 +397,10 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     let reflection=traceSSR(input.uv,viewPosition+viewNormal*0.035,reflect(normalize(viewPosition),viewNormal),roughness,dimensions);
     if(reflection.a>0.0){
       let environmentSpecular=textureSample(reflectionTexture,postSampler,input.uv).rgb;
-      let screenSpecular=reflection.rgb*mix(vec3<f32>(0.04),vec3<f32>(1.0),clamp(metallic,0.0,1.0));
+      let viewDirection=normalize(-viewPosition);
+      let dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,viewNormal),0.0),5.0);
+      let reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));
+      let screenSpecular=reflection.rgb*reflectionFresnel;
       color+=(screenSpecular-environmentSpecular)*reflection.a;
     }
   }
