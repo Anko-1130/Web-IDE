@@ -61,14 +61,27 @@ function projectBounds(light, viewMatrix, projectionMatrix, grid, near, far, dep
   if (depth-radius>near) {
     const clip=transformPoint(projectionMatrix,[vx,vy,vz]);
     if (Math.abs(clip[3])<1e-8) return null;
-    const cx=clip[0]/clip[3], cy=clip[1]/clip[3];
-    const nearest=Math.max(near,depth-radius);
-    const rx=Math.abs(projectionMatrix[0])*radius/nearest;
-    const ry=Math.abs(projectionMatrix[5])*radius/nearest;
-    const px0=(cx-rx)*0.5*grid.width+grid.width*0.5;
-    const px1=(cx+rx)*0.5*grid.width+grid.width*0.5;
-    const py0=(cy-ry)*0.5*grid.height+grid.height*0.5;
-    const py1=(cy+ry)*0.5*grid.height+grid.height*0.5;
+    // Project all eight corners of the view-space sphere's enclosing AABB.
+    // A center +/- radius/depth approximation can under-bound eccentric lights
+    // near screen edges. The AABB is conservative and exact under perspective.
+    let minNdcX=Infinity,maxNdcX=-Infinity,minNdcY=Infinity,maxNdcY=-Infinity;
+    const nearDepth=depth-radius,farDepth=depth+radius;
+    for(const sx of [-1,1]) for(const sy of [-1,1]) for(const depthOffset of [-1,1]) {
+      const cornerClip=transformPoint(projectionMatrix,[
+        vx+sx*radius,vy+sy*radius,-(depth+depthOffset*radius)
+      ]);
+      if(cornerClip[3]<=1e-8) {
+        minNdcX=-Infinity; maxNdcX=Infinity; minNdcY=-Infinity; maxNdcY=Infinity;
+        break;
+      }
+      const ndcX=cornerClip[0]/cornerClip[3],ndcY=cornerClip[1]/cornerClip[3];
+      minNdcX=Math.min(minNdcX,ndcX); maxNdcX=Math.max(maxNdcX,ndcX);
+      minNdcY=Math.min(minNdcY,ndcY); maxNdcY=Math.max(maxNdcY,ndcY);
+    }
+    const px0=(minNdcX*0.5+0.5)*grid.width-1;
+    const px1=(maxNdcX*0.5+0.5)*grid.width+1;
+    const py0=(minNdcY*0.5+0.5)*grid.height-1;
+    const py1=(maxNdcY*0.5+0.5)*grid.height+1;
     if (px1<0 || px0>=grid.width || py1<0 || py0>=grid.height) return null;
     minX=clamp(Math.floor(px0/grid.tileSize),0,grid.tilesX-1);
     maxX=clamp(Math.floor(px1/grid.tileSize),0,grid.tilesX-1);
