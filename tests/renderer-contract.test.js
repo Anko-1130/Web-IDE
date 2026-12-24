@@ -58,6 +58,9 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/float waveA=dot\(ripplePosition/);
   assert.match(webgl,/vec2 rippleGradient=normalize/);
   assert.match(webgl,/dielectricFresnel=0\.04\+0\.96\*pow/);
+  assert.match(webgl,/reflectionNormal=normalize\(mat3\(uViewMatrix\)\*n\)/);
+  assert.match(webgl,/groundMask=smoothstep\(0\.88,0\.995,max\(n\.y,0\.0\)\)/);
+  assert.match(webgl,/roughness=filmRoughness/);
   assert.match(webgpu,/uniforms\.emissive/);
   assert.match(webgpu,/uniforms\.surfaceParams/);
   assert.match(webgpu,/uniforms\.weatherParams/);
@@ -67,6 +70,9 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/let waveA=dot\(ripplePosition/);
   assert.match(webgpu,/let rippleGradient=normalize/);
   assert.match(webgpu,/dielectricFresnel=0\.04\+0\.96\*pow/);
+  assert.match(webgpu,/reflectionNormal=normalize\(\(uniforms\.viewMatrix\*vec4<f32>\(n,0\.0\)\)\.xyz\)/);
+  assert.match(webgpu,/groundMask=smoothstep\(0\.88,0\.995,max\(n\.y,0\.0\)\)/);
+  assert.match(webgpu,/roughness=filmRoughness/);
   assert.match(renderer,/new RainSystem/);
   assert.match(renderer,/this\.rainSystem\.update/);
   assert.match(renderer,/setWeather\(settings/);
