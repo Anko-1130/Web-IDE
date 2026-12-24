@@ -55,6 +55,9 @@ const FRAGMENT_SHADER = [
 "in float vViewDepth;",
 "uniform vec4 uBaseColor;",
 "uniform vec4 uMaterial;",
+"uniform vec4 uEmissive;",
+"uniform vec4 uSurface;",
+"uniform vec4 uWeather;",
 "uniform vec3 uLightDirection;",
 "uniform vec3 uCameraPosition;",
 "uniform sampler2D uShadowMap;",
@@ -80,6 +83,9 @@ const FRAGMENT_SHADER = [
 "float distributionGGX(vec3 n, vec3 h, float roughness) { float a=roughness*roughness; float a2=a*a; float ndh=max(dot(n,h),0.0); float d=ndh*ndh*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }",
 "float geometrySchlickGGX(float ndv, float roughness) { float r=roughness+1.0; float k=(r*r)/8.0; return ndv/max(ndv*(1.0-k)+k,0.0001); }",
 "float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness); }",
+"float hash21(vec2 p) { p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }",
+"float valueNoise(vec2 p) { vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y); }",
+"float puddleNoise(vec2 p) { float value=0.0,weight=0.5; for(int i=0;i<4;i++){ value+=valueNoise(p)*weight; p=p*2.03+vec2(17.1,9.2); weight*=0.5; } return value; }",
 "vec2 encodeOctahedral(vec3 n) { n /= max(abs(n.x)+abs(n.y)+abs(n.z),0.00001); vec2 p=n.xy; if(n.z<0.0) p=(1.0-abs(p.yx))*sign(p.xy); return p*0.5+0.5; }",
 "vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=(d*g*f)/max(4.0*ndv*ndl,0.001); vec3 kd=(vec3(1.0)-f)*(1.0-metallic); return (kd*baseColor/PI+specular)*radiance*ndl; }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
@@ -123,9 +129,22 @@ const FRAGMENT_SHADER = [
 "  vec4 baseColor=uBaseColor;",
 "  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
 "  if (uMaterial.w > 0.5) { outColor=vec4(baseColor.rgb,baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); return; }",
-"  vec3 n=normalize(vWorldNormal); vec3 v=normalize(uCameraPosition-vWorldPosition);",
+"  vec3 n=normalize(vWorldNormal);",
+"  float metallic=clamp(uMaterial.x,0.0,1.0);",
+"  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
+"  float groundMask=smoothstep(0.88,0.995,abs(n.y));",
+"  float puddleField=puddleNoise(vWorldPosition.xz*0.22);",
+"  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*uWeather.y;",
+"  float wetness=clamp(uSurface.x*uWeather.y+puddleMask,0.0,1.0);",
+"  baseColor.rgb*=1.0-wetness*0.24;",
+"  float roughness=mix(baseRoughness,max(0.045,baseRoughness*0.24),wetness);",
+"  vec2 rippleCell=fract(vWorldPosition.xz*0.15)-0.5;",
+"  float rippleRadius=length(rippleCell);",
+"  float rippleWave=cos(rippleRadius*42.0-uWeather.x*3.7);",
+"  float rippleAmount=puddleMask*uSurface.z*0.035*rippleWave;",
+"  n=normalize(n+vec3(rippleCell.x*rippleAmount,0.0,rippleCell.y*rippleAmount));",
+"  vec3 v=normalize(uCameraPosition-vWorldPosition);",
 "  vec3 l=normalize(-uLightDirection);",
-"  float metallic=clamp(uMaterial.x,0.0,1.0); float roughness=clamp(uMaterial.y,0.045,1.0);",
 "  float ndv=max(dot(n,v),0.001);",
 "  vec3 f0=mix(vec3(0.04),baseColor.rgb,metallic);",
 "  vec3 direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3(3.2))*shadowVisibility(n,l);",
@@ -158,7 +177,7 @@ const FRAGMENT_SHADER = [
 "    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*(1.0-metallic);",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
 "  }",
-"  vec3 color=direct+localDirect+ambient+specularEnvironment;",
+"  vec3 color=direct+localDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
 "  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
 "  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
 "  outColor=vec4(color,baseColor.a);",
@@ -365,7 +384,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uLocalLights[0]", "uLocalLightCount"
+      "uBaseColorMap", "uHasBaseColorMap", "uLocalLights[0]", "uLocalLightCount", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
@@ -706,6 +725,11 @@ export class WebGL2Backend {
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
+      const emissive = material.emissiveColor || [0,0,0];
+      gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
+      gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, 0);
+      const weather = scene.weather || {};
+      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.windX || 0, weather.windZ || 0);
       const textureId=material.baseColorMap?.id||material.baseColorMap;
       const textureResource=textureId?this.materialTextures.get(textureId):null;
       gl.activeTexture(gl.TEXTURE3);
