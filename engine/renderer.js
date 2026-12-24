@@ -32,6 +32,9 @@ export class EngineRenderer {
     this.cascadeData = null;
     this.postSettings = getPostProcessSettings("High");
     this.lastRenderBatches = null;
+    this.lastCameraState = null;
+    this.scene.cameraForward = new Float32Array([0, 0, -1]);
+    this.scene.cameraTarget = new Float32Array([0, 0.85, 0]);
     this.preference = "auto";
     this.quality = "High";
     this.maxPixelRatio = 1.6;
@@ -47,7 +50,13 @@ export class EngineRenderer {
     this.lastStatsAt = 0;
     this.lastWidth = 0;
     this.lastHeight = 0;
-    this.camera = { target: [0, 0.85, 0], yaw: 0.72, pitch: 0.48, distance: 10.8 };
+    this.camera = {
+      target: new Float32Array([0, 0.85, 0]),
+      position: new Float32Array(3),
+      yaw: 0.72,
+      pitch: 0.48,
+      distance: 10.8
+    };
     this.view = new Float32Array(16);
     this.projection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
@@ -218,6 +227,11 @@ export class EngineRenderer {
     if (!this.running && !document.hidden) this.startLoop();
   }
 
+  updatePostSettings() {
+    this.postSettings = getPostProcessSettings(this.quality, this.renderScale);
+    this.backend?.setPostProcessSettings?.(this.postSettings);
+  }
+
   setQuality(name) {
     const allowed = ["Auto", "Mobile", "Balanced", "High", "Ultra"];
     this.quality = allowed.includes(name) ? name : "Auto";
@@ -234,12 +248,12 @@ export class EngineRenderer {
     };
     const profile = profiles[this.quality];
     this.maxPixelRatio = profile.pixelRatio;
-    this.postSettings = getPostProcessSettings(this.quality, this.renderScale);
     this.renderScale = 1;
+    this.updatePostSettings();
     this.lowFpsSamples = 0;
     this.stableFpsSamples = 0;
     this.backend?.setShadowResolution(profile.shadowResolution);
-    this.backend?.setPostProcessSettings?.(this.postSettings);
+    this.lastCameraState = null;
     this.lastWidth = 0;
     this.lastHeight = 0;
     this.resize();
@@ -252,25 +266,49 @@ export class EngineRenderer {
 
   updateCamera() {
     const { target, yaw, pitch, distance } = this.camera;
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const light = this.scene.lightDirection;
+    const shadowResolution = this.backend?.shadowSize || 1024;
+    const previous = this.lastCameraState;
+    if (previous &&
+      previous.yaw === yaw && previous.pitch === pitch && previous.distance === distance &&
+      previous.targetX === target[0] && previous.targetY === target[1] && previous.targetZ === target[2] &&
+      previous.aspect === aspect && previous.shadowResolution === shadowResolution &&
+      previous.lightX === light[0] && previous.lightY === light[1] && previous.lightZ === light[2]) {
+      return;
+    }
+
     const horizontal = Math.cos(pitch) * distance;
     this.cameraPosition[0] = target[0] + Math.sin(yaw) * horizontal;
     this.cameraPosition[1] = target[1] + Math.sin(pitch) * distance;
     this.cameraPosition[2] = target[2] + Math.cos(yaw) * horizontal;
     mat4LookAt(this.view, this.cameraPosition, target);
-    const forward = [target[0]-this.cameraPosition[0],target[1]-this.cameraPosition[1],target[2]-this.cameraPosition[2]];
-    const forwardLength = Math.hypot(forward[0],forward[1],forward[2]) || 1;
-    this.scene.cameraForward = [forward[0]/forwardLength,forward[1]/forwardLength,forward[2]/forwardLength];
-    this.scene.cameraTarget = [...target];
-    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const forwardX = target[0] - this.cameraPosition[0];
+    const forwardY = target[1] - this.cameraPosition[1];
+    const forwardZ = target[2] - this.cameraPosition[2];
+    const forwardLength = Math.hypot(forwardX, forwardY, forwardZ) || 1;
+    this.scene.cameraForward[0] = forwardX / forwardLength;
+    this.scene.cameraForward[1] = forwardY / forwardLength;
+    this.scene.cameraForward[2] = forwardZ / forwardLength;
+    this.scene.cameraTarget[0] = target[0];
+    this.scene.cameraTarget[1] = target[1];
+    this.scene.cameraTarget[2] = target[2];
+    this.camera.position.set(this.cameraPosition);
+
     const fov = Math.PI / 3.2;
     mat4Perspective(this.projection, fov, aspect, 0.08, 180);
     mat4Multiply(this.viewProjection, this.projection, this.view);
     extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
-    this.camera.position = Array.from(this.cameraPosition);
     this.cascadeData = buildDirectionalCascades(
-      this.camera, aspect, this.scene.lightDirection,
-      { near: 0.08, far: 180, fov, resolution: this.backend?.shadowSize || 1024, lambda: 0.68 }
+      this.camera, aspect, light,
+      { near: 0.08, far: 180, fov, resolution: shadowResolution, lambda: 0.68 }
     );
+    this.lastCameraState = {
+      yaw, pitch, distance,
+      targetX: target[0], targetY: target[1], targetZ: target[2],
+      aspect, shadowResolution,
+      lightX: light[0], lightY: light[1], lightZ: light[2]
+    };
   }
 
   updateVisibleObjects() {
@@ -300,13 +338,11 @@ export class EngineRenderer {
     this.frameId = requestAnimationFrame(this.boundFrame);
     this.resize();
     const seconds = now * 0.001;
-    const delta = this.lastTime ? Math.min((now - this.lastTime) / 1000, 0.05) : 0;
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
-    this.postSettings = getPostProcessSettings(this.quality, this.renderScale);
     this.backend.render(
       this.scene, this.viewProjection, this.cameraPosition, seconds,
       this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings
@@ -324,6 +360,7 @@ export class EngineRenderer {
           this.stableFpsSamples = 0;
           if (this.lowFpsSamples >= 3 && this.renderScale > 0.68) {
             this.renderScale = Math.max(0.68, this.renderScale - 0.1);
+            this.updatePostSettings();
             this.lowFpsSamples = 0;
             this.lastWidth = 0;
             this.resize();
@@ -333,6 +370,7 @@ export class EngineRenderer {
           this.lowFpsSamples = 0;
           if (this.stableFpsSamples >= 10 && this.renderScale < 1) {
             this.renderScale = Math.min(1, this.renderScale + 0.05);
+            this.updatePostSettings();
             this.stableFpsSamples = 0;
             this.lastWidth = 0;
             this.resize();
