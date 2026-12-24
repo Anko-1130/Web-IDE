@@ -212,7 +212,7 @@ export class WebGL2Backend {
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection) {
+  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection, visibleObjects = scene.objects) {
     const gl = this.gl;
     if (!gl || !this.program) return;
     this.drawCalls = 0;
@@ -247,7 +247,7 @@ export class WebGL2Backend {
     gl.uniform3fv(this.uniforms.uEnvironmentBottom, scene.environmentBottom);
     gl.uniform3fv(this.uniforms.uFogColor, scene.fogColor);
     gl.uniform2f(this.uniforms.uEnvironmentParams, scene.fogDensity, scene.environmentIntensity);
-    for (const object of scene.objects) {
+    for (const object of visibleObjects) {
       const resource = this.getResource(object.geometry);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
