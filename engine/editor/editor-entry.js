@@ -33,7 +33,12 @@ if (input && highlight && lineNumbers) {
     ".webide-problem-location{margin-left:auto;color:#858b93;white-space:nowrap}",
     ".webide-empty{padding:12px;color:#858b93}",
     ".webide-save-state{color:#858b93}",
-    ".webide-completion-count{margin-left:5px;padding:1px 5px;border-radius:8px;background:rgba(255,255,255,.08);font-size:9px}"
+    ".webide-completion-count{margin-left:5px;padding:1px 5px;border-radius:8px;background:rgba(255,255,255,.08);font-size:9px}",
+    ".webide-completions{position:absolute;z-index:15;top:44px;right:14px;width:min(320px,calc(100% - 62px));max-height:220px;overflow:auto;padding:4px;border:1px solid #454a50;border-radius:5px;background:#202328;box-shadow:0 8px 28px rgba(0,0,0,.42)}",
+    ".webide-completions[hidden]{display:none}",
+    ".webide-completion{width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:3px;background:transparent;color:#dce1e5;text-align:left;font:10px/1.4 var(--mono,monospace)}",
+    ".webide-completion[aria-selected=true],.webide-completion:hover{background:#343a41}",
+    ".webide-completion-detail{margin-left:auto;color:#858d96;font:9px var(--ui,sans-serif)}"
   ].join("");
   document.head.append(style);
 
@@ -85,6 +90,16 @@ if (input && highlight && lineNumbers) {
 
   const model = new EditorDocument(input.value, { maxHistory: 100, maxBytes: 10 * 1024 * 1024 });
   const language = new EditorLanguageService();
+  const codeEditor = document.getElementById("codeEditor");
+  const completionPopup = document.createElement("div");
+  completionPopup.className = "webide-completions";
+  completionPopup.hidden = true;
+  completionPopup.setAttribute("role", "listbox");
+  completionPopup.setAttribute("aria-label", "Code completions");
+  codeEditor?.append(completionPopup);
+  let completionItems = [];
+  let activeCompletionIndex = 0;
+  let completionRange = { start: 0, end: 0 };
   const storage = new ProjectStorage({ maxFileBytes: 10 * 1024 * 1024 });
   let storageReady = false;
   let saveTimer = 0;
@@ -276,7 +291,69 @@ if (input && highlight && lineNumbers) {
     updateStatus();
   });
 
+  function closeCompletions() {
+    completionPopup.hidden = true;
+    completionPopup.replaceChildren();
+    completionItems = [];
+    activeCompletionIndex = 0;
+  }
+
+  function applyCompletion(index = activeCompletionIndex) {
+    const item = completionItems[index];
+    if (!item) return;
+    input.setRangeText(item.label, completionRange.start, completionRange.end, "end");
+    closeCompletions();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  }
+
+  function showCompletions() {
+    const result = language.getCompletions(model.value, input.selectionStart);
+    completionRange = { start: result.start, end: result.end };
+    completionItems = result.items.slice(0, 14);
+    activeCompletionIndex = 0;
+    completionPopup.replaceChildren();
+
+    if (completionItems.length === 0) {
+      closeCompletions();
+      return;
+    }
+
+    completionItems.forEach((item, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "webide-completion";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", String(index === activeCompletionIndex));
+      const label = document.createElement("span");
+      label.textContent = item.label;
+      const detail = document.createElement("span");
+      detail.className = "webide-completion-detail";
+      detail.textContent = item.kind;
+      button.append(label, detail);
+      button.addEventListener("mousedown", event => event.preventDefault());
+      button.addEventListener("click", () => applyCompletion(index));
+      completionPopup.append(button);
+    });
+    completionPopup.hidden = false;
+  }
+
+  function selectCompletion(nextIndex) {
+    if (completionPopup.hidden || completionItems.length === 0) return false;
+    activeCompletionIndex = (nextIndex + completionItems.length) % completionItems.length;
+    completionPopup.querySelectorAll(".webide-completion").forEach((button, index) => {
+      button.setAttribute("aria-selected", String(index === activeCompletionIndex));
+    });
+    return true;
+  }
+
+  function updateHoverHelp() {
+    const hover = language.getHover(model.value, input.selectionStart);
+    input.title = hover ? hover.contents : "Ctrl+Space: completions · F2: rename symbol · Shift+Alt+F: format";
+  }
+
   input.addEventListener("input", () => {
+    closeCompletions();
     try {
       model.setValue(input.value);
     } catch (error) {
@@ -284,6 +361,73 @@ if (input && highlight && lineNumbers) {
       saveState.textContent = "Document too large";
       saveState.title = error instanceof Error ? error.message : String(error);
     }
+    updateCursorStatus();
+    updateHoverHelp();
+  });
+
+  input.addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.code === "Space") {
+      event.preventDefault();
+      showCompletions();
+      return;
+    }
+    if (!completionPopup.hidden) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        selectCompletion(activeCompletionIndex + 1);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        selectCompletion(activeCompletionIndex - 1);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        applyCompletion();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeCompletions();
+        return;
+      }
+    }
+    if (event.key === "F2") {
+      const currentToken = tokenizeSource(model.value).find(token =>
+        token.start <= input.selectionStart && input.selectionStart <= token.end &&
+        ["identifier", "type"].includes(token.type)
+      );
+      if (!currentToken) return;
+      event.preventDefault();
+      const replacement = window.prompt("Rename symbol", currentToken.value);
+      if (replacement === null || replacement === currentToken.value) return;
+      try {
+        const result = language.renameSymbol(model.value, currentToken.start, replacement);
+        model.setValue(result.source);
+        input.value = model.value;
+        updateCursorStatus();
+      } catch (error) {
+        saveState.textContent = "Rename rejected";
+        saveState.title = error instanceof Error ? error.message : String(error);
+      }
+      return;
+    }
+    if (event.shiftKey && event.altKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      model.setValue(language.formatDocument(model.value));
+      input.value = model.value;
+      updateCursorStatus();
+    }
+  });
+
+  input.addEventListener("click", event => {
+    updateHoverHelp();
+    if (!event.ctrlKey && !event.metaKey) return;
+    const definition = language.getDefinition(model.value, input.selectionStart);
+    if (!definition) return;
+    input.focus();
+    input.setSelectionRange(definition.start, definition.end);
     updateCursorStatus();
   });
 
