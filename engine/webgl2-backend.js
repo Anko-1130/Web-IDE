@@ -1,4 +1,4 @@
-import { mat4Model, mat4NormalModel } from "./math.js";
+import { mat4LookAt } from "./math.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -6,17 +6,32 @@ const VERTEX_SHADER = [
 "layout(location=0) in vec3 aPosition;",
 "layout(location=1) in vec3 aNormal;",
 "uniform mat4 uViewProjection;",
-"uniform mat4 uModel;",
-"uniform mat4 uNormalMatrix;",
-"uniform mat4 uLightViewProjection;",
+"uniform mat4 uViewMatrix;",
+"uniform mat4 uLightViewProjection[3];",
+"layout(location=2) in vec4 aModel0;",
+"layout(location=3) in vec4 aModel1;",
+"layout(location=4) in vec4 aModel2;",
+"layout(location=5) in vec4 aModel3;",
+"layout(location=6) in vec4 aNormal0;",
+"layout(location=7) in vec4 aNormal1;",
+"layout(location=8) in vec4 aNormal2;",
+"layout(location=9) in vec4 aNormal3;",
 "out vec3 vWorldPosition;",
 "out vec3 vWorldNormal;",
-"out vec4 vLightPosition;",
+"out vec4 vLightPosition0;",
+"out vec4 vLightPosition1;",
+"out vec4 vLightPosition2;",
+"out float vViewDepth;",
 "void main() {",
-"  vec4 world = uModel * vec4(aPosition, 1.0);",
+"  mat4 model = mat4(aModel0,aModel1,aModel2,aModel3);",
+"  mat4 normalMatrix = mat4(aNormal0,aNormal1,aNormal2,aNormal3);",
+"  vec4 world = model * vec4(aPosition, 1.0);",
 "  vWorldPosition = world.xyz;",
-"  vWorldNormal = normalize((uNormalMatrix * vec4(aNormal, 0.0)).xyz);",
-"  vLightPosition = uLightViewProjection * world;",
+"  vWorldNormal = normalize((normalMatrix * vec4(aNormal, 0.0)).xyz);",
+"  vLightPosition0 = uLightViewProjection[0] * world;",
+"  vLightPosition1 = uLightViewProjection[1] * world;",
+"  vLightPosition2 = uLightViewProjection[2] * world;",
+"  vViewDepth = -(uViewMatrix * world).z;",
 "  gl_Position = uViewProjection * world;",
 "}"
 ].join("\n");
@@ -26,13 +41,17 @@ const FRAGMENT_SHADER = [
 "precision highp float;",
 "in vec3 vWorldPosition;",
 "in vec3 vWorldNormal;",
-"in vec4 vLightPosition;",
+"in vec4 vLightPosition0;",
+"in vec4 vLightPosition1;",
+"in vec4 vLightPosition2;",
+"in float vViewDepth;",
 "uniform vec4 uBaseColor;",
 "uniform vec4 uMaterial;",
 "uniform vec3 uLightDirection;",
 "uniform vec3 uCameraPosition;",
 "uniform sampler2D uShadowMap;",
 "uniform vec2 uShadowTexel;",
+"uniform vec3 uCascadeSplits;",
 "uniform vec3 uEnvironmentTop;",
 "uniform vec3 uEnvironmentBottom;",
 "uniform vec3 uFogColor;",
@@ -44,16 +63,25 @@ const FRAGMENT_SHADER = [
 "float geometrySchlickGGX(float ndv, float roughness) { float r=roughness+1.0; float k=(r*r)/8.0; return ndv/max(ndv*(1.0-k)+k,0.0001); }",
 "float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness); }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
-"float shadowVisibility(vec3 n, vec3 l) {",
-"  vec3 projected = vLightPosition.xyz / vLightPosition.w * 0.5 + 0.5;",
+"float sampleCascade(vec4 lightPosition, int cascade, vec3 n, vec3 l) {",
+"  vec3 projected = lightPosition.xyz / lightPosition.w * 0.5 + 0.5;",
 "  if (projected.x < 0.0 || projected.x > 1.0 || projected.y < 0.0 || projected.y > 1.0 || projected.z < 0.0 || projected.z > 1.0) return 1.0;",
-"  float bias = max(0.0015 * (1.0 - dot(n,l)), 0.00035);",
+"  float bias = max(0.0012 * (1.0 - dot(n,l)), 0.00025);",
+"  float tileMin = float(cascade) / 3.0 + uShadowTexel.x;",
+"  float tileMax = float(cascade + 1) / 3.0 - uShadowTexel.x;",
 "  float visibility = 0.0;",
 "  for (int x=-1; x<=1; x++) for (int y=-1; y<=1; y++) {",
-"    float depth = texture(uShadowMap, projected.xy + vec2(float(x),float(y))*uShadowTexel).r;",
+"    vec2 uv = vec2(clamp((projected.x + float(cascade)) / 3.0 + float(x)*uShadowTexel.x, tileMin, tileMax), clamp(projected.y + float(y)*uShadowTexel.y, uShadowTexel.y, 1.0-uShadowTexel.y));",
+"    float depth = texture(uShadowMap, uv).r;",
 "    visibility += projected.z - bias <= depth ? 1.0 : 0.0;",
 "  }",
 "  return visibility / 9.0;",
+"}",
+"float shadowVisibility(vec3 n, vec3 l) {",
+"  if (vViewDepth <= uCascadeSplits.x) return sampleCascade(vLightPosition0,0,n,l);",
+"  if (vViewDepth <= uCascadeSplits.y) return sampleCascade(vLightPosition1,1,n,l);",
+"  if (vViewDepth <= uCascadeSplits.z) return sampleCascade(vLightPosition2,2,n,l);",
+"  return 1.0;",
 "}",
 "void main() {",
 "  if (uMaterial.w > 0.5) { outColor=vec4(uBaseColor.rgb,uBaseColor.a); return; }",
@@ -124,17 +152,19 @@ export class WebGL2Backend {
     }
     this.program = program;
     this.uniforms = Object.fromEntries([
-      "uViewProjection", "uModel", "uNormalMatrix", "uBaseColor", "uMaterial",
-      "uLightDirection", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uShadowTexel",
+      "uViewProjection", "uViewMatrix", "uBaseColor", "uMaterial",
+      "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
     const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
       "#version 300 es", "precision highp float;",
-      "layout(location=0) in vec3 aPosition;", "layout(location=1) in vec3 aNormal;",
-      "uniform mat4 uLightViewProjection;", "uniform mat4 uModel;",
-      "void main(){ gl_Position = uLightViewProjection * uModel * vec4(aPosition,1.0); }"
+      "layout(location=0) in vec3 aPosition;",
+      "layout(location=2) in vec4 aModel0;", "layout(location=3) in vec4 aModel1;",
+      "layout(location=4) in vec4 aModel2;", "layout(location=5) in vec4 aModel3;",
+      "uniform mat4 uLightViewProjection;",
+      "void main(){ mat4 model=mat4(aModel0,aModel1,aModel2,aModel3); gl_Position = uLightViewProjection * model * vec4(aPosition,1.0); }"
     ].join("\n"));
     const shadowFragment = compileShader(gl, gl.FRAGMENT_SHADER, [
       "#version 300 es", "precision highp float;", "void main(){}"
@@ -148,8 +178,7 @@ export class WebGL2Backend {
       throw new Error(gl.getProgramInfoLog(this.shadowProgram) || "Shadow shader link failed");
     }
     this.shadowUniforms = {
-      lightViewProjection: gl.getUniformLocation(this.shadowProgram, "uLightViewProjection"),
-      model: gl.getUniformLocation(this.shadowProgram, "uModel")
+      lightViewProjection: gl.getUniformLocation(this.shadowProgram, "uLightViewProjection")
     };
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -168,7 +197,7 @@ export class WebGL2Backend {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.shadowSize, this.shadowSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.shadowSize * 3, this.shadowSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     this.shadowFramebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowTexture, 0);
@@ -200,6 +229,7 @@ export class WebGL2Backend {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     const buffer = gl.createBuffer();
+    const instanceBuffer = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
@@ -207,31 +237,50 @@ export class WebGL2Backend {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    for (let column = 0; column < 8; column++) {
+      const location = column + 2;
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 128, column * 16);
+      gl.vertexAttribDivisor(location, 1);
+    }
     gl.bindVertexArray(null);
-    resource = { vao, buffer, count: geometry.count, topology: geometry.topology };
+    resource = { vao, buffer, instanceBuffer, count: geometry.count, topology: geometry.topology };
     this.resources.set(geometry, resource);
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection, visibleObjects = scene.objects) {
+  uploadInstances(resource, data) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, resource.instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  }
+
+  render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
     this.drawCalls = 0;
+    const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
+      geometry: object._resolvedGeometry || object.geometry, material: object,
+      instanceCount: 1, instanceData: new Float32Array(32)
+    }));
+    const shadowBatches = batches?.shadowBatches || [];
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
-    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+    gl.viewport(0, 0, this.shadowSize * 3, this.shadowSize);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.shadowProgram);
-    gl.uniformMatrix4fv(this.shadowUniforms.lightViewProjection, false, lightViewProjection);
-    for (const object of scene.objects) {
-      if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
-      const resource = this.getResource(object.geometry);
-      const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-      const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      gl.uniformMatrix4fv(this.shadowUniforms.model, false, model);
-      gl.bindVertexArray(resource.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, resource.count);
-      this.drawCalls++;
+    for (let cascade = 0; cascade < 3; cascade++) {
+      gl.viewport(cascade * this.shadowSize, 0, this.shadowSize, this.shadowSize);
+      gl.uniformMatrix4fv(this.shadowUniforms.lightViewProjection, false, cascades.matrices[cascade]);
+      for (const batch of shadowBatches) {
+        const resource = this.getResource(batch.geometry);
+        this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
+        gl.bindVertexArray(resource.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, resource.count, batch.instanceCount);
+        this.drawCalls++;
+      }
     }
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -239,25 +288,43 @@ export class WebGL2Backend {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
     gl.uniform1i(this.uniforms.uShadowMap, 0);
-    gl.uniform2f(this.uniforms.uShadowTexel, 1 / this.shadowSize, 1 / this.shadowSize);
+    gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
-    gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, lightViewProjection);
+    const viewMatrix = new Float32Array(16);
+    // Reconstruct camera view matrix from the view-projection and camera data supplied by the facade.
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    const cameraTarget = scene.cameraTarget || [0, 0.85, 0];
+    const viewDirection = [
+      cameraTarget[0] - cameraPosition[0],
+      cameraTarget[1] - cameraPosition[1],
+      cameraTarget[2] - cameraPosition[2]
+    ];
+    const target = [
+      cameraPosition[0] + viewDirection[0],
+      cameraPosition[1] + viewDirection[1],
+      cameraPosition[2] + viewDirection[2]
+    ];
+    mat4LookAt(viewMatrix, cameraPosition, target);
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, viewMatrix);
+    const packedCascades = new Float32Array(48);
+    for (let cascade = 0; cascade < 3; cascade++) packedCascades.set(cascades.matrices[cascade], cascade * 16);
+    gl.uniformMatrix4fv(this.uniforms["uLightViewProjection[0]"], false, packedCascades);
+    gl.uniform3fv(this.uniforms.uCascadeSplits, cascades.splits.subarray(1, 4));
     gl.uniform3fv(this.uniforms.uLightDirection, scene.lightDirection);
     gl.uniform3fv(this.uniforms.uCameraPosition, cameraPosition);
     gl.uniform3fv(this.uniforms.uEnvironmentTop, scene.environmentTop);
     gl.uniform3fv(this.uniforms.uEnvironmentBottom, scene.environmentBottom);
     gl.uniform3fv(this.uniforms.uFogColor, scene.fogColor);
     gl.uniform2f(this.uniforms.uEnvironmentParams, scene.fogDensity, scene.environmentIntensity);
-    for (const object of visibleObjects) {
-      const resource = this.getResource(object.geometry);
-      const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-      const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
-      const normalMatrix = mat4NormalModel(new Float32Array(16), rotation, object.scale);
-      gl.uniformMatrix4fv(this.uniforms.uNormalMatrix, false, normalMatrix);
-      gl.uniform4f(this.uniforms.uBaseColor, object.color[0], object.color[1], object.color[2], object.opacity ?? 1);
-      gl.uniform4f(this.uniforms.uMaterial, object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0);
-      if (object.opacity !== undefined && object.opacity < 1) {
+
+    for (const batch of colorBatches) {
+      const resource = this.getResource(batch.geometry);
+      this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
+      const material = batch.material;
+      const color = material.color || [1, 1, 1];
+      gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
+      gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
+      if (batch.transparent) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
@@ -266,7 +333,7 @@ export class WebGL2Backend {
         gl.depthMask(true);
       }
       gl.bindVertexArray(resource.vao);
-      gl.drawArrays(resource.topology === "line-list" ? gl.LINES : gl.TRIANGLES, 0, resource.count);
+      gl.drawArraysInstanced(resource.topology === "line-list" ? gl.LINES : gl.TRIANGLES, 0, resource.count, batch.instanceCount);
       this.drawCalls++;
     }
     gl.depthMask(true);
@@ -277,6 +344,7 @@ export class WebGL2Backend {
     if (!this.gl) return;
     for (const resource of this.resources.values()) {
       this.gl.deleteBuffer(resource.buffer);
+      this.gl.deleteBuffer(resource.instanceBuffer);
       this.gl.deleteVertexArray(resource.vao);
     }
     this.resources.clear();
