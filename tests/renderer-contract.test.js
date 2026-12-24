@@ -252,7 +252,7 @@ test("rain-driven shallow-water field is connected to both native material shade
   ]);
   assert.match(renderer,/new WaterSurfaceSimulation/);
   assert.match(renderer,/this\.waterSurface\.update\(deltaSeconds/);
-  assert.match(renderer,/scene\.waterSurfaceHeight=this\.waterSurface\.height/);
+  assert.match(renderer,/this\.scene\.waterSurfaceHeight\s*=\s*this\.waterSurface\.height/);
   assert.match(webgpu,/@group\(0\) @binding\(8\) var waterHeightField: texture_2d<f32>/);
   assert.match(webgpu,/format:"r32float"/);
   assert.match(webgpu,/sampleType:"unfilterable-float"/);
