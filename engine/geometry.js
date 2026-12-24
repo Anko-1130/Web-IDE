@@ -80,5 +80,5 @@ export function createPyramid() {
   }
   const bottom = [[0,-1,0], [[-1,-1,-1],[-1,-1,1],[1,-1,1],[-1,-1,-1],[1,-1,1],[1,-1,-1]]];
   for (const p of bottom[1]) data.push(...p, ...bottom[0]);
-  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list" };
+  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: Math.sqrt(3) };
 }
