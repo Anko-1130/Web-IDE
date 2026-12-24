@@ -459,6 +459,7 @@ export class WebGL2Backend {
   render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
+    if (postSettings) this.postSettings = postSettings;
     this.drawCalls = 0;
     const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
       geometry: object._resolvedGeometry || object.geometry, material: object,
