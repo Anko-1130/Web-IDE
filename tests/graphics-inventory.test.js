@@ -46,13 +46,13 @@ test("the canonical graphics feature inventory contains every required feature n
   }
   assert.match(spec, /No implicit quality degradation/);
   assert.match(spec, /Optimize the implementation, not the image/);
-  assert.match(spec, /Implemented — automated validation pending/);
+  assert.match(spec, /Implemented — automated validation passed/);
   for (const feature of [
     "Dynamic Rain System", "Rain Particle Simulation", "GPU Particle Rendering",
     "Rain Streak Rendering", "Wind-Driven Rain", "Rain Accumulation",
     "Wet Surface Shading", "Dynamic Puddles", "Water Ripple Simulation", "Emissive Materials"
   ]) {
-    assert.ok(status.includes("| " + feature + " | Implemented — automated validation pending |"), "implementation status missing or overstated: " + feature);
+    assert.ok(status.includes("| " + feature + " | Implemented — automated validation passed |"), "implementation status missing or overstated: " + feature);
   }
   assert.match(status, /CPU-integrated deterministic particle state/);
   assert.match(status, /compute\/transform-feedback simulation/);
@@ -80,7 +80,7 @@ test("top-30 priority matrix preserves every ranked feature, status and dependen
   assert.equal(rows.length, 30, "priority matrix must contain exactly 30 entries");
   assert.deepEqual(rows.map(row => Number(row[1])), Array.from({ length: 30 }, (_, index) => index + 1));
   assert.deepEqual(rows.map(row => row[2].trim()), expected);
-  const validStatuses = new Set(["Not started", "In progress", "Implemented — automated validation pending", "Implemented — automated validation passed"]);
+  const validStatuses = new Set(["Not started", "In progress", "Implemented — automated validation passed", "Implemented — automated validation passed"]);
   for (const row of rows) assert.ok(validStatuses.has(row[3].trim()), "invalid status for " + row[2]);
   assert.match(status, /## Dependency order and integration gates/);
   assert.match(status, /## Latest implementation increment/);
