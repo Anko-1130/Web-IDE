@@ -30,6 +30,7 @@ The following ten feature entries have an implementation in the current PR branc
 - Replaced the single repeating radial ripple with three directional traveling-wave components at distinct spatial frequencies in both WGSL and GLSL.
 - Uses analytic wave gradients to perturb the shading normal without extra texture fetches or finite-difference samples.
 - Added a continuous water-film factor that couples wetness and puddle coverage to the GGX roughness response.
+- SSR compositing now applies Schlick-style view-angle Fresnel for dielectric reflections, improving grazing-angle response on wet non-metal surfaces; metallic reflections retain the metallic blend.
 - The formulas and coefficients are mirrored between WebGPU and WebGL2. This is source-level parity only until browser GPU captures are compared.
 
 ## Validation still required for this milestone
