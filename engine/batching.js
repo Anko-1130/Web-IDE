@@ -29,7 +29,8 @@ function materialKey(object) {
     (object.emissiveColor || [0,0,0]).map(value => Number(value).toPrecision(7)).join(","),
     Number(object.emissiveIntensity || 0).toPrecision(7),
     Number(object.wetness || 0).toPrecision(7),
-    Number(object.puddleStrength || 0).toPrecision(7)
+    Number(object.puddleStrength || 0).toPrecision(7),
+    Number(object.rippleStrength || 0).toPrecision(7)
   ].join("|");
 }
 
