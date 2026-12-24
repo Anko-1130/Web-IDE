@@ -297,7 +297,7 @@ export class WebGPUBackend {
 
     this.createShadowTexture();
     this.createFallbackEnvironment();
-    this.createLayoutsAndPipelines();
+    await this.createLayoutsAndPipelines();
     this.createMipmapPipeline();
     await this.createPostPipeline();
     this.createPostTargets();
@@ -391,7 +391,7 @@ export class WebGPUBackend {
     oldPrefilter?.destroy();
   }
 
-  createLayoutsAndPipelines() {
+  async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:416}},
