@@ -441,6 +441,7 @@ export class WebGPUBackend {
     this.postUniformScratch = new Float32Array(44);
     this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
     this.lightUniformScratch = new Float32Array(4 + MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+    this.localLightOverflowReported = false;
   }
 
   async initialize() {
@@ -901,6 +902,10 @@ export class WebGPUBackend {
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
     const packedLights=packLocalLights(scene.lights,this.localLightScratch);
+    if(packedLights.overflowCount>0&&!this.localLightOverflowReported){
+      console.warn(`[WebGPU] ${packedLights.overflowCount} local light(s) exceed the current ${MAX_LOCAL_LIGHTS}-light shader capacity; remaining lights are not rendered. Clustered lighting is pending.`);
+      this.localLightOverflowReported=true;
+    }
     this.lightUniformScratch.set([packedLights.count,0,0,0],0);
     this.lightUniformScratch.set(packedLights.data,4);
     this.device.queue.writeBuffer(this.lightUniformBuffer,0,this.lightUniformScratch);
