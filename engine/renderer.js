@@ -10,6 +10,8 @@ import { buildDirectionalCascades } from "./shadow-cascades.js";
 import { getPostProcessSettings } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
+import { createRainStreakGeometry } from "./geometry.js";
+import { RainSystem } from "./weather.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -23,6 +25,15 @@ export class EngineRenderer {
     this.onCanvas = callbacks.onCanvas || (() => {});
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
+    this.rainSystem = new RainSystem(createRainStreakGeometry());
+    this.scene.objects.push(...this.rainSystem.objects);
+    this.scene.weather = {
+      timeSeconds: 0,
+      rainIntensity: this.rainSystem.rainIntensity,
+      windX: this.rainSystem.windX,
+      windZ: this.rainSystem.windZ,
+      surfaceWetness: 0
+    };
     this.backend = null;
     this.batcher = new RenderBatcher();
     this.textureManager = null;
@@ -63,6 +74,7 @@ export class EngineRenderer {
     this.frameId = 0;
     this.running = false;
     this.lastTime = 0;
+    this.lastFrameTimestamp = 0;
     this.frameCount = 0;
     this.fps = 0;
     this.frameMs = 0;
@@ -381,6 +393,16 @@ export class EngineRenderer {
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
+    const deltaSeconds = this.lastFrameTimestamp > 0
+      ? Math.min(0.1, Math.max(0, (now - this.lastFrameTimestamp) * 0.001))
+      : 0;
+    this.lastFrameTimestamp = now;
+    const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition);
+    this.scene.weather.timeSeconds = this.rainSystem.elapsed;
+    this.scene.weather.rainIntensity = this.rainSystem.rainIntensity;
+    this.scene.weather.windX = this.rainSystem.windX;
+    this.scene.weather.windZ = this.rainSystem.windZ;
+    this.scene.weather.surfaceWetness = wetness;
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
     this.backend.render(
