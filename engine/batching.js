@@ -125,8 +125,8 @@ export class RenderBatcher {
       let offset = 0;
       for (const object of record.objects) {
         const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-        record.instanceData.set(mat4Model(new Float32Array(16), object.position, rotation, object.scale), offset);
-        record.instanceData.set(mat4NormalModel(new Float32Array(16), rotation, object.scale), offset + 16);
+        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale), offset);
+        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale), offset + 16);
         offset += 32;
       }
       this.shadowActive.push(record);
