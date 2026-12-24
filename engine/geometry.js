@@ -88,3 +88,21 @@ export function createPyramid() {
   for (const p of bottom[1]) data.push(...p, ...bottom[0], p[0]*0.5+0.5, p[2]*0.5+0.5);
   return { vertices: new Float32Array(data), count: data.length / 8, topology: "triangle-list", boundsRadius: Math.sqrt(3) };
 }
+
+/** Two-sided vertical quad used for rain streak instances. */
+export function createRainStreakGeometry() {
+  const front = [[-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0]];
+  const back = [...front].reverse();
+  const data = [];
+  for (const [vertices, normal] of [[front,[0,0,1]],[back,[0,0,-1]]]) {
+    for (const position of vertices) {
+      data.push(...position,...normal,position[0]+0.5,position[1]+0.5);
+    }
+  }
+  return {
+    vertices: new Float32Array(data),
+    count: data.length / 8,
+    topology: "triangle-list",
+    boundsRadius: Math.SQRT1_2
+  };
+}
