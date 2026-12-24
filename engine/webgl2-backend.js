@@ -107,10 +107,9 @@ const FRAGMENT_SHADER = [
 "    ambient=texture(uIrradianceMap,n).rgb*uBaseColor.rgb*(1.0-metallic);",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
 "  }",
-"  vec3 color=aces(direct+ambient+specularEnvironment);",
+"  vec3 color=direct+ambient+specularEnvironment;",
 "  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
 "  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
-"  color=pow(color,vec3(1.0/2.2));",
 "  outColor=vec4(color,uBaseColor.a);",
 "}"
 ].join("\n");
@@ -132,7 +131,12 @@ uniform sampler2D uDepthTexture;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
+uniform float uFocusDistance;
 out vec4 outColor;
+vec3 aces(vec3 x) {
+  const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14;
+  return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0);
+}
 float linearDepth(float depth) {
   float z = depth * 2.0 - 1.0;
   return (2.0 * uLensParams.x * uLensParams.y) /
@@ -168,7 +172,7 @@ void main() {
     bloom += sampleValue * smoothstep(uPostParams.w, uPostParams.w+0.25, luminance);
   }
   bloom *= (1.0/8.0) * uPostParams.y;
-  float focusDelta = abs(centerDepth-uLensParams.y);
+  float focusDelta = abs(centerDepth-uFocusDistance);
   float blurAmount = clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
   vec3 blurred = sampleColor(vUv+texel*vec2(2.0,0.0)) +
                  sampleColor(vUv-texel*vec2(2.0,0.0)) +
@@ -176,7 +180,8 @@ void main() {
                  sampleColor(vUv-texel*vec2(0.0,2.0));
   blurred *= 0.25;
   color = mix(color,blurred,blurAmount);
-  color = color * ao + bloom;
+  color = aces(color * ao + bloom);
+  color = pow(color,vec3(1.0/2.2));
   outColor = vec4(color,1.0);
 }`;
 
@@ -245,7 +250,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uResolution","uPostParams","uLensParams"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uResolution","uPostParams","uLensParams","uFocusDistance"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
     this.createShadowTargets();
@@ -291,7 +296,8 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D, this.sceneColorTexture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    this.postColorFormat = gl.getExtension("EXT_color_buffer_float") ? gl.RGBA16F : gl.RGBA8;
+    gl.texImage2D(gl.TEXTURE_2D,0,this.postColorFormat,this.canvas.width,this.canvas.height,0,gl.RGBA,this.postColorFormat===gl.RGBA16F?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.sceneColorTexture,0);
     this.sceneDepthTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
@@ -528,8 +534,9 @@ export class WebGL2Backend {
     gl.uniform4f(this.postUniforms.uPostParams,
       this.postSettings.ssaoIntensity,this.postSettings.bloomIntensity,
       this.postSettings.dofIntensity,this.postSettings.bloomThreshold);
-    gl.uniform4f(this.postUniforms.uLensParams,0.08,this.postSettings.focusDistance,
+    gl.uniform4f(this.postUniforms.uLensParams,0.08,180,
       this.postSettings.bloomRadius,this.postSettings.focusRange);
+    gl.uniform1f(this.postUniforms.uFocusDistance,this.postSettings.focusDistance);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
     gl.enable(gl.DEPTH_TEST);
