@@ -42,6 +42,19 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(renderer,/this\.projection, this\.inverseProjection, this\.view/);
   assert.match(webgpu,/setBindGroup\(1,this\.emptyBindGroup\)/);
   assert.match(webgpu,/setBindGroup\(2,this\.lightBindGroup\)/);
+  assert.match(webgl,/uEmissive/);
+  assert.match(webgl,/uSurface/);
+  assert.match(webgl,/uWeather/);
+  assert.match(webgl,/puddleNoise/);
+  assert.match(webgpu,/uniforms\.emissive/);
+  assert.match(webgpu,/uniforms\.surfaceParams/);
+  assert.match(webgpu,/uniforms\.weatherParams/);
+  assert.match(webgpu,/puddleNoise/);
+  assert.match(renderer,/new RainSystem/);
+  assert.match(renderer,/this\.rainSystem\.update/);
+  assert.match(renderer,/setWeather\(settings/);
+  assert.match(batching,/instanceBatchGroup/);
+  assert.match(batching,/rotationSpeedZ/);
   assert.match(webgpu,/blendStart=splits\.y-\(splits\.y-splits\.x\)\*0\.06/);
   assert.match(webgl,/float blendStart = uCascadeSplits\.x \+ \(uCascadeSplits\.y-uCascadeSplits\.x\)\*0\.94/);
   assert.match(webgpu,/magFilter:"nearest",minFilter:"nearest",compare:"less-equal"/);
@@ -107,9 +120,9 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:480/);
-  assert.match(webgpu,/size:480/);
-  assert.match(webgpu,/new Float32Array\(120\)/);
+  assert.match(webgpu,/minBindingSize:528/);
+  assert.match(webgpu,/size:528/);
+  assert.match(webgpu,/new Float32Array\(132\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -139,7 +152,7 @@ test("engine modules contain no Three.js runtime import", async () => {
   const names = [
     "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js",
     "webgl2-backend.js","webgpu-backend.js","entry.js",
-    "hdr-environment.js","texture-streaming.js","shadow-cascades.js"
+    "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js"
   ];
   const sources=await Promise.all(names.map(readEngineFile));
   for(const source of sources){
