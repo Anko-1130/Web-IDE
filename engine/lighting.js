@@ -7,9 +7,10 @@ const finite = value => Number.isFinite(Number(value));
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function readVec3(value, fallback) {
-  if (!value || value.length < 3) return fallback;
+  if (value == null) return fallback;
+  if (typeof value.length !== "number" || value.length < 3) return null;
   const result = [Number(value[0]), Number(value[1]), Number(value[2])];
-  return result.every(Number.isFinite) ? result : fallback;
+  return result.every(Number.isFinite) ? result : null;
 }
 
 /**
@@ -36,7 +37,7 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
     const color = readVec3(light.color, [1, 1, 1]);
     const radius = Number(light.radius);
     const intensity = Number(light.intensity);
-    if (!position || !Number.isFinite(radius) || radius <= 0 ||
+    if (!position || !color || !Number.isFinite(radius) || radius <= 0 ||
         !Number.isFinite(intensity) || intensity < 0 ||
         color.some(channel => channel < 0)) continue;
 
@@ -46,8 +47,9 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
     direction = direction.map(value => value / (directionLength || 1));
 
     let inner = clamp(finite(light.innerConeCos) ? Number(light.innerConeCos) : 0.92, -1, 1);
-    let outer = clamp(finite(light.outerConeCos) ? Number(light.outerConeCos) : 0.82, -1, 1);
+    let outer = clamp(finite(light.outerConeCos) ? Number(light.outerConeCos) : 0.82, -1, 0.9999);
     if (inner < outer) [inner, outer] = [outer, inner];
+    if (inner - outer < 1e-4) inner = Math.min(1, outer + 1e-4);
 
     const offset = count * LOCAL_LIGHT_FLOATS_PER_LIGHT;
     output.set([position[0], position[1], position[2], radius], offset);
