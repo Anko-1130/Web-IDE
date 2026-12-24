@@ -16,7 +16,8 @@ function readVec3(value, fallback) {
 /**
  * Packs point and spot lights into four vec4 values per light:
  * position+range, linear-color+intensity, direction+spot flag,
- * inner/outer cone cosines+reserved. Invalid lights are skipped.
+ * inner/outer cone cosines+reserved. Position/radius use world units;
+ * color is linear RGB and intensity is scene-linear radiance scaling. Invalid lights are skipped.
  *
  * The fixed shader array is a first-stage contract, not an authored-light
  * limit. Scalable tiled/clustered light lists are a required later milestone.
