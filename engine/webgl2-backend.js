@@ -774,6 +774,8 @@ export class WebGL2Backend {
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
     if(this.postFramebuffer) this.gl.deleteFramebuffer(this.postFramebuffer);
     if(this.sceneColorTexture) this.gl.deleteTexture(this.sceneColorTexture);
+    if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
+    if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
     if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
     if(this.postProgram) this.gl.deleteProgram(this.postProgram);
     if(this.postVao) this.gl.deleteVertexArray(this.postVao);
