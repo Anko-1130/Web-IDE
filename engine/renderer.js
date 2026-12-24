@@ -192,8 +192,7 @@ export class EngineRenderer {
           onEvict: id => resourceBackend.setMaterialTexture?.(id, null),
           onState: state => this.onState({ status: "asset", asset: state })
         });
-        const qualitySelect = document.getElementById("qualitySelect");
-        this.setQuality(qualitySelect?.value || "High");
+        this.setQuality();
         if (this.environmentIbl) {
           await this.backend.setEnvironmentIBL?.(this.environmentIbl);
         } else if (this.environmentUrl) {
