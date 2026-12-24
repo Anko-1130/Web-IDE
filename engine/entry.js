@@ -6,6 +6,7 @@ const backendBadge = document.getElementById("engineRuntimeBadge");
 const metrics = document.getElementById("rendererMetrics");
 const headerFps = document.getElementById("headerFps");
 const headerDrawCalls = document.getElementById("headerDrawCalls");
+const profilerValues = [...document.querySelectorAll(".profiler-summary b")];
 const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
 const importHdrButton = document.getElementById("importHdrButton");
@@ -44,6 +45,10 @@ function updateState(state) {
   if (state.status === "ready" && state.fps !== undefined) {
     if (headerFps) headerFps.textContent = String(state.fps);
     if (headerDrawCalls) headerDrawCalls.textContent = String(state.drawCalls);
+    if (profilerValues[0]) profilerValues[0].textContent = state.frameMs + " ms";
+    if (profilerValues[1]) profilerValues[1].textContent = Number.isFinite(state.gpuTimeMs) ? state.gpuTimeMs + " ms" : "N/A";
+    if (profilerValues[2]) profilerValues[2].textContent = "N/A";
+    if (profilerValues[3]) profilerValues[3].textContent = String(state.drawCalls);
     if (metrics) {
       const gpu = Number.isFinite(state.gpuTimeMs) ? " · GPU " + state.gpuTimeMs + " MS" : "";
       metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS" + gpu + " · " +
