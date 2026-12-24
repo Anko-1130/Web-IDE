@@ -64,7 +64,8 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   var output: VertexOutput;
   let model = modelMatrix(input);
   let world = model * vec4<f32>(input.position,1.0);
-  output.position = uniforms.viewProjection * world;
+  let cameraClip=uniforms.viewProjection*world;
+  output.position=vec4<f32>(cameraClip.xy,(cameraClip.z+cameraClip.w)*0.5,cameraClip.w);
   output.worldPosition = world.xyz;
   output.worldNormal = normalize((normalMatrix(input) * vec4<f32>(input.normal,0.0)).xyz);
   output.lightPosition0 = uniforms.lightViewProjection0 * world;
@@ -77,7 +78,8 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
 
 @vertex
 fn shadowVertexMain(input: VertexInput) -> @builtin(position) vec4<f32> {
-  return shadowUniforms.lightViewProjection * modelMatrix(input) * vec4<f32>(input.position,1.0);
+  let clip=shadowUniforms.lightViewProjection*modelMatrix(input)*vec4<f32>(input.position,1.0);
+  return vec4<f32>(clip.xy,(clip.z+clip.w)*0.5,clip.w);
 }
 
 fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
@@ -191,7 +193,7 @@ struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv
   if(index==1u){p=vec2<f32>(3.0,-1.0);}
   if(index==2u){p=vec2<f32>(-1.0,3.0);}
   out.position=vec4<f32>(p,0.0,1.0);
-  out.uv=p*0.5+vec2<f32>(0.5);
+  out.uv=vec2<f32>(p.x*0.5+0.5,0.5-p.y*0.5);
   return out;
 }
 fn linearDepth(depth:f32)->f32{
