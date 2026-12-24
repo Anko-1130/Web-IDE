@@ -3,13 +3,19 @@ function packTriangles(faces) {
   const data = [];
   for (const face of faces) {
     const [normal, vertices] = face;
-    for (const vertex of vertices) data.push(...vertex, ...normal);
+    for (const vertex of vertices) {
+      let uv;
+      if (Math.abs(normal[1]) > 0.5) uv = [vertex[0] * 0.5 + 0.5, vertex[2] * 0.5 + 0.5];
+      else if (Math.abs(normal[0]) > 0.5) uv = [vertex[2] * 0.5 + 0.5, vertex[1] * 0.5 + 0.5];
+      else uv = [vertex[0] * 0.5 + 0.5, vertex[1] * 0.5 + 0.5];
+      data.push(...vertex, ...normal, ...uv);
+    }
   }
   let boundsRadiusSquared = 0;
-  for (let index = 0; index < data.length; index += 6) {
+  for (let index = 0; index < data.length; index += 8) {
     boundsRadiusSquared = Math.max(boundsRadiusSquared, data[index] ** 2 + data[index + 1] ** 2 + data[index + 2] ** 2);
   }
-  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: Math.sqrt(boundsRadiusSquared) };
+  return { vertices: new Float32Array(data), count: data.length / 8, topology: "triangle-list", boundsRadius: Math.sqrt(boundsRadiusSquared) };
 }
 
 export function createCube() {
@@ -38,11 +44,11 @@ export function createSphere(segments = 48, rings = 32) {
       const theta1 = u1 * Math.PI * 2;
       const point = (theta, phi) => {
         const sinPhi = Math.sin(phi);
-        return [Math.cos(theta) * sinPhi, Math.cos(phi), Math.sin(theta) * sinPhi];
+        return [Math.cos(theta) * sinPhi, Math.cos(phi), Math.sin(theta) * sinPhi, theta / (Math.PI * 2), phi / Math.PI];
       };
       const a = point(theta0, phi0), b = point(theta1, phi0);
       const c = point(theta1, phi1), d = point(theta0, phi1);
-      for (const p of [a, b, d, b, c, d]) data.push(...p, ...p);
+      for (const p of [a, b, d, b, c, d]) data.push(p[0],p[1],p[2],p[0],p[1],p[2],p[3],p[4]);
     }
   }
   return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: 1 };
@@ -59,8 +65,8 @@ export function createGrid(size = 40, divisions = 40) {
   const step = size / divisions;
   for (let i = 0; i <= divisions; i++) {
     const p = -half + i * step;
-    data.push(-half, 0.012, p, 0, 1, 0, half, 0.012, p, 0, 1, 0);
-    data.push(p, 0.012, -half, 0, 1, 0, p, 0.012, half, 0, 1, 0);
+    data.push(-half,0.012,p,0,1,0,0,0, half,0.012,p,0,1,0,1,0);
+    data.push(p,0.012,-half,0,1,0,0,0, p,0.012,half,0,1,0,0,1);
   }
   return { vertices: new Float32Array(data), count: data.length / 6, topology: "line-list", boundsRadius: Math.SQRT2 * size * 0.5 };
 }
@@ -76,9 +82,9 @@ export function createPyramid() {
     const n = [ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]];
     const length = Math.hypot(...n) || 1;
     const normal = n.map(value => value / length);
-    for (const p of [a,b,apex]) data.push(...p, ...normal);
+    for (const p of [a,b,apex]) data.push(...p, ...normal, p[0]*0.5+0.5, p[2]*0.5+0.5);
   }
   const bottom = [[0,-1,0], [[-1,-1,-1],[-1,-1,1],[1,-1,1],[-1,-1,-1],[1,-1,1],[1,-1,-1]]];
-  for (const p of bottom[1]) data.push(...p, ...bottom[0]);
+  for (const p of bottom[1]) data.push(...p, ...bottom[0], p[0]*0.5+0.5, p[2]*0.5+0.5);
   return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: Math.sqrt(3) };
 }
