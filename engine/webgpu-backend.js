@@ -1,5 +1,6 @@
 import { floatToHalf } from "./half-float.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
+import { WATER_FIELD_SIZE, WATER_WORLD_SIZE } from "./water-surface.js";
 
 const WGSL = `
 struct SceneUniforms {
@@ -33,6 +34,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(5) var prefilteredMap: texture_cube<f32>;
 @group(0) @binding(6) var baseColorMap: texture_2d<f32>;
 @group(0) @binding(7) var baseColorSampler: sampler;
+@group(0) @binding(8) var waterHeightField: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -263,6 +265,12 @@ fn integrateVolumetricFog(surfaceColor:vec3<f32>,worldPosition:vec3<f32>,surface
   return surfaceColor*transmittance+inScattering;
 }
 
+fn waterFieldAt(coordinate:vec2<i32>)->f32 {
+  let dimensions=vec2<i32>(textureDimensions(waterHeightField));
+  let wrapped=(coordinate%dimensions+dimensions)%dimensions;
+  return textureLoad(waterHeightField,wrapped,0).r;
+}
+
 @fragment
 fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->SceneOutput {
   var baseColor=uniforms.baseColor;
@@ -303,7 +311,18 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
     normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
     normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
-  n=normalize(n+vec3<f32>(rippleGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength));
+  let waterUv=fract(input.worldPosition.xz/64.0+vec2<f32>(0.5));
+  let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(f32(WATER_FIELD_SIZE),f32(WATER_FIELD_SIZE))));
+  let waterLeft=waterFieldAt(waterPixel+vec2<i32>(-1,0));
+  let waterRight=waterFieldAt(waterPixel+vec2<i32>(1,0));
+  let waterDown=waterFieldAt(waterPixel+vec2<i32>(0,-1));
+  let waterUp=waterFieldAt(waterPixel+vec2<i32>(0,1));
+  let simulatedWaterGradient=vec2<f32>(waterRight-waterLeft,waterUp-waterDown)*2.0;
+  n=normalize(n+vec3<f32>(
+    rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,
+    0.0,
+    rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength
+  ));
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
   let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
@@ -590,6 +609,7 @@ export class WebGPUBackend {
 
     this.createShadowTexture();
     this.createFallbackEnvironment();
+    this.createWaterFieldTexture();
     await this.createLayoutsAndPipelines();
     this.createMipmapPipeline();
     await this.createPostPipeline();
@@ -611,6 +631,38 @@ export class WebGPUBackend {
 
   retireTexture(texture) {
     this.retireResource(texture);
+  }
+
+  createWaterFieldTexture() {
+    const size=WATER_FIELD_SIZE;
+    this.waterFieldTexture=this.device.createTexture({
+      size:{width:size,height:size,depthOrArrayLayers:1},
+      format:"r32float",
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
+    });
+    this.waterFieldView=this.waterFieldTexture.createView({dimension:"2d"});
+    this.waterFieldScratch=new Float32Array(size*size);
+    this.device.queue.writeTexture(
+      {texture:this.waterFieldTexture},
+      this.waterFieldScratch,
+      {bytesPerRow:size*4,rowsPerImage:size},
+      {width:size,height:size,depthOrArrayLayers:1}
+    );
+  }
+
+  uploadWaterHeightField(scene) {
+    const data=scene.waterSurfaceHeight;
+    if(data==null) return;
+    const size=WATER_FIELD_SIZE;
+    if(!(data instanceof Float32Array)||data.length!==size*size) {
+      throw new TypeError("scene.waterSurfaceHeight must be a Float32Array matching the water field dimensions.");
+    }
+    this.device.queue.writeTexture(
+      {texture:this.waterFieldTexture},
+      data,
+      {bytesPerRow:size*4,rowsPerImage:size},
+      {width:size,height:size,depthOrArrayLayers:1}
+    );
   }
 
   createShadowTexture() {
@@ -719,7 +771,8 @@ export class WebGPUBackend {
       {binding:4,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
+      {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
+      {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
@@ -914,7 +967,8 @@ export class WebGPUBackend {
         {binding:4,resource:this.environmentSampler},
         {binding:5,resource:this.prefilterView},
         {binding:6,resource:textureAsset?.view||this.whiteView},
-        {binding:7,resource:textureAsset?.sampler||this.whiteSampler}
+        {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
+        {binding:8,resource:this.waterFieldView}
       ]
     });
   }
@@ -1099,6 +1153,7 @@ export class WebGPUBackend {
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
     this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
+    this.uploadWaterHeightField(scene);
     const encoder=this.device.createCommandEncoder();
 
     for(const batch of colorBatches){
@@ -1215,7 +1270,7 @@ export class WebGPUBackend {
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
-      this.postUniformBuffer
+      this.waterFieldTexture,this.postUniformBuffer
     );
     this.batchResources.clear();
     this.geometryResources.clear();
