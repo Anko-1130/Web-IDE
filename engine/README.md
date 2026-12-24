@@ -12,6 +12,7 @@ This renderer is an independent browser-native graphics implementation. It does 
 - Directional depth shadow map with a 3×3 percentage-closer filter in both backends.
 - Automatic WebGPU-first selection with WebGL2 fallback, plus an explicit backend switch in the viewport.
 - Orbit, pinch-zoom and two-pointer pan controls.
+- Conservative camera-frustum culling for the main color pass while retaining off-camera objects that may still cast visible shadows.
 - Quality presets that control render resolution and shadow-map resolution. Auto mode adjusts internal resolution in response to sustained frame-rate pressure.
 - The render loop stops when the Scene workspace is not visible and when the browser tab is hidden.
 
