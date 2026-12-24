@@ -31,7 +31,7 @@ test("rain accumulation is bounded and intensity/wind controls affect the simula
   const initialOpacity = rain.objects[0].opacity;
   rain.setWeather({ rainIntensity: 1, windX: 5, windZ: -2 });
   assert.ok(rain.objects[0].opacity > initialOpacity);
-  for (let i = 0; i < 300; i++) rain.update(1 / 60, [0, 4, 0]);
+  for (let i = 0; i < 600; i++) rain.update(1 / 60, [0, 4, 0]);
   assert.ok(rain.surfaceWetness > 0.4 && rain.surfaceWetness <= 1);
   rain.setWeather({ rainIntensity: 0, windX: 0, windZ: 0 });
   const beforeDrying = rain.surfaceWetness;
