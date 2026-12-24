@@ -581,36 +581,8 @@ body[data-mode="split"] .environment-button { display: none; }
   const bottomSheet = document.getElementById('bottomSheet');
   const backdrop = document.getElementById('modalBackdrop');
   const codeInput = document.getElementById('codeInput');
-  const codeHighlight = document.getElementById('codeHighlight');
   const lineNumbers = document.getElementById('lineNumbers');
   let activeOverlay = null;
-
-  const escapeHtml = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-
-  function highlightCode() {
-    if (!codeInput || !codeHighlight || !lineNumbers) return;
-    const source = codeInput.value;
-    const tokenPattern = /(\/\/[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|@[a-zA-Z_][\w]*|\b\d+(?:\.\d+)?\b|\b(?:class|extends|private|public|const|let|new|return|this|number|void)\b|\b(?:Component|Vector3|Input|Rigidbody)\b)/g;
-    let highlighted = '';
-    let lastIndex = 0;
-    let match;
-    while ((match = tokenPattern.exec(source)) !== null) {
-      const token = match[0];
-      const type = token.indexOf('//') === 0 ? 'comment'
-        : token.charAt(0) === '@' ? 'decorator'
-        : token.charAt(0) === '"' || token.charAt(0) === "'" ? 'string'
-        : /^\d/.test(token) ? 'number'
-        : /^(Component|Vector3|Input|Rigidbody)$/.test(token) ? 'type' : 'kw';
-      highlighted += escapeHtml(source.slice(lastIndex, match.index));
-      highlighted += '<span class="' + type + '">' + escapeHtml(token) + '</span>';
-      lastIndex = match.index + token.length;
-    }
-    highlighted += escapeHtml(source.slice(lastIndex));
-    codeHighlight.innerHTML = highlighted + (source.endsWith('\n') ? ' ' : '');
-    const count = Math.max(1, source.split('\n').length);
-    lineNumbers.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
-    lineNumbers.style.height = `${Math.max(codeInput.scrollHeight, 100)}px`;
-  }
 
   function setMode(mode) {
     if (!['code', 'scene', 'split'].includes(mode)) return;
@@ -722,14 +694,12 @@ body[data-mode="split"] .environment-button { display: none; }
   }));
 
   if (codeInput) {
-    codeInput.addEventListener('input', highlightCode);
       const codeEditor = document.getElementById('codeEditor');
     if (codeEditor) codeEditor.addEventListener('scroll', event => {
       lineNumbers.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
     });
     codeInput.addEventListener('focus', () => body.classList.add('code-focused'));
     codeInput.addEventListener('blur', () => body.classList.remove('code-focused'));
-    highlightCode();
   }
 
   document.querySelectorAll('[data-insert]').forEach(button => button.addEventListener('click', () => {
@@ -739,7 +709,7 @@ body[data-mode="split"] .environment-button { display: none; }
     const insertion = button.dataset.insert.replace(/&quot;/g, '"');
     codeInput.setRangeText(insertion, start, end, 'end');
     codeInput.focus();
-    highlightCode();
+    codeInput.dispatchEvent(new Event('input', { bubbles: true }));
   }));
 
   const tabCloseButton = document.querySelector('.tab-close');
