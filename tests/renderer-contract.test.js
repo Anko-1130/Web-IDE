@@ -32,6 +32,13 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/gl\.vertexAttribDivisor/);
   assert.match(webgpu,/stepMode:"instance"/);
   assert.match(webgpu,/textureSampleCompare/);
+  assert.match(webgpu,/evaluatePbrDirect/);
+  assert.match(webgpu,/LightUniforms/);
+  assert.match(webgpu,/traceSSR/);
+  assert.match(webgpu,/sceneNormalView/);
+  assert.match(webgl,/traceSSR/);
+  assert.match(webgl,/uLocalLights\[64\]/);
+  assert.match(webgl,/sceneReflectionTexture/);
   assert.match(webgpu,/blendStart=splits\.y-\(splits\.y-splits\.x\)\*0\.06/);
   assert.match(webgl,/float blendStart = uCascadeSplits\.x \+ \(uCascadeSplits\.y-uCascadeSplits\.x\)\*0\.94/);
   assert.match(webgpu,/magFilter:"nearest",minFilter:"nearest",compare:"less-equal"/);
@@ -97,9 +104,9 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:416/);
-  assert.match(webgpu,/size:416/);
-  assert.match(webgpu,/new Float32Array\(104\)/);
+  assert.match(webgpu,/minBindingSize:480/);
+  assert.match(webgpu,/size:480/);
+  assert.match(webgpu,/new Float32Array\(120\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
