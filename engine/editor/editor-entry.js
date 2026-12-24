@@ -451,8 +451,14 @@ if (input && highlight && lineNumbers) {
   undoButton?.addEventListener("click", () => applyHistoryAction("undo"));
   redoButton?.addEventListener("click", () => applyHistoryAction("redo"));
   input.addEventListener("click", updateCursorStatus);
-  input.addEventListener("keyup", updateCursorStatus);
+  input.addEventListener("keyup", () => {
+    updateCursorStatus();
+    updateHoverHelp();
+  });
   input.addEventListener("select", updateCursorStatus);
+  input.addEventListener("blur", () => {
+    window.setTimeout(closeCompletions, 0);
+  });
 
   document.addEventListener("keydown", event => {
     const command = event.ctrlKey || event.metaKey;
