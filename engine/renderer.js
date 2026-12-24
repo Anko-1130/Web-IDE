@@ -12,6 +12,7 @@ import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
 import { createRainStreakGeometry } from "./geometry.js";
 import { RainSystem } from "./weather.js";
+import { WaterSurfaceSimulation } from "./water-surface.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -26,6 +27,8 @@ export class EngineRenderer {
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
     this.rainSystem = new RainSystem(createRainStreakGeometry());
+    this.waterSurface = new WaterSurfaceSimulation();
+    this.scene.waterSurfaceHeight = this.waterSurface.height;
     this.scene.objects.push(...this.rainSystem.objects);
     this.scene.weather = {
       timeSeconds: 0,
@@ -399,6 +402,12 @@ export class EngineRenderer {
       : 0;
     this.lastFrameTimestamp = now;
     const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition);
+    this.waterSurface.update(deltaSeconds, {
+      rainIntensity:this.rainSystem.rainIntensity,
+      windX:this.rainSystem.windX,
+      windZ:this.rainSystem.windZ
+    });
+    this.scene.waterSurfaceHeight = this.waterSurface.height;
     this.scene.weather.timeSeconds = this.rainSystem.elapsed;
     this.scene.weather.rainIntensity = this.rainSystem.rainIntensity;
     this.scene.weather.windX = this.rainSystem.windX;
