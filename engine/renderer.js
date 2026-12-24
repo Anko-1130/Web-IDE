@@ -99,9 +99,21 @@ export class EngineRenderer {
   async initialize(preference = "auto") {
     this.preference = preference;
     this.stopLoop();
+    const switchingContext = Boolean(this.backend);
     if (this.backend) {
       this.backend.dispose();
       this.backend = null;
+    }
+    if (switchingContext) {
+      this.canvas = replaceCanvas(this.canvas);
+      this.bindCanvasInput();
+      this.onCanvas(this.canvas);
+      if (this.resizeObserver) {
+        this.resizeObserver.disconnect();
+        this.resizeObserver.observe(this.canvas.parentElement || this.canvas);
+      }
+      this.lastWidth = 0;
+      this.lastHeight = 0;
     }
 
     const attempts = preference === "webgl2" ? ["webgl2"] :
