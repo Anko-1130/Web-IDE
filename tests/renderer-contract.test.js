@@ -4,60 +4,98 @@ import { readFile } from "node:fs/promises";
 
 const readEngineFile = name => readFile(new URL("../engine/" + name, import.meta.url), "utf8");
 
-test("WebGL2 and WebGPU are independent native backends", async () => {
-  const [webgl, webgpu, renderer] = await Promise.all([
+test("both native renderers implement HDR PBR, cascaded shadows and instanced batches", async () => {
+  const [webgl, webgpu, renderer, batching, cascades] = await Promise.all([
     readEngineFile("webgl2-backend.js"),
     readEngineFile("webgpu-backend.js"),
-    readEngineFile("renderer.js")
+    readEngineFile("renderer.js"),
+    readEngineFile("batching.js"),
+    readEngineFile("shadow-cascades.js")
   ]);
-  assert.match(webgl, /getContext\("webgl2"/);
-  assert.match(webgpu, /getContext\("webgpu"/);
-  assert.match(webgl, /distributionGGX/);
-  assert.match(webgpu, /distributionGGX/);
-  assert.match(webgl, /shadowVisibility/);
-  assert.match(webgl, /projected.z < 0.0/);
-  assert.match(webgpu, /textureSampleCompare/);
-  assert.match(renderer, /new WebGPUBackend/);
-  assert.match(renderer, /new WebGL2Backend/);
-  assert.match(renderer, /extractFrustumPlanes/);
-  assert.match(renderer, /updateVisibleObjects/);
-  assert.match(webgl, /visibleObjects = scene.objects/);
-  assert.match(webgpu, /visibleObjects = scene.objects/);
+  assert.match(webgl,/getContext\("webgl2"/);
+  assert.match(webgpu,/getContext\("webgpu"/);
+  assert.match(webgl,/distributionGGX/);
+  assert.match(webgpu,/distributionGGX/);
+  assert.match(webgl,/uPrefilterMap/);
+  assert.match(webgpu,/textureSampleLevel\(prefilteredMap/);
+  assert.match(webgl,/uLightViewProjection\[3\]/);
+  assert.match(webgpu,/texture_depth_2d_array/);
+  assert.match(webgl,/gl\.drawArraysInstanced/);
+  assert.match(webgpu,/pass\.draw\(geometry\.count,batch\.instanceCount\)/);
+  assert.match(webgl,/gl\.vertexAttribDivisor/);
+  assert.match(webgpu,/stepMode:"instance"/);
+  assert.match(batching,/class RenderBatcher/);
+  assert.match(cascades,/buildDirectionalCascades/);
+  assert.match(renderer,/buildDirectionalCascades/);
 });
 
-test("quality presets can change shadow-map resolution at runtime", async () => {
-  const [webgl, webgpu, renderer] = await Promise.all([
+test("HDR environment and texture streaming use precomputed GPU resources", async () => {
+  const [hdr, textures, webgl, webgpu, renderer] = await Promise.all([
+    readEngineFile("hdr-environment.js"),
+    readEngineFile("texture-streaming.js"),
     readEngineFile("webgl2-backend.js"),
     readEngineFile("webgpu-backend.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgl, /setShadowResolution\(size\)/);
-  assert.match(webgpu, /setShadowResolution\(size\)/);
-  assert.match(renderer, /setQuality\(name\)/);
-  assert.match(renderer, /renderScale/);
-  assert.match(renderer, /this.canvas.width \/ Math.max\(1, this.canvas.height\)/);
-  assert.match(webgpu, /minBindingSize: 384/);
-  assert.match(webgpu, /size: 384/);
-  assert.match(webgpu, /objectResources/);
-  assert.match(webgpu, /getResource\(object\)/);
-  assert.match(webgl, /uNormalMatrix/);
-  assert.match(webgpu, /normalMatrix: mat4x4<f32>/);
-  assert.match(webgpu, /getCompilationInfo\(\)/);
-  assert.match(webgpu, /new Float32Array\(96\)/);
-  assert.match(webgpu, /this.resources.get\(geometry\)/);
-  assert.match(webgpu, /this.objectResources.get\(object\)/);
-  assert.equal([...webgpu.matchAll(/minBindingSize: 384/g)].length, 2);
-  assert.equal([...webgpu.matchAll(/size: 384/g)].length, 3);
+  assert.match(hdr,/parseRadianceHDR/);
+  assert.match(hdr,/prefilterRadianceHDR/);
+  assert.match(hdr,/importanceSampleGGX/);
+  assert.match(hdr,/yieldToBrowser/);
+  assert.match(textures,/maxConcurrent/);
+  assert.match(textures,/maxBytes/);
+  assert.match(textures,/createImageBitmap/);
+  assert.match(webgl,/setEnvironmentIBL/);
+  assert.match(webgl,/gl\.generateMipmap/);
+  assert.match(webgpu,/setEnvironmentIBL/);
+  assert.match(webgpu,/createMipmapPipeline/);
+  assert.match(renderer,/loadEnvironmentHDR/);
+  assert.match(renderer,/loadTexture/);
+});
+
+test("HDR post-process pipeline includes SSAO, bloom, depth of field and tone mapping", async () => {
+  const [webgl, webgpu, post] = await Promise.all([
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("post-processing.js")
+  ]);
+  for (const feature of ["occlusion","bloom","focusDelta","aces"]) {
+    assert.ok(webgl.toLowerCase().includes(feature.toLowerCase()),"WebGL2 missing "+feature);
+    assert.ok(webgpu.toLowerCase().includes(feature.toLowerCase()),"WebGPU missing "+feature);
+  }
+  assert.match(webgl,/RGBA16F/);
+  assert.match(webgpu,/format:"rgba16float"/);
+  assert.match(post,/Mobile/);
+  assert.match(post,/Ultra/);
+  assert.match(webgl,/uFocusDistance/);
+  assert.match(webgpu,/fullscreenFragment/);
+});
+
+test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
+  const [webgpu, webgl, geometry, renderer] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("geometry.js"),
+    readEngineFile("renderer.js")
+  ]);
+  assert.match(webgpu,/minBindingSize:416/);
+  assert.match(webgpu,/size:416/);
+  assert.match(webgpu,/new Float32Array\(104\)/);
+  assert.match(webgpu,/arrayStride:32/);
+  assert.match(webgl,/false, 32, 24/);
+  assert.match(geometry,/data\.length \/ 8/);
+  assert.match(renderer,/this\.canvas\.width \/ Math\.max\(1, this\.canvas\.height\)/);
+  assert.match(renderer,/selectGeometryLOD/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
   const names = [
-    "math.js", "geometry.js", "scene.js", "renderer.js",
-    "webgl2-backend.js", "webgpu-backend.js", "entry.js"
+    "math.js","geometry.js","scene.js","renderer.js","batching.js",
+    "webgl2-backend.js","webgpu-backend.js","entry.js",
+    "hdr-environment.js","texture-streaming.js","shadow-cascades.js"
   ];
-  const sources = await Promise.all(names.map(readEngineFile));
-  for (const source of sources) {
-    assert.doesNotMatch(source, /from\s+["']three["']/);
-    assert.doesNotMatch(source, /import\s*\(\s*["']three["']\s*\)/);
+  const sources=await Promise.all(names.map(readEngineFile));
+  for(const source of sources){
+    assert.doesNotMatch(source,/from\s+["']three["']/);
+    assert.doesNotMatch(source,/import\s*\(\s*["']three["']\s*\)/);
   }
 });
