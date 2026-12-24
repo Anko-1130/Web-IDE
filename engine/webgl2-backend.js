@@ -720,6 +720,9 @@ export class WebGL2Backend {
       near:0.08,far:180,tileSize:64,depthSlices:24
     });
     const lightCount=Math.max(1,clustered.lightCount);
+    if(lightCount>this.maxClusterTextureSize){
+      throw new RangeError("Cluster light-data texture exceeds WebGL2 MAX_TEXTURE_SIZE; no lights are silently discarded.");
+    }
     const lightData=clustered.lightCount?clustered.lightData:new Float32Array(16);
     const rangeWidth=clustered.grid.tilesX;
     const rangeHeight=clustered.grid.tilesY*clustered.depthSlices;
