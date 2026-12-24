@@ -253,6 +253,24 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
     gl.uniform1i(this.uniforms.uBaseColorMap,3);
+    const createFallbackCube = color => {
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
+      for(let face=0;face<6;face++){
+        gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(color));
+      }
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP,null);
+      return texture;
+    };
+    this.irradianceTexture=createFallbackCube([54,68,78,255]);
+    this.prefilterTexture=createFallbackCube([76,86,94,255]);
+    this.environmentReady=false;
+    this.prefilterMaxMip=0;
     this.whiteTexture=gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,this.whiteTexture);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
@@ -363,9 +381,11 @@ export class WebGL2Backend {
   }
 
   setMaterialTexture(id, resource) {
-    if(!id||!resource) return;
-    const previous=this.materialTextures.get(id);
-    if(previous&&previous!==resource) previous.dispose?.();
+    if(!id) return;
+    if(!resource) {
+      this.materialTextures.delete(id);
+      return;
+    }
     this.materialTextures.set(id,resource);
   }
 
