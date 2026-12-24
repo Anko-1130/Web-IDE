@@ -18,20 +18,27 @@ let runtimeController = null;
 const playButton = document.getElementById("playButton");
 const pauseButton = document.getElementById("pauseButton");
 const stopButton = document.getElementById("stopButton");
+playButton && (playButton.disabled = true);
+if (pauseButton) pauseButton.disabled = true;
+if (stopButton) stopButton.disabled = true;
 
 function updateRuntimeButtons({ state }) {
   if (!playButton) return;
   const playing = state === "running";
   const paused = state === "paused";
   const label = playing ? "Stop" : paused ? "Resume" : "Play";
+  playButton.disabled = false;
   playButton.classList.toggle("is-running", playing);
   playButton.setAttribute("aria-label", label);
   playButton.title = label;
   playButton.innerHTML = playing
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">' + label + '</span>';
-  pauseButton?.classList.toggle("is-active", paused);
-  pauseButton?.setAttribute("aria-pressed", String(paused));
+  if (pauseButton) {
+    pauseButton.disabled = !playing;
+    pauseButton.classList.toggle("is-active", paused);
+    pauseButton.setAttribute("aria-pressed", String(paused));
+  }
   if (stopButton) stopButton.disabled = state === "stopped";
 }
 
