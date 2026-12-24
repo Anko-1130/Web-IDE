@@ -31,10 +31,11 @@ export class TextureStreamManager {
       entry.bitmap.close?.();
       entry.bitmap = null;
     }
-    if (entry.bytes) {
+    if (entry.accounted && entry.bytes) {
       this.usedBytes = Math.max(0, this.usedBytes - entry.bytes);
-      entry.bytes = 0;
+      entry.accounted = false;
     }
+    entry.bytes = 0;
     entry.state = nextState;
   }
 
@@ -59,7 +60,7 @@ export class TextureStreamManager {
     });
     const entry = {
       id, url, priority, controller, promise, resolvePromise, rejectPromise,
-      state: "queued", lastUsed: ++this.clock, bytes: 0,
+      state: "queued", lastUsed: ++this.clock, bytes: 0, accounted: false,
       bitmap: null, gpuResource: null
     };
     this.cache.set(id, entry);
@@ -120,6 +121,7 @@ export class TextureStreamManager {
       entry.state = "ready";
       entry.lastUsed = ++this.clock;
       this.usedBytes += entry.bytes;
+      entry.accounted = true;
       this.evict(entry.id);
       this.onState({
         id: entry.id,
