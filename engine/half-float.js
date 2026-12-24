@@ -1,12 +1,14 @@
-/** IEEE-754 float32 to binary16 conversion for GPU RGBA16F uploads. */
+/** IEEE-754 float32 to binary16 conversion using a reusable bit view. */
+const scratchBuffer = new ArrayBuffer(4);
+const scratchFloat = new Float32Array(scratchBuffer);
+const scratchUint = new Uint32Array(scratchBuffer);
+
 export function floatToHalf(value) {
-  const float = new Float32Array(1);
-  const bits = new Uint32Array(float.buffer);
-  float[0] = value;
-  const x = bits[0];
-  const sign = (x >>> 16) & 0x8000;
-  let exponent = ((x >>> 23) & 0xff) - 127 + 15;
-  let mantissa = x & 0x7fffff;
+  scratchFloat[0] = value;
+  const bits = scratchUint[0];
+  const sign = (bits >>> 16) & 0x8000;
+  let exponent = ((bits >>> 23) & 0xff) - 127 + 15;
+  let mantissa = bits & 0x7fffff;
   if (exponent <= 0) {
     if (exponent < -10) return sign;
     mantissa = (mantissa | 0x800000) >>> (1 - exponent);
