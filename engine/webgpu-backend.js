@@ -318,17 +318,20 @@ export class WebGPUBackend {
     return this;
   }
 
-  retireTexture(texture) {
-    if(!texture) return;
-    this.retiredTextures.push(texture);
-    if(this.retireScheduled || !this.device) return;
-    this.retireScheduled=true;
+  retireResource(resource) {
+    if(!resource) return;
     const device=this.device;
+    if(!device) { resource.destroy?.(); return; }
+    // Each retirement waits for all submissions that existed when this
+    // resource was detached. Do not merge later retirements into an older
+    // completion promise: that promise does not cover later queue work.
     device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>{
-      for(const retired of this.retiredTextures) retired.destroy();
-      this.retiredTextures.length=0;
-      this.retireScheduled=false;
+      resource.destroy?.();
     });
+  }
+
+  retireTexture(texture) {
+    this.retireResource(texture);
   }
 
   createShadowTexture() {
@@ -615,8 +618,8 @@ export class WebGPUBackend {
     let resource=this.batchResources.get(batch.key);
     const geometry=batch.geometry;
     if(resource&&resource.geometry!==geometry){
-      resource.uniformBuffer.destroy();
-      resource.instanceBuffer.destroy();
+      this.retireResource(resource.uniformBuffer);
+      this.retireResource(resource.instanceBuffer);
       this.batchResources.delete(batch.key);
       resource=null;
     }
@@ -633,7 +636,7 @@ export class WebGPUBackend {
       this.batchResources.set(batch.key,resource);
     }
     if(batch.instanceCount>resource.capacity){
-      resource.instanceBuffer.destroy();
+      this.retireResource(resource.instanceBuffer);
       resource.capacity=2**Math.ceil(Math.log2(batch.instanceCount));
       resource.instanceBuffer=this.device.createBuffer({
         size:resource.capacity*128,
@@ -715,7 +718,7 @@ export class WebGPUBackend {
       magFilter:"linear",minFilter:"linear",mipmapFilter:"linear",
       addressModeU:"repeat",addressModeV:"repeat"
     });
-    return {texture,view,sampler,width,height,dispose:()=>texture.destroy()};
+    return {texture,view,sampler,width,height,dispose:()=>this.retireTexture(texture)};
   }
 
   render(scene,viewProjection,cameraPosition,timeSeconds,cascades,visibleObjects=scene.objects,batches=null,postSettings=null) {
@@ -810,39 +813,42 @@ export class WebGPUBackend {
     this.device.queue.submit([encoder.finish()]);
     for(const [key,resource] of this.batchResources) {
       if(!this.usedBatchResources.has(key)) {
-        resource.uniformBuffer.destroy();
-        resource.instanceBuffer.destroy();
+        this.retireResource(resource.uniformBuffer);
+        this.retireResource(resource.instanceBuffer);
         this.batchResources.delete(key);
       }
     }
     for(const [geometry,resource] of this.geometryResources) {
       if(!this.usedGeometryResources.has(geometry)) {
-        resource.buffer.destroy();
+        this.retireResource(resource.buffer);
         this.geometryResources.delete(geometry);
       }
     }
   }
 
   dispose() {
+    const device=this.device;
+    if(!device) return;
+    const resources=[];
     for(const resource of this.batchResources.values()){
-      resource.uniformBuffer.destroy();
-      resource.instanceBuffer.destroy();
+      resources.push(resource.uniformBuffer,resource.instanceBuffer);
     }
-    for(const resource of this.geometryResources.values()) resource.buffer.destroy();
-    for(const buffer of this.shadowUniformBuffers||[]) buffer.destroy();
+    for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
+    resources.push(...(this.shadowUniformBuffers||[]));
+    resources.push(
+      this.depthTexture,this.sceneColorTexture,this.shadowTexture,
+      this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
+      this.postUniformBuffer
+    );
     this.batchResources.clear();
     this.geometryResources.clear();
-    this.depthTexture?.destroy();
-    this.sceneColorTexture?.destroy();
-    this.shadowTexture?.destroy();
-    for(const texture of this.retiredTextures) texture.destroy();
-    this.retiredTextures.length=0;
-    this.irradianceTexture?.destroy();
-    this.prefilterTexture?.destroy();
-    this.whiteTexture?.destroy();
-    this.postUniformBuffer?.destroy();
-    this.device?.destroy();
+    this.materialTextures?.clear();
     this.device=null;
     this.context=null;
-  }
-}
+    // Stop issuing work first, then release all live resources after the
+    // submitted queue has drained. Device loss still runs the cleanup path.
+    device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>{
+      for(const resource of resources) resource?.destroy?.();
+      device.destroy();
+    });
+  }}
