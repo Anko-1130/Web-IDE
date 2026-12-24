@@ -45,7 +45,8 @@ test("local light packing enforces capacity without writing outside the GPU ABI"
   const lights = Array.from({ length: MAX_LOCAL_LIGHTS + 3 }, (_, index) => ({
     type: "point", position: [index, 0, 0], color: [1, 1, 1], intensity: 1, radius: 5
   }));
-  const { data, count } = packLocalLights(lights);
+  const { data, count, overflowCount } = packLocalLights(lights);
   assert.equal(count, MAX_LOCAL_LIGHTS);
+  assert.equal(overflowCount, 3);
   assert.equal(data.length, MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
 });
