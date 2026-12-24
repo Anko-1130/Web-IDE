@@ -258,13 +258,15 @@ test("rain-driven shallow-water field is connected to both native material shade
   assert.match(webgpu,/sampleType:"unfilterable-float"/);
   assert.match(webgpu,/textureLoad\(waterHeightField/);
   assert.match(webgpu,/waterRight-waterLeft/);
-  assert.match(webgpu,/waterPixel=vec2<i32>\(floor\(waterUv\*vec2<f32>\(256\.0,256\.0\)\)\)/);
+  assert.match(webgpu,/const WATER_FIELD_SIZE: u32 = 256u/);
+  assert.match(webgpu,/const WATER_WORLD_SIZE: f32 = 64\.0/);
+  assert.match(webgpu,/waterPixel=vec2<i32>\(floor\(waterUv\*vec2<f32>\(f32\(WATER_FIELD_SIZE\),f32\(WATER_FIELD_SIZE\)\)\)\)/);
   
   assert.match(webgpu,/uploadWaterHeightField\(scene\)/);
   assert.match(webgl,/uniform sampler2D uWaterHeightField/);
   assert.match(webgl,/gl\.R32F/);
   assert.match(webgl,/gl\.RED,gl\.FLOAT/);
-  assert.match(webgl,/texture\(uWaterHeightField,waterUv/);
+  assert.match(webgl,/texelFetch\(uWaterHeightField/);
   assert.match(webgl,/gl\.TEXTURE7/);
   assert.match(webgl,/uploadWaterHeightField\(scene\)/);
   assert.match(water,/class WaterSurfaceSimulation/);
