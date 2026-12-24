@@ -81,7 +81,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(webgpu,/size:416/);
   assert.match(webgpu,/new Float32Array\(104\)/);
   assert.match(webgpu,/arrayStride:32/);
-  assert.match(webgl,/false, 32, 24/);
+  assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
   assert.match(renderer,/this\.canvas\.width \/ Math\.max\(1, this\.canvas\.height\)/);
   assert.match(renderer,/selectGeometryLOD/);
