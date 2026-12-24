@@ -187,7 +187,7 @@ export class EngineRenderer {
         }
         const resourceBackend = this.backend;
         this.textureManager = new TextureStreamManager({
-          maxBytes: (navigator.deviceMemory || 4) <= 4 ? 64 * 1024 * 1024 : 192 * 1024 * 1024,
+          maxBytes: 192 * 1024 * 1024,
           upload: asset => resourceBackend.uploadTexture?.(asset) ?? Promise.resolve(null),
           onEvict: id => resourceBackend.setMaterialTexture?.(id, null),
           onState: state => this.onState({ status: "asset", asset: state })
