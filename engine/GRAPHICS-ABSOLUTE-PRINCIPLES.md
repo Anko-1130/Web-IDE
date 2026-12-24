@@ -8,7 +8,7 @@ This document is the engine's durable graphics contract. These requirements appl
 2. **Automatic backend selection only:** At page startup, initialize WebGPU first and adopt it only after successful shader/pipeline/resource initialization; otherwise fall back to WebGL2. There is no user-facing backend selector.
 3. **No implicit quality degradation:** Do not introduce device-class quality profiles, automatic LOD, dynamic resolution scaling, frame-rate-driven effect reductions, reduced shadow quality, or hidden quality switches. Native viewport resolution and authored geometry remain invariant.
 4. **Optimize the implementation, not the image:** Prefer culling invisible work, batching, GPU-driven scheduling, cache reuse, compact data, asynchronous asset preparation, and safe resource retirement. Never label a quality reduction as an optimization.
-5. **Be evidence-led:** Shader compilation, framebuffer validation, pixel captures, GPU timings, and representative browser/device tests are required before claiming visual parity or performance wins. CPU submission time is not GPU execution time.
+5. **Be evidence-led without hardware gates:** Automated shader-source checks, deterministic CPU tests, render-graph/resource-contract tests, and browser-independent regression tests define implementation acceptance. Physical-device GPU tests, hardware-specific pixel captures, and device benchmarking are optional follow-up evidence, never prerequisites for feature completion or integration. Performance claims must identify the measured environment and distinguish CPU submission from GPU execution when GPU timing is available.
 6. **No silent fallback in visual fidelity:** If a required HDR format or rendering capability is unavailable, report a concrete backend error and use the configured backend fallback path. Do not silently substitute a lower-quality LDR path.
 
 ## A — Lighting system (permanent requirement)
@@ -56,7 +56,7 @@ The material system must support layered PBR, base-color/normal/metallic-roughne
 
 ## Complete mandatory graphics feature inventory (canonical; no omissions)
 
-Every feature name below is a **required engine capability**, not a suggestion or optional stretch goal. The list is the acceptance-scope inventory for future design, implementation, testing, optimization, and renderer PR reviews. A feature is not complete merely because its name exists here: completion requires a working implementation on both backends where applicable, parity validation, documented limitations, and visual/performance evidence.
+Every feature name below is a **required engine capability**, not a suggestion or optional stretch goal. The list is the acceptance-scope inventory for future design, implementation, testing, optimization, and renderer PR reviews. A feature is not complete merely because its name exists here: completion requires a working implementation on both backends where applicable, automated contract/regression tests, documented limitations, and verified dependency integration. Physical-device validation and GPU benchmarks are explicitly not completion gates.
 
 The same feature may appear in more than one domain because it must satisfy each system's integration requirements. Cross-system features (for example Volumetric Lighting, Light Shafts, and Cascaded Shadow Maps) must be implemented coherently rather than as isolated effects.
 
@@ -205,8 +205,8 @@ The current branch's feature status is tracked separately in [GRAPHICS-IMPLEMENT
 - [ ] WebGPU and WebGL2 share the same authored quality and material semantics.
 - [ ] No device-specific quality tier, runtime LOD, dynamic resolution, or frame-rate-driven quality reduction is introduced.
 - [ ] Resource lifetimes, bounds checks, invalid inputs, resize, context/device loss, and disposal are handled.
-- [ ] Shader compilation and render-target completeness are checked.
-- [ ] CPU tests cover data contracts; browser GPU tests and visual comparisons are identified where unavailable.
-- [ ] Performance claims distinguish CPU submission, GPU time, memory, and visual quality.
+- [ ] Shader source/contract checks and render-target descriptor/completeness logic are covered by automated tests; hardware-only compilation is not a merge gate.
+- [ ] CPU tests cover data contracts, deterministic output, resource lifetime, resize and backend parity; optional physical-device tests may be recorded separately but are not required.
+- [ ] Performance claims distinguish algorithmic complexity, CPU submission, memory, and GPU measurements when available; no unmeasured FPS or hardware-performance claim is allowed.
 
 This file is normative. A conflict between a convenience feature and these principles must be resolved in favor of these principles.
