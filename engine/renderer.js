@@ -1,0 +1,225 @@
+import { mat4Identity, mat4LookAt, mat4Multiply, mat4Perspective, clamp } from "./math.js";
+import { createDefaultScene } from "./scene.js";
+import { WebGL2Backend } from "./webgl2-backend.js";
+import { WebGPUBackend } from "./webgpu-backend.js";
+
+function replaceCanvas(canvas) {
+  const replacement = canvas.cloneNode(false);
+  if (canvas.parentNode) canvas.parentNode.replaceChild(replacement, canvas);
+  return replacement;
+}
+
+export class EngineRenderer {
+  constructor(canvas, callbacks = {}) {
+    this.canvas = canvas;
+    this.onCanvas = callbacks.onCanvas || (() => {});
+    this.onState = callbacks.onState || (() => {});
+    this.scene = createDefaultScene();
+    this.backend = null;
+    this.preference = "auto";
+    this.frameId = 0;
+    this.running = false;
+    this.lastTime = 0;
+    this.frameCount = 0;
+    this.fps = 0;
+    this.frameMs = 0;
+    this.lastStatsAt = 0;
+    this.lastWidth = 0;
+    this.lastHeight = 0;
+    this.camera = { target: [0, 0.85, 0], yaw: 0.72, pitch: 0.48, distance: 10.8 };
+    this.view = new Float32Array(16);
+    this.projection = new Float32Array(16);
+    this.viewProjection = new Float32Array(16);
+    this.cameraPosition = new Float32Array(3);
+    this.pointerPositions = new Map();
+    this.resizeObserver = null;
+    this.boundFrame = time => this.frame(time);
+    this.bindCanvasInput();
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      const target = this.canvas.parentElement || this.canvas;
+      this.resizeObserver.observe(target);
+    }
+    this.visibilityHandler = () => {
+      if (document.hidden) this.stopLoop();
+      else this.startLoop();
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+
+  bindCanvasInput() {
+    const canvas = this.canvas;
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("contextmenu", event => event.preventDefault());
+    canvas.addEventListener("pointerdown", event => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      canvas.setPointerCapture?.(event.pointerId);
+      this.pointerPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    });
+    canvas.addEventListener("pointermove", event => {
+      const previous = this.pointerPositions.get(event.pointerId);
+      if (!previous) return;
+      const dx = event.clientX - previous.x;
+      const dy = event.clientY - previous.y;
+      this.pointerPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (this.pointerPositions.size === 1) {
+        this.camera.yaw -= dx * 0.006;
+        this.camera.pitch = clamp(this.camera.pitch + dy * 0.005, 0.12, 1.48);
+      } else if (this.pointerPositions.size >= 2) {
+        const points = [...this.pointerPositions.values()];
+        const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+        if (this.lastPinchDistance > 0) {
+          const ratio = distance / this.lastPinchDistance;
+          this.camera.distance = clamp(this.camera.distance / ratio, 2.8, 65);
+        }
+        this.lastPinchDistance = distance;
+        this.camera.target[0] -= dx * 0.004 * this.camera.distance;
+        this.camera.target[2] += dy * 0.004 * this.camera.distance;
+      }
+    });
+    const release = event => {
+      this.pointerPositions.delete(event.pointerId);
+      if (this.pointerPositions.size < 2) this.lastPinchDistance = 0;
+    };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+    canvas.addEventListener("lostpointercapture", release);
+    canvas.addEventListener("wheel", event => {
+      event.preventDefault();
+      this.camera.distance = clamp(this.camera.distance * Math.exp(event.deltaY * 0.001), 2.8, 65);
+    }, { passive: false });
+    canvas.addEventListener("dblclick", () => {
+      this.camera.target = [0, 0.85, 0];
+      this.camera.yaw = 0.72;
+      this.camera.pitch = 0.48;
+      this.camera.distance = 10.8;
+    });
+  }
+
+  async initialize(preference = "auto") {
+    this.preference = preference;
+    this.stopLoop();
+    if (this.backend) {
+      this.backend.dispose();
+      this.backend = null;
+    }
+
+    const attempts = preference === "webgl2" ? ["webgl2"] :
+      preference === "webgpu" ? ["webgpu", "webgl2"] : ["webgpu", "webgl2"];
+    let lastError = null;
+    for (const target of attempts) {
+      try {
+        if (target === "webgpu") {
+          const backend = new WebGPUBackend(this.canvas);
+          await backend.initialize();
+          this.backend = backend;
+        } else {
+          const backend = new WebGL2Backend(this.canvas);
+          await backend.initialize();
+          this.backend = backend;
+        }
+        this.onState({
+          status: "ready",
+          backend: this.backend.kind,
+          preference,
+          message: preference === "webgpu" && this.backend.kind !== "WebGPU"
+            ? "WebGPU unavailable; running WebGL2."
+            : "Renderer ready."
+        });
+        this.resize();
+        this.startLoop();
+        return this.backend.kind;
+      } catch (error) {
+        lastError = error;
+        if (target === "webgpu") {
+          this.canvas = replaceCanvas(this.canvas);
+          this.bindCanvasInput();
+          this.onCanvas(this.canvas);
+          if (this.resizeObserver) {
+            this.resizeObserver.disconnect();
+            this.resizeObserver.observe(this.canvas.parentElement || this.canvas);
+          }
+        }
+      }
+    }
+    this.onState({ status: "error", backend: "Unavailable", preference, message: lastError?.message || "No supported graphics backend." });
+    throw lastError || new Error("No supported graphics backend.");
+  }
+
+  resize() {
+    if (!this.backend || !this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const mobile = window.matchMedia("(max-width: 767px)").matches;
+    const ratio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+    const width = Math.max(1, Math.round(rect.width * ratio));
+    const height = Math.max(1, Math.round(rect.height * ratio));
+    if (width === this.lastWidth && height === this.lastHeight) return;
+    this.lastWidth = width;
+    this.lastHeight = height;
+    this.backend.resize(width, height);
+  }
+
+  updateCamera() {
+    const { target, yaw, pitch, distance } = this.camera;
+    const horizontal = Math.cos(pitch) * distance;
+    this.cameraPosition[0] = target[0] + Math.sin(yaw) * horizontal;
+    this.cameraPosition[1] = target[1] + Math.sin(pitch) * distance;
+    this.cameraPosition[2] = target[2] + Math.cos(yaw) * horizontal;
+    mat4LookAt(this.view, this.cameraPosition, target);
+    const aspect = this.canvas.height / Math.max(1, this.canvas.width);
+    mat4Perspective(this.projection, Math.PI / 3.2, 1 / aspect, 0.08, 260);
+    mat4Multiply(this.viewProjection, this.projection, this.view);
+  }
+
+  frame(now) {
+    if (!this.running) return;
+    this.frameId = requestAnimationFrame(this.boundFrame);
+    if (!this.backend || this.canvas.clientWidth < 1 || this.canvas.clientHeight < 1) return;
+    this.resize();
+    const seconds = now * 0.001;
+    const delta = this.lastTime ? Math.min((now - this.lastTime) / 1000, 0.05) : 0;
+    this.lastTime = now;
+    const start = performance.now();
+    this.updateCamera();
+    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds);
+    this.frameMs = performance.now() - start;
+    this.frameCount++;
+    if (now - this.lastStatsAt >= 500) {
+      const elapsed = Math.max(1, now - this.lastStatsAt);
+      this.fps = this.frameCount * 1000 / elapsed;
+      this.frameCount = 0;
+      this.lastStatsAt = now;
+      this.onState({
+        status: "ready",
+        backend: this.backend.kind,
+        fps: Math.round(this.fps),
+        frameMs: Number(this.frameMs.toFixed(2)),
+        drawCalls: this.backend.drawCalls,
+        resolution: this.canvas.width + "×" + this.canvas.height
+      });
+    }
+  }
+
+  startLoop() {
+    if (this.running || document.hidden) return;
+    this.running = true;
+    this.lastTime = 0;
+    this.lastStatsAt = performance.now();
+    this.frameId = requestAnimationFrame(this.boundFrame);
+  }
+
+  stopLoop() {
+    this.running = false;
+    if (this.frameId) cancelAnimationFrame(this.frameId);
+    this.frameId = 0;
+  }
+
+  dispose() {
+    this.stopLoop();
+    if (this.resizeObserver) this.resizeObserver.disconnect();
+    document.removeEventListener("visibilitychange", this.visibilityHandler);
+    if (this.backend) this.backend.dispose();
+    this.backend = null;
+  }
+}
