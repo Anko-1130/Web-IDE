@@ -39,6 +39,8 @@ if (input && highlight && lineNumbers) {
 
   const statusBar = document.querySelector(".statusbar");
   const statusLabel = statusBar?.querySelector("span:first-child") || null;
+  const cursorLabel = statusBar?.querySelector("span:nth-child(2)") || null;
+  cursorLabel?.setAttribute("data-cursor-location", "");
   const projectStatus = document.querySelector(".project-status");
   const tabs = document.querySelector(".dock-tabs");
   const dock = document.querySelector(".bottom-dock");
@@ -276,6 +278,7 @@ if (input && highlight && lineNumbers) {
     try {
       model.setValue(input.value);
     } catch (error) {
+      input.value = model.value;
       saveState.textContent = "Document too large";
       saveState.title = error instanceof Error ? error.message : String(error);
     }
@@ -367,7 +370,6 @@ if (input && highlight && lineNumbers) {
   window.addEventListener("pagehide", () => { void saveNow(); }, { once: true });
   window.addEventListener("beforeunload", () => {
     analysisService?.dispose();
-    storage.close();
   }, { once: true });
 
   void boot();
