@@ -74,7 +74,7 @@ test("all built-in geometry uses finite interleaved position/normal data", () =>
   ];
   for (const geometry of geometries) {
     assert.ok(geometry.vertices instanceof Float32Array);
-    assert.equal(geometry.vertices.length, geometry.count * 6);
+    assert.equal(geometry.vertices.length, geometry.count * 8);
     assert.ok(geometry.vertices.length > 0);
     assert.ok(geometry.vertices.every(Number.isFinite));
   }
@@ -82,7 +82,7 @@ test("all built-in geometry uses finite interleaved position/normal data", () =>
 
 test("sphere normals are unit length within floating-point tolerance", () => {
   const sphere = createSphere(32, 20);
-  for (let index = 3; index < sphere.vertices.length; index += 6) {
+  for (let index = 3; index < sphere.vertices.length; index += 8) {
     const length = Math.hypot(
       sphere.vertices[index],
       sphere.vertices[index + 1],
