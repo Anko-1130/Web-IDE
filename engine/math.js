@@ -74,6 +74,44 @@ export function mat4Orthographic(out, left, right, bottom, top, near = 0.1, far 
   return out;
 }
 
+export function extractFrustumPlanes(matrix, out = Array.from({ length: 6 }, () => new Float32Array(4))) {
+  const rows = [
+    [matrix[0], matrix[4], matrix[8], matrix[12]],
+    [matrix[1], matrix[5], matrix[9], matrix[13]],
+    [matrix[2], matrix[6], matrix[10], matrix[14]],
+    [matrix[3], matrix[7], matrix[11], matrix[15]]
+  ];
+  const combinations = [
+    [1, 0], [-1, 0], [1, 1], [-1, 1], [1, 2], [-1, 2]
+  ];
+  for (let index = 0; index < combinations.length; index++) {
+    const [sign, row] = combinations[index];
+    const plane = out[index];
+    const a = rows[3][0] + sign * rows[row][0];
+    const b = rows[3][1] + sign * rows[row][1];
+    const c = rows[3][2] + sign * rows[row][2];
+    const d = rows[3][3] + sign * rows[row][3];
+    const length = Math.hypot(a, b, c) || 1;
+    plane[0] = a / length;
+    plane[1] = b / length;
+    plane[2] = c / length;
+    plane[3] = d / length;
+  }
+  return out;
+}
+
+export function sphereIntersectsFrustum(planes, center, radius) {
+  for (const plane of planes) {
+    if (
+      plane[0] * center[0] +
+      plane[1] * center[1] +
+      plane[2] * center[2] +
+      plane[3] < -radius
+    ) return false;
+  }
+  return true;
+}
+
 export function mat4Model(out, position, rotationY = 0, scale = [1, 1, 1]) {
   const c = Math.cos(rotationY);
   const s = Math.sin(rotationY);
