@@ -438,7 +438,9 @@ export class WebGPUBackend {
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
-    this.postUniformScratch = new Float32Array(12);
+    this.postUniformScratch = new Float32Array(44);
+    this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+    this.lightUniformScratch = new Float32Array(4 + MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
   }
 
   async initialize() {
@@ -580,7 +582,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:416}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:480}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -590,6 +592,9 @@ export class WebGPUBackend {
       {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
+    this.lightBindGroupLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:1040}}]});
+    this.lightUniformBuffer=this.device.createBuffer({size:1040,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.lightBindGroup=this.device.createBindGroup({layout:this.lightBindGroupLayout,entries:[{binding:0,resource:{buffer:this.lightUniformBuffer}}]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -607,7 +612,7 @@ export class WebGPUBackend {
     const info=await module.getCompilationInfo();
     const errors=info.messages.filter(message=>message.type==="error");
     if(errors.length) throw new Error("WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
-    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout]});
+    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout,this.emptyBindGroupLayout,this.lightBindGroupLayout]});
     const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.emptyBindGroupLayout,this.shadowBindGroupLayout]});
     const geometryBuffer=[{
       arrayStride:32,stepMode:"vertex",
@@ -629,7 +634,7 @@ export class WebGPUBackend {
       fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float",blend:transparent?{
         color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},
         alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}
-      }:undefined}]},
+      }:undefined},{format:"rgba16float"},{format:"rgba16float"}]},
       primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
       depthStencil:{format:"depth24plus",depthWriteEnabled:!transparent,depthCompare:"less-equal"}
     });
@@ -660,6 +665,8 @@ export class WebGPUBackend {
 
   createPostTargets() {
     if(this.sceneColorTexture) this.retireTexture(this.sceneColorTexture);
+    if(this.sceneNormalTexture) this.retireTexture(this.sceneNormalTexture);
+    if(this.sceneReflectionTexture) this.retireTexture(this.sceneReflectionTexture);
     if(this.depthTexture) this.retireTexture(this.depthTexture);
     this.sceneColorTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
@@ -667,6 +674,16 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
     this.sceneColorView=this.sceneColorTexture.createView();
+    this.sceneNormalTexture=this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height},format:"rgba16float",
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.sceneNormalView=this.sceneNormalTexture.createView();
+    this.sceneReflectionTexture=this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height},format:"rgba16float",
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.sceneReflectionView=this.sceneReflectionTexture.createView();
     this.depthTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
       format:"depth24plus",
@@ -674,14 +691,16 @@ export class WebGPUBackend {
     });
     this.depthView=this.depthTexture.createView();
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
-    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:176,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.postBindGroup=this.device.createBindGroup({
       layout:this.postBindGroupLayout,
       entries:[
         {binding:0,resource:this.sceneColorView},
         {binding:1,resource:this.depthView},
         {binding:2,resource:this.postSampler},
-        {binding:3,resource:{buffer:this.postUniformBuffer}}
+        {binding:3,resource:{buffer:this.postUniformBuffer}},
+        {binding:4,resource:this.sceneNormalView},
+        {binding:5,resource:this.sceneReflectionView}
       ]
     });
   }
@@ -691,7 +710,9 @@ export class WebGPUBackend {
       {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:48}}
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:176}},
+      {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -778,7 +799,7 @@ export class WebGPUBackend {
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
-      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(104)};
+      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(120)};
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
     }
@@ -793,24 +814,25 @@ export class WebGPUBackend {
     return resource;
   }
 
-  writeBatchUniform(resource,scene,viewProjection,cameraPosition,cascades,material) {
+  writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,material) {
     const data=resource.uniformScratch;
     data.set(viewProjection,0);
+    data.set(viewMatrix,16);
     const color=material.color||[1,1,1];
-    data.set([color[0],color[1],color[2],material.opacity??1],16);
+    data.set([color[0],color[1],color[2],material.opacity??1],32);
     const textureId=material.baseColorMap?.id||material.baseColorMap||null;
-    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,textureId&&this.materialTextures.has(textureId)?1:0],20);
-    data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],24);
-    data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],28);
-    data.set(cascades.matrices[0],32);
-    data.set(cascades.matrices[1],48);
-    data.set(cascades.matrices[2],64);
-    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],80);
-    data.set([scene.cameraForward[0],scene.cameraForward[1],scene.cameraForward[2],0],84);
-    data.set([scene.environmentTop[0],scene.environmentTop[1],scene.environmentTop[2],0],88);
-    data.set([scene.environmentBottom[0],scene.environmentBottom[1],scene.environmentBottom[2],0],92);
-    data.set([scene.fogColor[0],scene.fogColor[1],scene.fogColor[2],0],96);
-    data.set([scene.fogDensity,scene.environmentIntensity,this.environmentReady,this.prefilterMaxMip],100);
+    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,textureId&&this.materialTextures.has(textureId)?1:0],36);
+    data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],40);
+    data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],44);
+    data.set(cascades.matrices[0],48);
+    data.set(cascades.matrices[1],64);
+    data.set(cascades.matrices[2],80);
+    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],96);
+    data.set([scene.cameraForward[0],scene.cameraForward[1],scene.cameraForward[2],0],100);
+    data.set([scene.environmentTop[0],scene.environmentTop[1],scene.environmentTop[2],0],104);
+    data.set([scene.environmentBottom[0],scene.environmentBottom[1],scene.environmentBottom[2],0],108);
+    data.set([scene.fogColor[0],scene.fogColor[1],scene.fogColor[2],0],112);
+    data.set([scene.fogDensity,scene.environmentIntensity,this.environmentReady,this.prefilterMaxMip],116);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
@@ -842,7 +864,12 @@ export class WebGPUBackend {
       {width,height}
     );
     if(mipLevelCount>1){
-      const encoder=this.device.createCommandEncoder();
+      if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
+    const packedLights=packLocalLights(scene.lights,this.localLightScratch);
+    this.lightUniformScratch.set([packedLights.count,0,0,0],0);
+    this.lightUniformScratch.set(packedLights.data,4);
+    this.device.queue.writeBuffer(this.lightUniformBuffer,0,this.lightUniformScratch);
+    const encoder=this.device.createCommandEncoder();
       for(let mip=1;mip<mipLevelCount;mip++){
         const sourceView=texture.createView({baseMipLevel:mip-1,mipLevelCount:1});
         const targetView=texture.createView({baseMipLevel:mip,mipLevelCount:1});
@@ -868,7 +895,7 @@ export class WebGPUBackend {
     return {texture,view,sampler,width,height,dispose:()=>this.retireTexture(texture)};
   }
 
-  render(scene,viewProjection,cameraPosition,timeSeconds,cascades,visibleObjects=scene.objects,batches=null,postSettings=null) {
+  render(scene,viewProjection,cameraPosition,timeSeconds,cascades,visibleObjects=scene.objects,batches=null,postSettings=null,projection=null,inverseProjection=null,viewMatrix=null) {
     if(!this.device||!this.context||!this.depthTexture) return;
     this.drawCalls=0;
     this.usedGeometryResources.clear();
@@ -882,7 +909,7 @@ export class WebGPUBackend {
       const resource=this.getBatchResource(batch);
       const geometry=this.getGeometryResource(batch.geometry);
       this.uploadInstances(resource,batch);
-      this.writeBatchUniform(resource,scene,viewProjection,cameraPosition,cascades,batch.material);
+      this.writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,batch.material);
     }
     for(const batch of shadowBatches){
       const resource=this.getBatchResource(batch);
@@ -913,10 +940,11 @@ export class WebGPUBackend {
     }
 
     const scenePass=encoder.beginRenderPass({
-      colorAttachments:[{
-        view:this.sceneColorView,clearValue:{r:0,g:0,b:0,a:1},
-        loadOp:"clear",storeOp:"store"
-      }],
+      colorAttachments:[
+        {view:this.sceneColorView,clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
+        {view:this.sceneNormalView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
+        {view:this.sceneReflectionView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"}
+      ],
       depthStencilAttachment:{
         view:this.depthView,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"
       }
@@ -928,6 +956,7 @@ export class WebGPUBackend {
         ? (this.pipelines["transparent-"+geometry.topology]||this.pipelines["transparent-triangle-list"])
         : (this.pipelines[geometry.topology]||this.pipelines["triangle-list"]));
       scenePass.setBindGroup(0,resource.bindGroup);
+      scenePass.setBindGroup(2,this.lightBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
       scenePass.draw(geometry.count,batch.instanceCount);
@@ -936,16 +965,19 @@ export class WebGPUBackend {
     scenePass.end();
 
     const postValues=this.postUniformScratch;
-    postValues[0]=this.postSettings.ssaoIntensity;
-    postValues[1]=this.postSettings.bloomIntensity;
-    postValues[2]=this.postSettings.dofIntensity;
-    postValues[3]=this.postSettings.bloomThreshold;
-    postValues[4]=0.08;
-    postValues[5]=180;
-    postValues[6]=this.postSettings.bloomRadius;
-    postValues[7]=this.postSettings.focusDistance;
-    postValues[8]=this.postSettings.focusRange;
-    postValues[9]=postValues[10]=postValues[11]=0;
+    postValues.set(inverseProjection,0);
+    postValues.set(projection,16);
+    postValues[32]=this.postSettings.ssaoIntensity;
+    postValues[33]=this.postSettings.bloomIntensity;
+    postValues[34]=this.postSettings.dofIntensity;
+    postValues[35]=this.postSettings.bloomThreshold;
+    postValues[36]=0.08;
+    postValues[37]=180;
+    postValues[38]=this.postSettings.bloomRadius;
+    postValues[39]=this.postSettings.focusDistance;
+    postValues[40]=this.postSettings.focusRange;
+    postValues[41]=5.5;
+    postValues[42]=postValues[43]=0;
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const finalPass=encoder.beginRenderPass({
       colorAttachments:[{
