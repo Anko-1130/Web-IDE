@@ -945,7 +945,8 @@ export class WebGPUBackend {
     }
     if(this.clusterBufferCapacities[kind]>=required) return false;
     const doubled=2**Math.ceil(Math.log2(required));
-    const size=doubled<=this.device.limits.maxStorageBufferBindingSize?doubled:required;
+    const maximum=Math.min(this.device.limits.maxStorageBufferBindingSize,this.device.limits.maxBufferSize);
+    const size=doubled<=maximum?doubled:required;
     this.retireResource(this[key]);
     this[key]=this.device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.clusterBufferCapacities[kind]=size;
