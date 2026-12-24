@@ -8,6 +8,7 @@ This renderer is an independent browser-native graphics implementation. It does 
 - Column-major vector/matrix camera math, perspective camera, directional-light orthographic projection.
 - Native vertex/index-free geometry buffers for cube, sphere, plane, pyramid and editor grid.
 - GGX microfacet direct lighting, Schlick Fresnel, Smith masking-shadowing and ACES tone mapping.
+- Procedural sky/ground environment fill, roughness-attenuated environment reflection and distance fog (an inexpensive analytic approximation, not yet HDR cubemap IBL).
 - Directional depth shadow map with a 3×3 percentage-closer filter in both backends.
 - Automatic WebGPU-first selection with WebGL2 fallback, plus an explicit backend switch in the viewport.
 - Orbit, pinch-zoom and two-pointer pan controls.
