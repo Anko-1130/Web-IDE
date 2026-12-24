@@ -8,9 +8,12 @@ struct SceneUniforms {
   material: vec4<f32>,
   lightDirection: vec4<f32>,
   cameraPosition: vec4<f32>,
+  lightViewProjection: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
+@group(0) @binding(1) var shadowTexture: texture_depth_2d;
+@group(0) @binding(2) var shadowSampler: sampler_comparison;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -21,6 +24,7 @@ struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) worldPosition: vec3<f32>,
   @location(1) worldNormal: vec3<f32>,
+  @location(2) lightPosition: vec4<f32>,
 };
 
 @vertex
@@ -30,6 +34,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   output.position = uniforms.viewProjection * world;
   output.worldPosition = world.xyz;
   output.worldNormal = normalize((uniforms.model * vec4<f32>(input.normal, 0.0)).xyz);
+  output.lightPosition = uniforms.lightViewProjection * world;
   return output;
 }
 
@@ -57,6 +62,23 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn shadowVisibility(input: VertexOutput, n: vec3<f32>, l: vec3<f32>) -> f32 {
+  let ndc = input.lightPosition.xyz / input.lightPosition.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let depth = ndc.z * 0.5 + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || depth > 1.0) { return 1.0; }
+  let texel = 1.0 / vec2<f32>(textureDimensions(shadowTexture));
+  let bias = max(0.0015 * (1.0 - dot(n, l)), 0.00035);
+  var visibility = 0.0;
+  for (var y: i32 = -1; y <= 1; y = y + 1) {
+    for (var x: i32 = -1; x <= 1; x = x + 1) {
+      let offset = vec2<f32>(f32(x), f32(y)) * texel;
+      visibility += textureSampleCompare(shadowTexture, shadowSampler, uv + offset, depth - bias);
+    }
+  }
+  return visibility / 9.0;
+}
+
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (uniforms.material.w > 0.5) {
@@ -76,7 +98,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   let g = geometrySmith(n, v, l, roughness);
   let specular = (d * g * f) / max(4.0 * ndv * max(ndl, 0.001), 0.001);
   let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
-  let direct = (kd * uniforms.baseColor.rgb / 3.14159265 + specular) * ndl * 3.2;
+  let direct = (kd * uniforms.baseColor.rgb / 3.14159265 + specular) * ndl * 3.2 *
+    shadowVisibility(input, n, l);
   let hemi = mix(0.18, 0.42, n.y * 0.5 + 0.5);
   let ambient = uniforms.baseColor.rgb * hemi * (1.0 - metallic * 0.45);
   let mapped = aces(direct + ambient);
@@ -115,12 +138,23 @@ export class WebGPUBackend {
     this.format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device: this.device, format: this.format, alphaMode: "premultiplied" });
 
+    this.shadowSize = 1536;
+    this.shadowTexture = this.device.createTexture({
+      size: [this.shadowSize, this.shadowSize, 1],
+      format: "depth32float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.shadowView = this.shadowTexture.createView();
+    this.shadowSampler = this.device.createSampler({
+      addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge",
+      magFilter: "nearest", minFilter: "nearest", compare: "less-equal"
+    });
     this.bindGroupLayout = this.device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-        buffer: { type: "uniform", minBindingSize: 192 }
-      }]
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 256 } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d" } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } }
+      ]
     });
     const module = this.device.createShaderModule({ code: WGSL });
     const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
@@ -157,6 +191,21 @@ export class WebGPUBackend {
       "triangle-list": makePipeline("triangle-list"),
       "line-list": makePipeline("line-list")
     };
+    this.shadowPipeline = this.device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: {
+        module, entryPoint: "shadowVertexMain",
+        buffers: [{
+          arrayStride: 24,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: "float32x3" },
+            { shaderLocation: 1, offset: 12, format: "float32x3" }
+          ]
+        }]
+      },
+      primitive: { topology: "triangle-list", cullMode: "back" },
+      depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" }
+    });
     return this;
   }
 
@@ -188,14 +237,18 @@ export class WebGPUBackend {
     });
     const bindGroup = device.createBindGroup({
       layout: this.bindGroupLayout,
-      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 192 } }]
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 256 } },
+        { binding: 1, resource: this.shadowView },
+        { binding: 2, resource: this.shadowSampler }
+      ]
     });
     resource = { vertexBuffer, uniformBuffer, bindGroup, count: geometry.count, topology: geometry.topology };
     this.resources.set(geometry, resource);
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds) {
+  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection) {
     if (!this.device || !this.context || !this.depthTexture) return;
     this.drawCalls = 0;
     const encoder = this.device.createCommandEncoder();
@@ -218,14 +271,51 @@ export class WebGPUBackend {
       const resource = this.getResource(object.geometry);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      const uniforms = new Float32Array(48);
+      const uniforms = new Float32Array(64);
       uniforms.set(viewProjection, 0);
       uniforms.set(model, 16);
       uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 32);
       uniforms.set([object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0], 36);
       uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 40);
       uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 44);
+      uniforms.set(lightViewProjection, 48);
       this.device.queue.writeBuffer(resource.uniformBuffer, 0, uniforms);
+    }
+    const shadowPass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: this.shadowView,
+        depthClearValue: 1,
+        depthLoadOp: "clear",
+        depthStoreOp: "store"
+      }
+    });
+    shadowPass.setPipeline(this.shadowPipeline);
+    for (const object of scene.objects) {
+      if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
+      const resource = this.getResource(object.geometry);
+      shadowPass.setBindGroup(0, resource.bindGroup);
+      shadowPass.setVertexBuffer(0, resource.vertexBuffer);
+      shadowPass.draw(resource.count);
+      this.drawCalls++;
+    }
+    shadowPass.end();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: this.context.getCurrentTexture().createView(),
+        clearValue: { r: scene.clearColor[0], g: scene.clearColor[1], b: scene.clearColor[2], a: 0 },
+        loadOp: "clear",
+        storeOp: "store"
+      }],
+      depthStencilAttachment: {
+        view: this.depthTexture.createView(),
+        depthClearValue: 1,
+        depthLoadOp: "clear",
+        depthStoreOp: "store"
+      }
+    });
+    for (const object of scene.objects) {
+      const resource = this.getResource(object.geometry);
       pass.setPipeline(this.pipelines[resource.topology] || this.pipelines["triangle-list"]);
       pass.setBindGroup(0, resource.bindGroup);
       pass.setVertexBuffer(0, resource.vertexBuffer);
@@ -243,6 +333,7 @@ export class WebGPUBackend {
     }
     this.resources.clear();
     if (this.depthTexture) this.depthTexture.destroy();
+    if (this.shadowTexture) this.shadowTexture.destroy();
     if (this.device) this.device.destroy();
     this.device = null;
     this.context = null;
