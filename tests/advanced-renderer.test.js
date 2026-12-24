@@ -204,12 +204,10 @@ test("HDR parser rejects inputs beyond its decoded-memory budget before allocati
   assert.throws(()=>parseRadianceHDR(header.buffer),/safe decode budget/);
 });
 
-test("default scene includes real screen-space geometry LOD levels", () => {
+test("default scene keeps full authored geometry without runtime LOD variants", () => {
   const scene=createDefaultScene();
   const sphere=scene.objects.find(object=>object.name==="Pearl Sphere");
   assert.ok(sphere);
-  assert.equal(sphere.lodLevels.length,3);
-  assert.ok(sphere.lodLevels[0].geometry.count>sphere.lodLevels[1].geometry.count);
-  assert.ok(sphere.lodLevels[1].geometry.count>sphere.lodLevels[2].geometry.count);
-  assert.equal(sphere.geometry,sphere.lodLevels[0].geometry);
+  assert.equal(sphere.geometry.count,56*36*6);
+  assert.equal(sphere.lodLevels,undefined);
 });
