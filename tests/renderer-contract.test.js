@@ -51,6 +51,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/float waterFilm=clamp/);
   assert.match(webgl,/float waveA=dot\(ripplePosition/);
   assert.match(webgl,/vec2 rippleGradient=normalize/);
+  assert.match(webgl,/dielectricFresnel=0\.04\+0\.96\*pow/);
   assert.match(webgpu,/uniforms\.emissive/);
   assert.match(webgpu,/uniforms\.surfaceParams/);
   assert.match(webgpu,/uniforms\.weatherParams/);
@@ -59,6 +60,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/let waterFilm=clamp/);
   assert.match(webgpu,/let waveA=dot\(ripplePosition/);
   assert.match(webgpu,/let rippleGradient=normalize/);
+  assert.match(webgpu,/dielectricFresnel=0\.04\+0\.96\*pow/);
   assert.match(renderer,/new RainSystem/);
   assert.match(renderer,/this\.rainSystem\.update/);
   assert.match(renderer,/setWeather\(settings/);
