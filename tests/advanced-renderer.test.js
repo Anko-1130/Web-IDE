@@ -119,12 +119,15 @@ test("half-float conversion returns standard binary16 representations", () => {
   assert.equal(floatToHalf(Infinity),0x7c00);
 });
 
-test("post-processing profiles scale effects and render targets predictably", () => {
-  const mobile=getPostProcessSettings("Mobile");
-  const ultra=getPostProcessSettings("Ultra");
-  assert.equal(mobile.dofIntensity,0);
-  assert.ok(ultra.ssaoIntensity>mobile.ssaoIntensity);
-  assert.ok(ultra.renderScale>mobile.renderScale);
+test("rendering settings remain visually invariant regardless of device profile input", () => {
+  const baseline=getPostProcessSettings();
+  for(const profile of ["Mobile","Balanced","High","Ultra","Auto",null]) {
+    assert.deepEqual(getPostProcessSettings(profile,0.55),baseline);
+  }
+  assert.equal(baseline.renderScale,1);
+  assert.ok(baseline.ssaoIntensity>0);
+  assert.ok(baseline.bloomIntensity>0);
+  assert.ok(baseline.dofIntensity>0);
   assert.ok(estimateRenderTargetBytes(1920,1080,{hdr:true,bloom:true})>
     estimateRenderTargetBytes(1920,1080,{hdr:false,bloom:false}));
 });
