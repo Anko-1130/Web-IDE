@@ -32,6 +32,15 @@ test("invalid local lights are rejected without leaking NaN or stale records", (
   assert.deepEqual(Array.from(data.slice(16)), new Array(data.length - 16).fill(0));
 });
 
+test("equal spotlight cone edges are separated to keep smoothstep defined", () => {
+  const { data, count } = packLocalLights([{
+    type: "spot", position: [0, 0, 0], direction: [0, -1, 0],
+    intensity: 1, radius: 5, innerConeCos: 1, outerConeCos: 1
+  }]);
+  assert.equal(count, 1);
+  assert.ok(data[12] > data[13]);
+});
+
 test("local light packing enforces capacity without writing outside the GPU ABI", () => {
   const lights = Array.from({ length: MAX_LOCAL_LIGHTS + 3 }, (_, index) => ({
     type: "point", position: [index, 0, 0], color: [1, 1, 1], intensity: 1, radius: 5
