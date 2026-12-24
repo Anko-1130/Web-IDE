@@ -67,6 +67,7 @@ export class EngineRenderer {
       distance: 10.8
     };
     this.view = new Float32Array(16);
+    this.scene.cameraViewMatrix = this.view;
     this.projection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
     this.frustumPlanes = Array.from({ length: 6 }, () => new Float32Array(4));
@@ -323,13 +324,16 @@ export class EngineRenderer {
   updateVisibleObjects() {
     this.visibleObjects.length = 0;
     for (const object of this.scene.objects) {
-      const localRadius = object.geometry.boundsRadius ?? 1.75;
-      const maxScale = Math.max(
-        Math.abs(object.scale[0]),
-        Math.abs(object.scale[1]),
-        Math.abs(object.scale[2])
-      );
-      const radius = localRadius * maxScale;
+      const scaleX = Math.abs(object.scale[0]);
+      const scaleY = Math.abs(object.scale[1]);
+      const scaleZ = Math.abs(object.scale[2]);
+      if (object._cullScaleX !== scaleX || object._cullScaleY !== scaleY || object._cullScaleZ !== scaleZ) {
+        object._cullScaleX = scaleX;
+        object._cullScaleY = scaleY;
+        object._cullScaleZ = scaleZ;
+        object._cullRadius = (object.geometry.boundsRadius ?? 1.75) * Math.max(scaleX, scaleY, scaleZ);
+      }
+      const radius = object._cullRadius;
       // Preserve authored geometry at every distance; frustum culling is the
       // only visibility optimization that may omit an object.
       if (sphereIntersectsFrustum(this.frustumPlanes, object.position, radius)) {
