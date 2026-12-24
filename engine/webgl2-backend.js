@@ -1,4 +1,4 @@
-import { mat4Model } from "./math.js";
+import { mat4Model, mat4NormalModel } from "./math.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -7,6 +7,7 @@ const VERTEX_SHADER = [
 "layout(location=1) in vec3 aNormal;",
 "uniform mat4 uViewProjection;",
 "uniform mat4 uModel;",
+"uniform mat4 uNormalMatrix;",
 "uniform mat4 uLightViewProjection;",
 "out vec3 vWorldPosition;",
 "out vec3 vWorldNormal;",
@@ -14,7 +15,7 @@ const VERTEX_SHADER = [
 "void main() {",
 "  vec4 world = uModel * vec4(aPosition, 1.0);",
 "  vWorldPosition = world.xyz;",
-"  vWorldNormal = normalize(mat3(uModel) * aNormal);",
+"  vWorldNormal = normalize((uNormalMatrix * vec4(aNormal, 0.0)).xyz);",
 "  vLightPosition = uLightViewProjection * world;",
 "  gl_Position = uViewProjection * world;",
 "}"
@@ -123,7 +124,7 @@ export class WebGL2Backend {
     }
     this.program = program;
     this.uniforms = Object.fromEntries([
-      "uViewProjection", "uModel", "uBaseColor", "uMaterial",
+      "uViewProjection", "uModel", "uNormalMatrix", "uBaseColor", "uMaterial",
       "uLightDirection", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
@@ -252,6 +253,8 @@ export class WebGL2Backend {
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
       gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
+      const normalMatrix = mat4NormalModel(new Float32Array(16), rotation, object.scale);
+      gl.uniformMatrix4fv(this.uniforms.uNormalMatrix, false, normalMatrix);
       gl.uniform4f(this.uniforms.uBaseColor, object.color[0], object.color[1], object.color[2], object.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0);
       if (object.opacity !== undefined && object.opacity < 1) {
