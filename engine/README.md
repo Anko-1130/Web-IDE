@@ -13,7 +13,7 @@ The renderer is an independent browser-native implementation. It does not import
 
 ## Implemented capabilities
 
-- Native WebGL2 GLSL ES 3.00 and native WebGPU WGSL backends, selected automatically at startup. WebGL2 requires `EXT_color_buffer_float`; it refuses an LDR fallback rather than silently clipping HDR highlights.
+- Native WebGL2 GLSL ES 3.00 and native WebGPU WGSL backends, selected automatically at startup. WebGL2 requires `EXT_color_buffer_float`; it refuses an LDR fallback rather than silently clipping HDR highlights. RGBA16F targets remain linearly filterable using the WebGL2 format capability.
 - Radiance RGBE .hdr decoding, including scanline RLE, with cubemap conversion.
 - Cosine-weighted diffuse irradiance convolution and Hammersley/GGX importance-sampled specular prefilter mips.
 - Import of HDR environment files directly from the Scene toolbar.
