@@ -160,3 +160,18 @@ test("language service resolves a same-document class declaration", () => {
   assert.equal(definition.name, "Player");
   assert.equal(source.slice(definition.start, definition.end), "Player");
 });
+
+
+test("editor history is bounded by total retained snapshot bytes", () => {
+  const document = new EditorDocument("a", {
+    maxBytes: 1024,
+    maxHistory: 100,
+    maxHistoryBytes: 3,
+    groupDelayMs: 0
+  });
+  document.setValue("bc", { timestamp: 1 });
+  document.setValue("ef", { timestamp: 2 });
+  assert.ok(document.historyBytes <= 3);
+  assert.equal(document.history.length, 1);
+  assert.equal(document.canUndo, false);
+});
