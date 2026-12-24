@@ -137,7 +137,7 @@ test("A-F graphics principles are normative and explicitly linked by the rendere
 
 test("engine modules contain no Three.js runtime import", async () => {
   const names = [
-    "math.js","geometry.js","scene.js","renderer.js","batching.js",
+    "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js",
     "webgl2-backend.js","webgpu-backend.js","entry.js",
     "hdr-environment.js","texture-streaming.js","shadow-cascades.js"
   ];
