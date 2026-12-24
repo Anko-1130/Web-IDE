@@ -192,12 +192,12 @@ The purpose of these systems is to make dense, detailed environments feasible wi
 2. Shared foundational systems must be designed before dependent effects are considered complete. Examples: emissive material output must integrate with HDR/Bloom and lighting; wetness must affect PBR roughness/reflections; fog must integrate with volumetric lighting and shafts; SSR must blend with probes and IBL.
 3. The same quality intent applies to WebGPU and WebGL2. Different GPU APIs may require different algorithms or data paths, but not different user-visible quality tiers.
 4. Performance work must target algorithmic complexity, light/geometry visibility, memory bandwidth, cache locality, batching, scheduling, and resource lifetimes. No automatic LOD, dynamic resolution scaling, device-class quality profile, or frame-rate-triggered quality reduction is permitted.
-5. Each feature must have a traceable status in implementation planning: **Not started**, **In progress**, **Implemented — not GPU-validated**, or **GPU-validated**. Never mark a feature complete from source-code presence or CPU-only tests alone.
+5. Each feature must have a traceable status in implementation planning: **Not started**, **In progress**, **Implemented — automated validation pending**, or **Implemented — automated validation passed**. Never mark a feature complete from source-code presence alone; required deterministic behavior, integration, and backend-contract tests must pass.
 6. A future PR that implements any inventory item must link to this canonical section, identify affected dependencies, update its status evidence, and add tests for invalid input, resource lifetime, resize, context/device loss, and cross-backend behavior as applicable.
 
 ## Current implementation evidence
 
-The current branch's feature status is tracked separately in [GRAPHICS-IMPLEMENTATION-STATUS.md](./GRAPHICS-IMPLEMENTATION-STATUS.md). That ledger identifies ten newly implemented weather, wet-surface, particle-rendering, and emissive capabilities as **Implemented — not GPU-validated**. It also explicitly distinguishes CPU particle simulation from GPU particle rendering; this does not complete the separate **GPU Particle System** compute/transform-feedback requirement.
+The current branch's feature status is tracked separately in [GRAPHICS-IMPLEMENTATION-STATUS.md](./GRAPHICS-IMPLEMENTATION-STATUS.md). That ledger identifies ten weather, wet-surface, particle-rendering, and emissive capabilities with their current repository-validation state. It also explicitly distinguishes CPU particle simulation from GPU particle rendering; this does not complete the separate **GPU Particle System** compute/transform-feedback requirement.
 
 ## Required review checklist for every renderer PR
 
