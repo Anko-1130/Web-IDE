@@ -121,10 +121,10 @@ export class WebGL2Backend {
       "layout(location=0) in vec3 aPosition;", "layout(location=1) in vec3 aNormal;",
       "uniform mat4 uLightViewProjection;", "uniform mat4 uModel;",
       "void main(){ gl_Position = uLightViewProjection * uModel * vec4(aPosition,1.0); }"
-    ].join("\\n"));
+    ].join("\n"));
     const shadowFragment = compileShader(gl, gl.FRAGMENT_SHADER, [
       "#version 300 es", "precision highp float;", "void main(){}"
-    ].join("\\n"));
+    ].join("\n"));
     gl.attachShader(this.shadowProgram, shadowVertex);
     gl.attachShader(this.shadowProgram, shadowFragment);
     gl.linkProgram(this.shadowProgram);
