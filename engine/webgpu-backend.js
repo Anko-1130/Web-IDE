@@ -291,6 +291,7 @@ export class WebGPUBackend {
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
+    this.postUniformScratch = new Float32Array(12);
   }
 
   async initialize() {
@@ -784,16 +785,17 @@ export class WebGPUBackend {
     }
     scenePass.end();
 
-    const postValues=new Float32Array([
-      this.postSettings.ssaoIntensity,
-      this.postSettings.bloomIntensity,
-      this.postSettings.dofIntensity,
-      this.postSettings.bloomThreshold,
-      0.08,180,
-      this.postSettings.bloomRadius,
-      this.postSettings.focusDistance,
-      this.postSettings.focusRange,0,0,0
-    ]);
+    const postValues=this.postUniformScratch;
+    postValues[0]=this.postSettings.ssaoIntensity;
+    postValues[1]=this.postSettings.bloomIntensity;
+    postValues[2]=this.postSettings.dofIntensity;
+    postValues[3]=this.postSettings.bloomThreshold;
+    postValues[4]=0.08;
+    postValues[5]=180;
+    postValues[6]=this.postSettings.bloomRadius;
+    postValues[7]=this.postSettings.focusDistance;
+    postValues[8]=this.postSettings.focusRange;
+    postValues[9]=postValues[10]=postValues[11]=0;
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const finalPass=encoder.beginRenderPass({
       colorAttachments:[{
