@@ -232,6 +232,9 @@ export class EngineRenderer {
         return this.backend.kind;
       } catch (error) {
         lastError = error;
+        this.textureManager?.dispose();
+        this.textureManager = null;
+        if (this.backend === attemptedBackend) this.backend = null;
         attemptedBackend?.dispose();
         if (target === "webgpu") {
           this.canvas = replaceCanvas(this.canvas);
