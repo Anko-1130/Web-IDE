@@ -147,9 +147,9 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:528/);
-  assert.match(webgpu,/size:528/);
-  assert.match(webgpu,/new Float32Array\(132\)/);
+  assert.match(webgpu,/minBindingSize:560/);
+  assert.match(webgpu,/size:560/);
+  assert.match(webgpu,/new Float32Array\(140\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -177,7 +177,7 @@ test("A-F graphics principles are normative and explicitly linked by the rendere
 
 test("engine modules contain no Three.js runtime import", async () => {
   const names = [
-    "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js",
+    "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js","clustered-lighting.js",
     "webgl2-backend.js","webgpu-backend.js","entry.js",
     "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js"
   ];
