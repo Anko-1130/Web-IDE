@@ -15,6 +15,7 @@ test("WebGL2 and WebGPU are independent native backends", async () => {
   assert.match(webgl, /distributionGGX/);
   assert.match(webgpu, /distributionGGX/);
   assert.match(webgl, /shadowVisibility/);
+  assert.match(webgl, /projected.z < 0.0/);
   assert.match(webgpu, /textureSampleCompare/);
   assert.match(renderer, /new WebGPUBackend/);
   assert.match(renderer, /new WebGL2Backend/);
@@ -30,6 +31,9 @@ test("quality presets can change shadow-map resolution at runtime", async () => 
   assert.match(webgpu, /setShadowResolution\(size\)/);
   assert.match(renderer, /setQuality\(name\)/);
   assert.match(renderer, /renderScale/);
+  assert.match(renderer, /this.canvas.width \/ Math.max\(1, this.canvas.height\)/);
+  assert.match(webgpu, /minBindingSize: 320/);
+  assert.match(webgpu, /size: 320/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
