@@ -39,7 +39,7 @@ export class RainSystem {
       color: [0.62, 0.75, 0.88],
       metalness: 0,
       roughness: 0.42,
-      opacity: 0.34,
+      opacity: 0.34 * this.rainIntensity,
       unlit: true,
       instanceBatchGroup: "weather-rain",
       castShadow: false
@@ -85,6 +85,8 @@ export class RainSystem {
       throw new TypeError("Rain intensity and wind components must be finite numbers.");
     }
     this.rainIntensity = Math.max(0, Math.min(1, rainIntensity));
+    const opacity = 0.34 * this.rainIntensity;
+    for (const particle of this.objects) particle.opacity = opacity;
     this.windX = Math.max(-18, Math.min(18, windX));
     this.windZ = Math.max(-18, Math.min(18, windZ));
   }
