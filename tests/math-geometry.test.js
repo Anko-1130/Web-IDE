@@ -109,7 +109,7 @@ test("geometry bounds conservatively contain every generated vertex", () => {
   ];
   for (const geometry of geometries) {
     assert.ok(Number.isFinite(geometry.boundsRadius));
-    for (let index = 0; index < geometry.vertices.length; index += 6) {
+    for (let index = 0; index < geometry.vertices.length; index += 8) {
       const radius = Math.hypot(
         geometry.vertices[index],
         geometry.vertices[index + 1],
