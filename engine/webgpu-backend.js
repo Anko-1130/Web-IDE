@@ -668,7 +668,7 @@ export class WebGPUBackend {
       fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float",blend:transparent?{
         color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},
         alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}
-      }:undefined},{format:"rgba16float"},{format:"rgba16float"}]},
+      }:undefined},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF}]},
       primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
       depthStencil:{format:"depth24plus",depthWriteEnabled:!transparent,depthCompare:"less-equal"}
     });
