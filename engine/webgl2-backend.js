@@ -32,6 +32,10 @@ const FRAGMENT_SHADER = [
 "uniform vec3 uCameraPosition;",
 "uniform sampler2D uShadowMap;",
 "uniform vec2 uShadowTexel;",
+"uniform vec3 uEnvironmentTop;",
+"uniform vec3 uEnvironmentBottom;",
+"uniform vec3 uFogColor;",
+"uniform vec2 uEnvironmentParams;",
 "out vec4 outColor;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
@@ -60,8 +64,16 @@ const FRAGMENT_SHADER = [
 "  float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness);",
 "  vec3 specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);",
 "  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*uBaseColor.rgb/PI+specular)*ndl*3.2; direct *= shadowVisibility(n,l);",
-"  float hemi=mix(0.18,0.42,n.y*0.5+0.5); vec3 ambient=uBaseColor.rgb*hemi*(1.0-metallic*0.45);",
-"  vec3 color=aces(direct+ambient); color=pow(color,vec3(1.0/2.2));",
+"  vec3 diffuseEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(n.y*0.5+0.5,0.0,1.0));",
+"  vec3 ambient=uBaseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);",
+"  vec3 reflected=reflect(-v,n);",
+"  vec3 specularEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(reflected.y*0.5+0.5,0.0,1.0));",
+"  vec3 environmentFresnel=fresnelSchlick(ndv,f0);",
+"  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uEnvironmentParams.y;",
+"  vec3 color=aces(direct+ambient+specularEnvironment);",
+"  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
+"  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
+"  color=pow(color,vec3(1.0/2.2));",
 "  outColor=vec4(color,uBaseColor.a);",
 "}"
 ].join("\n");
@@ -112,7 +124,8 @@ export class WebGL2Backend {
     this.program = program;
     this.uniforms = Object.fromEntries([
       "uViewProjection", "uModel", "uBaseColor", "uMaterial",
-      "uLightDirection", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uShadowTexel"
+      "uLightDirection", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uShadowTexel",
+      "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
@@ -230,6 +243,10 @@ export class WebGL2Backend {
     gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, lightViewProjection);
     gl.uniform3fv(this.uniforms.uLightDirection, scene.lightDirection);
     gl.uniform3fv(this.uniforms.uCameraPosition, cameraPosition);
+    gl.uniform3fv(this.uniforms.uEnvironmentTop, scene.environmentTop);
+    gl.uniform3fv(this.uniforms.uEnvironmentBottom, scene.environmentBottom);
+    gl.uniform3fv(this.uniforms.uFogColor, scene.fogColor);
+    gl.uniform2f(this.uniforms.uEnvironmentParams, scene.fogDensity, scene.environmentIntensity);
     for (const object of scene.objects) {
       const resource = this.getResource(object.geometry);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
