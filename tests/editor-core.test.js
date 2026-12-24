@@ -5,6 +5,7 @@ import { EditorDocument } from "../engine/editor/editor-document.js";
 import { EditorLanguageService, toLspDiagnostics } from "../engine/editor/editor-language-service.js";
 import { normalizeProjectPath } from "../engine/editor/project-storage.js";
 import { RuntimeController } from "../engine/runtime/runtime-controller.js";
+import { EditorAnalysisService } from "../engine/editor/editor-service.js";
 
 test("lexer ignores delimiters inside strings and comments", () => {
   const result = analyzeSource([
@@ -99,4 +100,41 @@ test("runtime controller delegates transitions and rejects invalid engine state"
   assert.equal(runtime.state, "stopped");
   runtime.dispose();
   assert.throws(() => new RuntimeController({}), TypeError);
+});
+
+
+test("analysis service falls back without Worker and discards stale results", async () => {
+  const results = [];
+  const errors = [];
+  const service = new EditorAnalysisService({
+    onResult: result => results.push(result),
+    onError: error => errors.push(error)
+  });
+
+  const firstVersion = service.analyze("doc-a", "const a = {");
+  const secondVersion = service.analyze("doc-a", "const a = {};");
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  assert.ok(secondVersion > firstVersion);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].version, secondVersion);
+  assert.equal(results[0].diagnostics.some(item => item.code === "PARSE_UNCLOSED_DELIMITER"), false);
+  assert.equal(errors.length, 0);
+  service.dispose();
+  assert.throws(() => service.analyze("doc-a", "const b = 2"), /disposed/);
+});
+
+test("language service formats line endings and trailing whitespace", () => {
+  const service = new EditorLanguageService();
+  assert.equal(service.formatDocument("const a = 1;  \r\nconst b = 2;\t"), "const a = 1;\nconst b = 2;\n");
+  assert.equal(service.formatDocument(""), "");
+});
+
+test("analysis reports accurate one-based positions", () => {
+  const result = analyzeSource("const x = 1;\n}");
+  const diagnostic = result.diagnostics.find(item => item.code === "PARSE_UNEXPECTED_CLOSER");
+  assert.deepEqual(
+    { line: diagnostic.line, column: diagnostic.column },
+    { line: 2, column: 1 }
+  );
 });
