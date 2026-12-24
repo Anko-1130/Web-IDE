@@ -68,10 +68,10 @@ if (backendButton) {
 }
 
 const environments = [
-  { name: "Daylight", background: "linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%)", light: [-0.45,0.82,0.34] },
-  { name: "Sunset", background: "linear-gradient(180deg,#76566b 0%,#c18c72 48%,#49565d 100%)", light: [-0.72,0.42,0.55] },
-  { name: "Night", background: "linear-gradient(180deg,#101a34 0%,#293b55 58%,#17252c 100%)", light: [0.18,0.94,0.3] },
-  { name: "Studio", background: "radial-gradient(ellipse at 50% 30%,#63717a 0%,#303b44 56%,#172027 100%)", light: [-0.3,0.9,0.25] }
+  { name: "Daylight", background: "linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%)", light: [-0.45,-0.82,-0.34] },
+  { name: "Sunset", background: "linear-gradient(180deg,#76566b 0%,#c18c72 48%,#49565d 100%)", light: [-0.72,-0.42,-0.55] },
+  { name: "Night", background: "linear-gradient(180deg,#101a34 0%,#293b55 58%,#17252c 100%)", light: [0.18,-0.94,-0.3] },
+  { name: "Studio", background: "radial-gradient(ellipse at 50% 30%,#63717a 0%,#303b44 56%,#172027 100%)", light: [-0.3,-0.9,-0.25] }
 ];
 let environmentIndex = 0;
 environmentButton?.addEventListener("click", () => {
