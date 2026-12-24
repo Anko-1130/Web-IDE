@@ -1,6 +1,6 @@
 # Native Web IDE Renderer
 
-**Normative contract:** [`GRAPHICS-ABSOLUTE-PRINCIPLES.md`](./GRAPHICS-ABSOLUTE-PRINCIPLES.md) defines the permanent A–F graphics requirements and the mandatory review checklist. Renderer changes must preserve it.
+**Normative contract:** [`GRAPHICS-ABSOLUTE-PRINCIPLES.md`](./GRAPHICS-ABSOLUTE-PRINCIPLES.md) defines the permanent A–H graphics requirements and complete mandatory feature inventory. [`GRAPHICS-IMPLEMENTATION-STATUS.md`](./GRAPHICS-IMPLEMENTATION-STATUS.md) records implementation evidence and GPU-validation status. Renderer changes must preserve both documents.
 
 The renderer is an independent browser-native implementation. It does not import or wrap Three.js. On page load it attempts WebGPU first and adopts it only after adapter, device, shader and pipeline initialization succeed; otherwise it replaces the canvas and initializes WebGL2. Device loss triggers a one-way recovery to WebGL2 for that session. WebGL2 context loss attempts WebGPU. The user does not select a quality tier or rendering backend. Both backends share scene data, packed geometry, batch descriptions, camera policy and fixed visual settings.
 
