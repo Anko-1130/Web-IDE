@@ -227,8 +227,8 @@ export class EngineRenderer {
     this.cameraPosition[1] = target[1] + Math.sin(pitch) * distance;
     this.cameraPosition[2] = target[2] + Math.cos(yaw) * horizontal;
     mat4LookAt(this.view, this.cameraPosition, target);
-    const aspect = this.canvas.height / Math.max(1, this.canvas.width);
-    mat4Perspective(this.projection, Math.PI / 3.2, 1 / aspect, 0.08, 260);
+    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+    mat4Perspective(this.projection, Math.PI / 3.2, aspect, 0.08, 260);
     mat4Multiply(this.viewProjection, this.projection, this.view);
     const lightDirection = this.scene.lightDirection;
     const lightTarget = [0, 0.8, 0];
