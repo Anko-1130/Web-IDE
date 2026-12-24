@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  WaterSurfaceSimulation,WATER_WORLD_SIZE
+  WaterSurfaceSimulation
 } from "../engine/water-surface.js";
 
 function create(options={}) {
@@ -64,5 +64,5 @@ test("height sampling is periodic, bilinear and clear resets all solver state",(
   assert.equal(sim.getHeightAt(0,0),0);
   assert.equal(sim.totalImpacts,0);
   assert.equal(sim.elapsed,0);
-  assert.equal(sim.worldSize,WATER_WORLD_SIZE);
+  assert.equal(sim.worldSize,32);
 });
