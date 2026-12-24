@@ -1,10 +1,18 @@
 import { mat4Model, mat4NormalModel } from "./math.js";
 
 const geometryIds = new WeakMap();
+const objectIds = new WeakMap();
 let nextGeometryId = 1;
+let nextObjectId = 1;
 function geometryId(geometry) {
   let id = geometryIds.get(geometry);
   if (!id) { id = nextGeometryId++; geometryIds.set(geometry, id); }
+  return id;
+}
+
+function objectId(object) {
+  let id = objectIds.get(object);
+  if (!id) { id = nextObjectId++; objectIds.set(object, id); }
   return id;
 }
 
@@ -29,9 +37,9 @@ function materialKey(object) {
 export class RenderBatcher {
   constructor() {
     this.records = new Map();
+    this.shadowRecords = new Map();
     this.active = [];
     this.shadowActive = [];
-    this.sequence = 0;
   }
 
   build(objects, timeSeconds, cameraPosition, visibleObjects = objects) {
@@ -40,6 +48,8 @@ export class RenderBatcher {
     const visibleSet = new Set(visibleObjects);
     const visibleMap = new Map();
     const shadowMap = new Map();
+    for (const record of this.records.values()) record.objects.length = 0;
+    for (const record of this.shadowRecords.values()) record.objects.length = 0;
 
     for (const object of objects) {
       const geometry = object._resolvedGeometry || object.geometry;
@@ -51,7 +61,7 @@ export class RenderBatcher {
         object.position[1] - cameraPosition[1],
         object.position[2] - cameraPosition[2]
       );
-      const key = transparent ? keyBase + "|transparent|" + this.sequence++ : keyBase;
+      const key = transparent ? keyBase + "|transparent|" + objectId(object) : keyBase;
       let record = this.records.get(key);
       if (!record) {
         record = {
@@ -61,25 +71,24 @@ export class RenderBatcher {
         };
         this.records.set(key, record);
       }
-      record.objects.length = 0;
       record.instanceCount = 0;
       record.drawDistance = distance;
       record.timeSeconds = timeSeconds;
       if (visibleSet.has(object)) {
-        const map = transparent ? visibleMap : visibleMap;
-        map.set(key, record);
+        visibleMap.set(key, record);
         record.objects.push(object);
       }
       if (object.castShadow !== false && geometry.topology !== "line-list") {
-        let shadowRecord = shadowMap.get(keyBase);
+        let shadowRecord = this.shadowRecords.get(keyBase);
         if (!shadowRecord) {
           shadowRecord = {
             key: "shadow|" + keyBase, geometry, material: object, transparent: false,
             objects: [], instanceData: new Float32Array(0), instanceCount: 0,
             drawDistance: distance, timeSeconds
           };
-          shadowMap.set(keyBase, shadowRecord);
+          this.shadowRecords.set(keyBase, shadowRecord);
         }
+        shadowMap.set(keyBase, shadowRecord);
         shadowRecord.objects.push(object);
       }
     }
