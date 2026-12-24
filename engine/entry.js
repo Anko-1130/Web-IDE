@@ -44,9 +44,12 @@ function updateState(state) {
   if (state.status === "ready" && state.fps !== undefined) {
     if (headerFps) headerFps.textContent = String(state.fps);
     if (headerDrawCalls) headerDrawCalls.textContent = String(state.drawCalls);
-    if (metrics) metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS · " +
-      state.drawCalls + " DRAWS · " + state.resolution +
-      (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
+    if (metrics) {
+      const gpu = Number.isFinite(state.gpuTimeMs) ? " · GPU " + state.gpuTimeMs + " MS" : "";
+      metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS" + gpu + " · " +
+        state.drawCalls + " DRAWS · " + state.resolution +
+        (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
+    }
   }
   if (statusLine) {
     const message = state.message || (state.backend ? state.backend + " renderer" : "Initializing graphics");
