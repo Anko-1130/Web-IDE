@@ -58,3 +58,30 @@ test("the canonical graphics feature inventory contains every required feature n
   assert.match(status, /compute\/transform-feedback simulation/);
   assert.match(status, /GPU Particle System.*not completed/s);
 });
+
+
+test("top-30 priority matrix preserves every ranked feature, status and dependency ledger", async () => {
+  const status = await readFile(new URL("../engine/GRAPHICS-IMPLEMENTATION-STATUS.md", import.meta.url), "utf8");
+  const heading = "## Top 30 priority implementation matrix";
+  const start = status.indexOf(heading);
+  assert.notEqual(start, -1, "top-30 implementation matrix is missing");
+  const matrix = status.slice(start, status.indexOf("## Dependency order and integration gates", start));
+  const rows = [...matrix.matchAll(/^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/gm)];
+  const expected = [
+    "PBR Lighting", "HDR Rendering", "GGX Specular", "Image-Based Lighting (IBL)",
+    "Metallic-Roughness PBR", "Emissive Materials", "Multiple Light Sources", "Light Attenuation",
+    "Light Culling", "Dynamic Rain System", "Wet Surface Shading", "Dynamic Puddles",
+    "Screen Space Reflections (SSR)", "Water Ripple Simulation", "Reflection Blending",
+    "Roughness-based Reflections", "Fresnel Effect", "Planar Reflections", "Reflection Probes",
+    "GPU Particle System", "Volumetric Fog", "Volumetric Lighting", "Area Lights",
+    "Cascaded Shadow Maps", "High-Resolution Shadow Mapping", "Contact Shadows", "Bloom",
+    "ACES Tone Mapping", "Color Grading", "Rain Particle Simulation"
+  ];
+  assert.equal(rows.length, 30, "priority matrix must contain exactly 30 entries");
+  assert.deepEqual(rows.map(row => Number(row[1])), Array.from({ length: 30 }, (_, index) => index + 1));
+  assert.deepEqual(rows.map(row => row[2].trim()), expected);
+  const validStatuses = new Set(["Not started", "In progress", "Implemented — not GPU-validated", "GPU-validated"]);
+  for (const row of rows) assert.ok(validStatuses.has(row[3].trim()), "invalid status for " + row[2]);
+  assert.match(status, /## Dependency order and integration gates/);
+  assert.match(status, /## Latest implementation increment/);
+});
