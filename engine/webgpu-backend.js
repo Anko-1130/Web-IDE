@@ -592,6 +592,7 @@ export class WebGPUBackend {
       {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
+    this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
     this.lightBindGroupLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:1040}}]});
     this.lightUniformBuffer=this.device.createBuffer({size:1040,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.lightBindGroup=this.device.createBindGroup({layout:this.lightBindGroupLayout,entries:[{binding:0,resource:{buffer:this.lightUniformBuffer}}]});
@@ -956,6 +957,7 @@ export class WebGPUBackend {
         ? (this.pipelines["transparent-"+geometry.topology]||this.pipelines["transparent-triangle-list"])
         : (this.pipelines[geometry.topology]||this.pipelines["triangle-list"]));
       scenePass.setBindGroup(0,resource.bindGroup);
+      scenePass.setBindGroup(1,this.emptyBindGroup);
       scenePass.setBindGroup(2,this.lightBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
