@@ -134,8 +134,8 @@ const FRAGMENT_SHADER = [
 "  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
 "  float groundMask=smoothstep(0.88,0.995,abs(n.y));",
 "  float puddleField=puddleNoise(vWorldPosition.xz*0.22);",
-"  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*uWeather.y;",
-"  float wetness=clamp(uSurface.x*uWeather.y+puddleMask,0.0,1.0);",
+"  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*max(uWeather.y,uWeather.z);",
+"  float wetness=clamp(uSurface.x*uWeather.z+puddleMask,0.0,1.0);",
 "  baseColor.rgb*=1.0-wetness*0.24;",
 "  float roughness=mix(baseRoughness,max(0.045,baseRoughness*0.24),wetness);",
 "  vec2 rippleCell=fract(vWorldPosition.xz*0.15)-0.5;",
@@ -729,7 +729,7 @@ export class WebGL2Backend {
       gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
       gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, 0);
       const weather = scene.weather || {};
-      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.windX || 0, weather.windZ || 0);
+      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
       const textureId=material.baseColorMap?.id||material.baseColorMap;
       const textureResource=textureId?this.materialTextures.get(textureId):null;
       gl.activeTexture(gl.TEXTURE3);
