@@ -7,7 +7,7 @@ The renderer is an independent browser-native implementation. It does not import
 1. A scene update applies conservative camera-frustum visibility while retaining each object’s authored geometry at every distance.
 2. Opaque objects are grouped by geometry and exact material signature. Transparent instances remain individually ordered and are blended after opaque batches.
 3. Each batch uploads one reusable instance stream containing model and inverse-transpose normal matrices.
-4. Three texel-stabilized directional shadow cascades render into an atlas (WebGL2) or a depth-array texture (WebGPU). The material pass performs 3×3 PCF and blends cascade transitions.
+4. Three texel-stabilized directional shadow cascades render into an atlas (WebGL2) or a depth-array texture (WebGPU). WebGL2 uploads each shadow batch’s instance stream once and reuses it across all three cascades. The material pass performs 3×3 PCF and blends cascade transitions.
 5. The scene is shaded into an HDR intermediate target with GGX microfacet BRDF, Schlick Fresnel, Smith visibility, diffuse irradiance and roughness-prefiltered specular environment lighting.
 6. A fullscreen composite applies depth-aware SSAO, threshold bloom, a lightweight depth-of-field blur and ACES tone mapping.
 
@@ -29,7 +29,7 @@ The renderer is an independent browser-native implementation. It does not import
 
 Expensive asset work is not performed inside the animation callback. HDR conversion yields between scanline blocks; texture fetch/decode uses a bounded asynchronous queue; GPU mip generation is submitted as one command batch; IBL and material assets are uploaded before they become active. In-flight WebGPU buffers and textures are retired only after submitted queue work completes, including resize, cache eviction, buffer growth, pruning and backend disposal.
 
-The renderer reuses instance streams, matrix scratch storage, batch maps and uniform storage. Camera projection and cascade matrices are recalculated when camera, viewport aspect, light direction or shadow resolution changes, rather than on every frame. WebGL2 instance buffers grow geometrically and are updated with sub-buffer writes. Unused batch and geometry resources are pruned.
+The renderer reuses instance streams, matrix scratch storage, batch maps, culling radii, cascade split storage and uniform storage. Opaque batches skip transparent-sort distance calculations; WebGL2 shadow instance uploads are shared across all cascades. Camera projection and cascade matrices are recalculated when camera, viewport aspect, light direction or shadow resolution changes, rather than on every frame. WebGL2 instance buffers grow geometrically and are updated with sub-buffer writes. Unused batch and geometry resources are pruned.
 
 Visual settings and texture residency budget no longer branch on device class. The renderer does not reduce resolution or geometry detail when frame rate falls. Performance work is limited to eliminating redundant work, batching, culling objects outside the camera frustum, reusing allocations and scheduling resource retirement safely. This preserves renderer settings but cannot guarantee identical frame rate across different GPUs, browsers or thermal states.
 
