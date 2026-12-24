@@ -441,7 +441,7 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(0.0,2.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(0.0,2.0)).rgb)*0.25;
   color=mix(color,blur,blurAmount);
-  color=aces(color*ao+bloom);
+  color=aces((color*ao+bloom)*max(settings.depth.y,0.0001));
   return vec4<f32>(pow(color,vec3<f32>(1.0/2.2)),1.0);
 }
 
@@ -1056,7 +1056,7 @@ export class WebGPUBackend {
     postValues[38]=this.postSettings.bloomRadius;
     postValues[39]=this.postSettings.focusDistance;
     postValues[40]=this.postSettings.focusRange;
-    postValues[41]=5.5;
+    postValues[41]=this.postSettings.exposure??1.0;
     postValues[42]=postValues[43]=0;
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const finalPass=encoder.beginRenderPass({
