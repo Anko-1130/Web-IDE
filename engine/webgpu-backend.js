@@ -675,21 +675,23 @@ export class WebGPUBackend {
       {texture},
       {width,height}
     );
-    for(let mip=1;mip<mipLevelCount;mip++){
-      const sourceView=texture.createView({baseMipLevel:mip-1,mipLevelCount:1});
-      const targetView=texture.createView({baseMipLevel:mip,mipLevelCount:1});
-      const bindGroup=this.device.createBindGroup({
-        layout:this.mipmapBindGroupLayout,
-        entries:[{binding:0,resource:sourceView},{binding:1,resource:this.mipmapSampler}]
-      });
+    if(mipLevelCount>1){
       const encoder=this.device.createCommandEncoder();
-      const pass=encoder.beginRenderPass({
-        colorAttachments:[{view:targetView,loadOp:"clear",storeOp:"store",clearValue:{r:0,g:0,b:0,a:1}}]
-      });
-      pass.setPipeline(this.mipmapPipeline);
-      pass.setBindGroup(0,bindGroup);
-      pass.draw(3);
-      pass.end();
+      for(let mip=1;mip<mipLevelCount;mip++){
+        const sourceView=texture.createView({baseMipLevel:mip-1,mipLevelCount:1});
+        const targetView=texture.createView({baseMipLevel:mip,mipLevelCount:1});
+        const bindGroup=this.device.createBindGroup({
+          layout:this.mipmapBindGroupLayout,
+          entries:[{binding:0,resource:sourceView},{binding:1,resource:this.mipmapSampler}]
+        });
+        const pass=encoder.beginRenderPass({
+          colorAttachments:[{view:targetView,loadOp:"clear",storeOp:"store",clearValue:{r:0,g:0,b:0,a:1}}]
+        });
+        pass.setPipeline(this.mipmapPipeline);
+        pass.setBindGroup(0,bindGroup);
+        pass.draw(3);
+        pass.end();
+      }
       this.device.queue.submit([encoder.finish()]);
     }
     const view=texture.createView();
