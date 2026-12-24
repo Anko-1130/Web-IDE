@@ -105,6 +105,7 @@ test("opaque meshes batch by geometry and material while transparency stays sort
   const shared=result.colorBatches.find(batch=>batch.instanceCount===2);
   assert.ok(shared);
   assert.equal(shared.geometry,geometry);
+  assert.equal(shared.drawDistance,0,"opaque batches do not calculate transparent sort distance");
   assert.equal(result.shadowBatches.reduce((sum,batch)=>sum+batch.instanceCount,0),4);
   assert.equal(result.shadowBatches.length,1,"shadow casters with shared geometry batch regardless of material");
   assert.equal(shared.instanceData.length>=64,true);
