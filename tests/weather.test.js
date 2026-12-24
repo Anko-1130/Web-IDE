@@ -11,6 +11,11 @@ test("rain particle simulation is deterministic for a fixed seed", () => {
   assert.deepEqual(a.offsets, b.offsets);
   assert.deepEqual(a.lengths, b.lengths);
   assert.equal(a.objects.length, 64);
+  assert.equal(geometry.count, 24);
+  for (let index = 0; index < geometry.vertices.length; index += 8) {
+    const radius = Math.hypot(geometry.vertices[index], geometry.vertices[index+1], geometry.vertices[index+2]);
+    assert.ok(radius <= geometry.boundsRadius + 1e-6);
+  }
   assert.ok(a.objects.every(particle => particle.castShadow === false));
 });
 
