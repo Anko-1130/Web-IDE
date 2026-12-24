@@ -266,21 +266,6 @@ export class WebGPUBackend {
     if (!this.device || !this.context || !this.depthTexture) return;
     this.drawCalls = 0;
     const encoder = this.device.createCommandEncoder();
-    const view = this.context.getCurrentTexture().createView();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view,
-        clearValue: { r: scene.clearColor[0], g: scene.clearColor[1], b: scene.clearColor[2], a: 0 },
-        loadOp: "clear",
-        storeOp: "store"
-      }],
-      depthStencilAttachment: {
-        view: this.depthTexture.createView(),
-        depthClearValue: 1,
-        depthLoadOp: "clear",
-        depthStoreOp: "store"
-      }
-    });
     for (const object of scene.objects) {
       const resource = this.getResource(object.geometry);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
