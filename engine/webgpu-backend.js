@@ -1,6 +1,6 @@
 import { floatToHalf } from "./half-float.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
-import { WATER_FIELD_SIZE, WATER_WORLD_SIZE } from "./water-surface.js";
+import { WATER_FIELD_SIZE } from "./water-surface.js";
 
 const WGSL = `
 struct SceneUniforms {
