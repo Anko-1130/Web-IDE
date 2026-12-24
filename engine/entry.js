@@ -10,7 +10,6 @@ const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
 const importHdrButton = document.getElementById("importHdrButton");
 const hdrFileInput = document.getElementById("hdrFileInput");
-const qualitySelect = document.getElementById("qualitySelect");
 let canvas = document.getElementById("engineCanvas");
 let requestedBackend = "auto";
 let engine;
@@ -57,7 +56,6 @@ async function startEngine() {
   }
 }
 
-qualitySelect?.addEventListener("change", () => engine?.setQuality(qualitySelect.value));
 
 importHdrButton?.addEventListener("click", () => {
   if (engine && hdrFileInput) hdrFileInput.click();
