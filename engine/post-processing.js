@@ -1,25 +1,19 @@
 /** Stable render-pipeline quality policy shared by both GPU backends. */
-const PROFILES = {
-  Mobile:   { ssao: 0.35, bloom: 0.12, dof: 0, scale: 0.72, samples: 4 },
-  Balanced: { ssao: 0.52, bloom: 0.20, dof: 0.08, scale: 0.82, samples: 6 },
-  High:     { ssao: 0.72, bloom: 0.28, dof: 0.14, scale: 0.90, samples: 8 },
-  Ultra:    { ssao: 0.88, bloom: 0.36, dof: 0.22, scale: 1.0, samples: 12 }
-};
+const FIXED_SETTINGS = Object.freeze({
+  ssaoIntensity: 0.72,
+  bloomIntensity: 0.28,
+  dofIntensity: 0.14,
+  renderScale: 1,
+  sampleCount: 8,
+  bloomThreshold: 1.12,
+  bloomRadius: 1.6,
+  focusDistance: 12,
+  focusRange: 5.5
+});
 
-export function getPostProcessSettings(quality = "High", frameScale = 1) {
-  const profile = PROFILES[quality] || PROFILES.High;
-  const scale = Math.max(0.55, Math.min(1, profile.scale * frameScale));
-  return {
-    ssaoIntensity: profile.ssao,
-    bloomIntensity: profile.bloom,
-    dofIntensity: profile.dof,
-    renderScale: scale,
-    sampleCount: profile.samples,
-    bloomThreshold: 1.12,
-    bloomRadius: quality === "Ultra" ? 2.4 : 1.6,
-    focusDistance: 12,
-    focusRange: 5.5
-  };
+/** One invariant visual configuration for every supported device. */
+export function getPostProcessSettings() {
+  return { ...FIXED_SETTINGS };
 }
 
 export function estimateRenderTargetBytes(width, height, options = {}) {
