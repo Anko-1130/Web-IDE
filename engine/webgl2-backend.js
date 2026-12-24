@@ -145,9 +145,9 @@ export class WebGL2Backend {
     return this;
   }
 
-  createShadowTargets() {
+  createShadowTargets(size = 1536) {
     const gl = this.gl;
-    this.shadowSize = 1536;
+    this.shadowSize = size;
     this.shadowTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -164,6 +164,13 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 shadow framebuffer is incomplete: " + status);
+  }
+
+  setShadowResolution(size) {
+    if (!this.gl || size === this.shadowSize) return;
+    this.gl.deleteTexture(this.shadowTexture);
+    this.gl.deleteFramebuffer(this.shadowFramebuffer);
+    this.createShadowTargets(size);
   }
 
   resize(width, height) {
