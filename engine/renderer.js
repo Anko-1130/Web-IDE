@@ -1,4 +1,4 @@
-import { mat4Identity, mat4LookAt, mat4Multiply, mat4Perspective, clamp } from "./math.js";
+import { mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, clamp } from "./math.js";
 import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
 import { WebGPUBackend } from "./webgpu-backend.js";
@@ -30,6 +30,9 @@ export class EngineRenderer {
     this.view = new Float32Array(16);
     this.projection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
+    this.lightView = new Float32Array(16);
+    this.lightProjection = new Float32Array(16);
+    this.lightViewProjection = new Float32Array(16);
     this.cameraPosition = new Float32Array(3);
     this.pointerPositions = new Map();
     this.resizeObserver = null;
@@ -191,6 +194,16 @@ export class EngineRenderer {
     const aspect = this.canvas.height / Math.max(1, this.canvas.width);
     mat4Perspective(this.projection, Math.PI / 3.2, 1 / aspect, 0.08, 260);
     mat4Multiply(this.viewProjection, this.projection, this.view);
+    const lightDirection = this.scene.lightDirection;
+    const lightTarget = [0, 0.8, 0];
+    const lightEye = [
+      lightTarget[0] - lightDirection[0] * 28,
+      lightTarget[1] - lightDirection[1] * 28,
+      lightTarget[2] - lightDirection[2] * 28
+    ];
+    mat4LookAt(this.lightView, lightEye, lightTarget);
+    mat4Orthographic(this.lightProjection, -14, 14, -14, 14, 0.1, 70);
+    mat4Multiply(this.lightViewProjection, this.lightProjection, this.lightView);
   }
 
   frame(now) {
@@ -206,7 +219,7 @@ export class EngineRenderer {
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
-    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds);
+    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds, this.lightViewProjection);
     this.frameMs = performance.now() - start;
     this.frameCount++;
     if (now - this.lastStatsAt >= 500) {
