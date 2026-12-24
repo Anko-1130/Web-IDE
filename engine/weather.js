@@ -3,7 +3,7 @@
  * Particle state is CPU-simulated; geometry, transforms, blending and rasterization
  * are GPU-rendered. This is deliberately not described as a GPU-compute solver.
  */
-export const RAIN_PARTICLE_COUNT = 1024;
+export const RAIN_PARTICLE_COUNT = 2048;
 export const RAIN_FIELD_RADIUS = 24;
 export const RAIN_TOP = 14;
 export const RAIN_BOTTOM = -5;
