@@ -60,6 +60,20 @@ export function mat4LookAt(out, eye, center, up = [0, 1, 0]) {
   return out;
 }
 
+export function mat4Orthographic(out, left, right, bottom, top, near = 0.1, far = 100) {
+  const lr = 1 / (left - right);
+  const bt = 1 / (bottom - top);
+  const nf = 1 / (near - far);
+  out[0] = -2 * lr; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = -2 * bt; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = 2 * nf; out[11] = 0;
+  out[12] = (left + right) * lr;
+  out[13] = (top + bottom) * bt;
+  out[14] = (far + near) * nf;
+  out[15] = 1;
+  return out;
+}
+
 export function mat4Model(out, position, rotationY = 0, scale = [1, 1, 1]) {
   const c = Math.cos(rotationY);
   const s = Math.sin(rotationY);
