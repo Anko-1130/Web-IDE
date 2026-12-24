@@ -161,7 +161,10 @@ export class EngineRenderer {
   resize() {
     if (!this.backend || !this.canvas) return;
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
+    if (rect.width < 1 || rect.height < 1) {
+      this.stopLoop();
+      return;
+    }
     const mobile = window.matchMedia("(max-width: 767px)").matches;
     const ratio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
     const width = Math.max(1, Math.round(rect.width * ratio));
@@ -170,6 +173,7 @@ export class EngineRenderer {
     this.lastWidth = width;
     this.lastHeight = height;
     this.backend.resize(width, height);
+    if (!this.running && !document.hidden) this.startLoop();
   }
 
   updateCamera() {
@@ -186,8 +190,11 @@ export class EngineRenderer {
 
   frame(now) {
     if (!this.running) return;
+    if (!this.backend || this.canvas.clientWidth < 1 || this.canvas.clientHeight < 1) {
+      this.stopLoop();
+      return;
+    }
     this.frameId = requestAnimationFrame(this.boundFrame);
-    if (!this.backend || this.canvas.clientWidth < 1 || this.canvas.clientHeight < 1) return;
     this.resize();
     const seconds = now * 0.001;
     const delta = this.lastTime ? Math.min((now - this.lastTime) / 1000, 0.05) : 0;
