@@ -1,6 +1,6 @@
 # Native Web IDE Renderer
 
-The renderer is an independent browser-native implementation. It does not import or wrap Three.js. WebGPU and WebGL2 have separate device backends and share scene data, packed geometry, batch descriptions, camera policy and quality policy.
+The renderer is an independent browser-native implementation. It does not import or wrap Three.js. On page load it attempts WebGPU first and adopts it only after adapter, device, shader and pipeline initialization succeed; otherwise it replaces the canvas and initializes WebGL2. Device loss triggers a one-way recovery to WebGL2 for that session. WebGL2 context loss attempts WebGPU. The user does not select a quality tier or rendering backend. Both backends share scene data, packed geometry, batch descriptions, camera policy and fixed visual settings.
 
 ## Implemented render path
 
@@ -13,7 +13,7 @@ The renderer is an independent browser-native implementation. It does not import
 
 ## Implemented capabilities
 
-- Native WebGL2 GLSL ES 3.00 and native WebGPU WGSL backends.
+- Native WebGL2 GLSL ES 3.00 and native WebGPU WGSL backends, selected automatically at startup. WebGL2 requires `EXT_color_buffer_float`; it refuses an LDR fallback rather than silently clipping HDR highlights. RGBA16F targets remain linearly filterable using the WebGL2 format capability.
 - Radiance RGBE .hdr decoding, including scanline RLE, with cubemap conversion.
 - Cosine-weighted diffuse irradiance convolution and Hammersley/GGX importance-sampled specular prefilter mips.
 - Import of HDR environment files directly from the Scene toolbar.
@@ -39,7 +39,7 @@ The current post-process implementation is intentionally bounded: SSAO uses a sm
 
 HDR IBL prefiltering is CPU-generated in yielding chunks. The resulting cubemaps are cached on the active GPU backend, but a persistent cross-session derived-asset cache and worker-based conversion are not yet implemented. Texture streaming currently covers base-color maps; normal, metallic-roughness, emissive and occlusion maps still need their material channels and texture formats wired into the shader system.
 
-GPU frame-time queries, automated GPU shader validation on representative browsers, mobile thermal soak tests, visual regression captures and comparative reference scenes are still required before making claims about stable frame pacing or high-end visual parity. The CPU-side renderer submission metric does not represent full GPU execution time; FPS is measured from the animation loop.
+GPU frame-time queries, automated GPU shader validation on representative browsers, mobile thermal soak tests, visual regression captures and comparative reference scenes are still required before making claims about stable frame pacing or high-end visual parity. The shader equations and post-process sampling parameters are aligned, but GPU-driver precision, texture filtering and framebuffer behavior can still create measurable differences. The CPU-side renderer submission metric does not represent full GPU execution time; FPS is measured from the animation loop.
 
 ## Architecture
 

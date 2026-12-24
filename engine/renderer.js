@@ -37,7 +37,17 @@ export class EngineRenderer {
     this.scene.cameraForward = new Float32Array([0, 0, -1]);
     this.scene.cameraTarget = new Float32Array([0, 0.85, 0]);
     this.preference = "auto";
-    this.quality = "High";
+    this.quality = "Fixed";
+    this.disposed = false;
+    this.recoveryPromise = null;
+    this.deviceLostHandler = event => {
+      if (this.disposed || this.backend?.kind !== "WebGPU" || this.recoveryPromise) return;
+      this.onState({ status: "recovering", backend: "WebGPU", message: "WebGPU device lost; switching to WebGL2…" });
+      this.recoveryPromise = this.initialize("auto", { excludeWebGPU: true })
+        .catch(error => this.onState({ status: "error", backend: "Unavailable", message: error.message }))
+        .finally(() => { this.recoveryPromise = null; });
+    };
+    window.addEventListener("engine-device-lost", this.deviceLostHandler);
     this.renderScale = 1;
     this.sceneView = document.getElementById("sceneView");
     this.sceneVisible = this.isSceneVisible();
@@ -102,6 +112,14 @@ export class EngineRenderer {
   bindCanvasInput() {
     const canvas = this.canvas;
     canvas.style.touchAction = "none";
+    canvas.addEventListener("webglcontextlost", event => {
+      event.preventDefault();
+      if (this.disposed || this.backend?.kind !== "WebGL2" || this.recoveryPromise) return;
+      this.onState({ status: "recovering", backend: "WebGL2", message: "WebGL2 context lost; attempting WebGPU…" });
+      this.recoveryPromise = this.initialize("auto", { excludeWebGL2: true })
+        .catch(error => this.onState({ status: "error", backend: "Unavailable", message: error.message }))
+        .finally(() => { this.recoveryPromise = null; });
+    });
     canvas.addEventListener("contextmenu", event => event.preventDefault());
     canvas.addEventListener("pointerdown", event => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -148,7 +166,7 @@ export class EngineRenderer {
     });
   }
 
-  async initialize(preference = "auto") {
+  async initialize(preference = "auto", options = {}) {
     this.preference = preference;
     this.stopLoop();
     this.environmentController?.abort();
@@ -171,8 +189,8 @@ export class EngineRenderer {
       this.lastHeight = 0;
     }
 
-    const attempts = preference === "webgl2" ? ["webgl2"] :
-      preference === "webgpu" ? ["webgpu", "webgl2"] : ["webgpu", "webgl2"];
+    const attempts = options.excludeWebGPU ? ["webgl2"] :
+      options.excludeWebGL2 ? ["webgpu"] : ["webgpu", "webgl2"];
     let lastError = null;
     for (const target of attempts) {
       let attemptedBackend = null;
@@ -205,15 +223,18 @@ export class EngineRenderer {
           status: "ready",
           backend: this.backend.kind,
           preference,
-          message: preference === "webgpu" && this.backend.kind !== "WebGPU"
-            ? "WebGPU unavailable; running WebGL2."
-            : "Renderer ready."
+          message: this.backend.kind === "WebGPU"
+            ? "WebGPU initialized successfully."
+            : "WebGPU unavailable or initialization failed; running WebGL2."
         });
         this.resize();
         this.startLoop();
         return this.backend.kind;
       } catch (error) {
         lastError = error;
+        this.textureManager?.dispose();
+        this.textureManager = null;
+        if (this.backend === attemptedBackend) this.backend = null;
         attemptedBackend?.dispose();
         if (target === "webgpu") {
           this.canvas = replaceCanvas(this.canvas);
@@ -451,10 +472,12 @@ export class EngineRenderer {
   }
 
   dispose() {
+    this.disposed = true;
     this.stopLoop();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
+    window.removeEventListener("engine-device-lost", this.deviceLostHandler);
     this.environmentController?.abort();
     this.textureManager?.dispose();
     this.textureManager = null;
