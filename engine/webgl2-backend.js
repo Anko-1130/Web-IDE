@@ -56,6 +56,10 @@ const FRAGMENT_SHADER = [
 "uniform vec3 uEnvironmentBottom;",
 "uniform vec3 uFogColor;",
 "uniform vec2 uEnvironmentParams;",
+"uniform samplerCube uIrradianceMap;",
+"uniform samplerCube uPrefilterMap;",
+"uniform float uEnvironmentReady;",
+"uniform float uPrefilterMaxMip;",
 "out vec4 outColor;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
@@ -99,6 +103,10 @@ const FRAGMENT_SHADER = [
 "  vec3 specularEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(reflected.y*0.5+0.5,0.0,1.0));",
 "  vec3 environmentFresnel=fresnelSchlick(ndv,f0);",
 "  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uEnvironmentParams.y;",
+"  if (uEnvironmentReady > 0.5) {",
+"    ambient=texture(uIrradianceMap,n).rgb*uBaseColor.rgb*(1.0-metallic);",
+"    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
+"  }",
 "  vec3 color=aces(direct+ambient+specularEnvironment);",
 "  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
 "  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
@@ -106,6 +114,71 @@ const FRAGMENT_SHADER = [
 "  outColor=vec4(color,uBaseColor.a);",
 "}"
 ].join("\n");
+
+const POST_VERTEX = `#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+  vec2 p = gl_VertexID == 0 ? vec2(-1.0,-1.0) : (gl_VertexID == 1 ? vec2(3.0,-1.0) : vec2(-1.0,3.0));
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p,0.0,1.0);
+}`;
+
+const POST_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSceneTexture;
+uniform sampler2D uDepthTexture;
+uniform vec2 uResolution;
+uniform vec4 uPostParams;
+uniform vec4 uLensParams;
+out vec4 outColor;
+float linearDepth(float depth) {
+  float z = depth * 2.0 - 1.0;
+  return (2.0 * uLensParams.x * uLensParams.y) /
+    (uLensParams.y + uLensParams.x - z * (uLensParams.y - uLensParams.x));
+}
+vec3 sampleColor(vec2 uv) {
+  return texture(uSceneTexture, clamp(uv,vec2(0.001),vec2(0.999))).rgb;
+}
+void main() {
+  vec2 texel = 1.0 / uResolution;
+  vec3 color = sampleColor(vUv);
+  float centerDepth = linearDepth(texture(uDepthTexture,vUv).r);
+  float occlusion = 0.0;
+  vec2 offsets[8] = vec2[8](
+    vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
+    vec2(0.707,0.707),vec2(-0.707,0.707),
+    vec2(0.707,-0.707),vec2(-0.707,-0.707)
+  );
+  for (int i=0;i<8;i++) {
+    float sampleDepth = linearDepth(texture(uDepthTexture,vUv+offsets[i]*texel*2.0).r);
+    float delta = centerDepth - sampleDepth;
+    occlusion += smoothstep(0.035,0.42,delta) * (1.0-smoothstep(1.2,8.0,abs(delta)));
+  }
+  float ao = 1.0 - (occlusion / 8.0) * uPostParams.x;
+  vec3 bloom = vec3(0.0);
+  vec2 bloomOffsets[8] = vec2[8](
+    vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
+    vec2(1,1),vec2(-1,1),vec2(1,-1),vec2(-1,-1)
+  );
+  for (int i=0;i<8;i++) {
+    vec3 sampleValue = sampleColor(vUv+bloomOffsets[i]*texel*uLensParams.z);
+    float luminance = dot(sampleValue,vec3(0.2126,0.7152,0.0722));
+    bloom += sampleValue * smoothstep(uPostParams.w, uPostParams.w+0.25, luminance);
+  }
+  bloom *= (1.0/8.0) * uPostParams.y;
+  float focusDelta = abs(centerDepth-uLensParams.y);
+  float blurAmount = clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
+  vec3 blurred = sampleColor(vUv+texel*vec2(2.0,0.0)) +
+                 sampleColor(vUv-texel*vec2(2.0,0.0)) +
+                 sampleColor(vUv+texel*vec2(0.0,2.0)) +
+                 sampleColor(vUv-texel*vec2(0.0,2.0));
+  blurred *= 0.25;
+  color = mix(color,blurred,blurAmount);
+  color = color * ao + bloom;
+  outColor = vec4(color,1.0);
+}`;
 
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -128,6 +201,10 @@ export class WebGL2Backend {
     this.gl = null;
     this.program = null;
     this.uniforms = null;
+    this.irradianceTexture = null;
+    this.prefilterTexture = null;
+    this.environmentReady = false;
+    this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, focusDistance: 12, focusRange: 5.5 };
   }
 
   async initialize() {
@@ -154,8 +231,23 @@ export class WebGL2Backend {
     this.uniforms = Object.fromEntries([
       "uViewProjection", "uViewMatrix", "uBaseColor", "uMaterial",
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
-      "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams"
+      "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
+      "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
+    gl.uniform1i(this.uniforms.uIrradianceMap, 1);
+    gl.uniform1i(this.uniforms.uPrefilterMap, 2);
+    this.postProgram = gl.createProgram();
+    const postVertex = compileShader(gl, gl.VERTEX_SHADER, POST_VERTEX);
+    const postFragment = compileShader(gl, gl.FRAGMENT_SHADER, POST_FRAGMENT);
+    gl.attachShader(this.postProgram, postVertex);
+    gl.attachShader(this.postProgram, postFragment);
+    gl.linkProgram(this.postProgram);
+    gl.deleteShader(postVertex);
+    gl.deleteShader(postFragment);
+    if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uResolution","uPostParams","uLensParams"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postVao = gl.createVertexArray();
+    this.createPostTargets();
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
     const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
@@ -186,6 +278,81 @@ export class WebGL2Backend {
     gl.cullFace(gl.BACK);
     gl.clearColor(0, 0, 0, 0);
     return this;
+  }
+
+  createPostTargets() {
+    const gl = this.gl;
+    if (this.postFramebuffer) gl.deleteFramebuffer(this.postFramebuffer);
+    if (this.sceneColorTexture) gl.deleteTexture(this.sceneColorTexture);
+    if (this.sceneDepthTexture) gl.deleteTexture(this.sceneDepthTexture);
+    this.postFramebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.postFramebuffer);
+    this.sceneColorTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.sceneColorTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.sceneColorTexture,0);
+    this.sceneDepthTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.DEPTH_COMPONENT24,this.canvas.width,this.canvas.height,0,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,this.sceneDepthTexture,0);
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("Post-process framebuffer is incomplete: "+status);
+  }
+
+  setPostProcessSettings(settings) {
+    this.postSettings = settings || this.postSettings;
+  }
+
+  async setEnvironmentIBL(ibl) {
+    const gl=this.gl;
+    if(!gl) throw new Error("WebGL2 backend is not initialized.");
+    if(this.irradianceTexture) gl.deleteTexture(this.irradianceTexture);
+    if(this.prefilterTexture) gl.deleteTexture(this.prefilterTexture);
+    const uploadCube=(levels)=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+      for(let mip=0;mip<levels.length;mip++){
+        const level=levels[mip];
+        for(let face=0;face<6;face++){
+          gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X+face,mip,gl.RGBA16F,level.size,level.size,0,gl.RGBA,gl.FLOAT,level.faces[face]);
+        }
+      }
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,levels.length>1?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAX_LEVEL,levels.length-1);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP,null);
+      return texture;
+    };
+    this.irradianceTexture=uploadCube([ibl.irradiance]);
+    this.prefilterTexture=uploadCube(ibl.prefiltered);
+    this.prefilterMaxMip=ibl.prefiltered.length-1;
+    this.environmentReady=true;
+  }
+
+  async uploadTexture(asset) {
+    const gl=this.gl;
+    if(!gl||!asset.bitmap) throw new Error("Texture bitmap is unavailable.");
+    const texture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.SRGB8_ALPHA8,gl.RGBA,gl.UNSIGNED_BYTE,asset.bitmap);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    return {texture,width:asset.bitmap.width,height:asset.bitmap.height,dispose:()=>gl.deleteTexture(texture)};
   }
 
   createShadowTargets(size = 1024) {
@@ -221,6 +388,7 @@ export class WebGL2Backend {
     this.canvas.width = Math.max(1, width);
     this.canvas.height = Math.max(1, height);
     this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.createPostTargets();
   }
 
   getResource(geometry) {
@@ -281,7 +449,7 @@ export class WebGL2Backend {
       }
     }
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.postFramebuffer);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
@@ -316,6 +484,12 @@ export class WebGL2Backend {
     gl.uniform3fv(this.uniforms.uEnvironmentBottom, scene.environmentBottom);
     gl.uniform3fv(this.uniforms.uFogColor, scene.fogColor);
     gl.uniform2f(this.uniforms.uEnvironmentParams, scene.fogDensity, scene.environmentIntensity);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP,this.irradianceTexture);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP,this.prefilterTexture);
+    gl.uniform1f(this.uniforms.uEnvironmentReady,this.environmentReady?1:0);
+    gl.uniform1f(this.uniforms.uPrefilterMaxMip,this.prefilterMaxMip||0);
 
     for (const batch of colorBatches) {
       const resource = this.getResource(batch.geometry);
@@ -338,6 +512,27 @@ export class WebGL2Backend {
     }
     gl.depthMask(true);
     gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.postProgram);
+    gl.bindVertexArray(this.postVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneColorTexture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
+    gl.uniform1i(this.postUniforms.uSceneTexture,0);
+    gl.uniform1i(this.postUniforms.uDepthTexture,1);
+    gl.uniform2f(this.postUniforms.uResolution,this.canvas.width,this.canvas.height);
+    gl.uniform4f(this.postUniforms.uPostParams,
+      this.postSettings.ssaoIntensity,this.postSettings.bloomIntensity,
+      this.postSettings.dofIntensity,this.postSettings.bloomThreshold);
+    gl.uniform4f(this.postUniforms.uLensParams,0.08,this.postSettings.focusDistance,
+      this.postSettings.bloomRadius,this.postSettings.focusRange);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindVertexArray(null);
+    gl.enable(gl.DEPTH_TEST);
   }
 
   dispose() {
@@ -349,6 +544,13 @@ export class WebGL2Backend {
     }
     this.resources.clear();
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
+    if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
+    if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
+    if(this.postFramebuffer) this.gl.deleteFramebuffer(this.postFramebuffer);
+    if(this.sceneColorTexture) this.gl.deleteTexture(this.sceneColorTexture);
+    if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
+    if(this.postProgram) this.gl.deleteProgram(this.postProgram);
+    if(this.postVao) this.gl.deleteVertexArray(this.postVao);
     if (this.shadowFramebuffer) this.gl.deleteFramebuffer(this.shadowFramebuffer);
     if (this.shadowProgram) this.gl.deleteProgram(this.shadowProgram);
     if (this.program) this.gl.deleteProgram(this.program);
