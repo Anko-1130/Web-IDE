@@ -35,17 +35,17 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/evaluatePbrDirect/);
   assert.match(webgpu,/alphaSquared=alpha\*alpha/);
   assert.match(webgl,/alphaSquared=alpha\*alpha/);
-  assert.match(webgpu,/LightUniforms/);
+  assert.match(webgpu,/array<vec4<f32>>/);
   assert.match(webgpu,/traceSSR/);
   assert.match(webgpu,/sceneNormalView/);
   assert.match(webgl,/traceSSR/);
-  assert.match(webgl,/uLocalLights\[64\]/);
+  assert.match(webgl,/uClusterLightData/);
   assert.match(webgl,/sceneReflectionTexture/);
   assert.match(renderer,/this\.projection, this\.inverseProjection, this\.view/);
   assert.match(webgpu,/setBindGroup\(1,this\.emptyBindGroup\)/);
-  assert.match(webgpu,/setBindGroup\(2,resource\.lightBindGroup\)/);
-  assert.match(webgpu,/writeBatchLights\(resource,scene,batch\)/);
-  assert.match(webgl,/selectLocalLights\(scene\.lights,batch\.objects/);
+  assert.match(webgpu,/setBindGroup\(2,this\.clusterBindGroup\)/);
+  assert.match(webgpu,/updateClusteredLighting\(scene,viewMatrix,projectionMatrix\)/);
+  assert.match(webgl,/updateClusteredLighting\(scene,viewMatrix,projectionMatrix\)/);
   assert.match(webgpu,/fresnelSchlickRoughness/);
   assert.match(webgl,/fresnelSchlickRoughness/);
   assert.match(webgl,/uEmissive/);
@@ -185,4 +185,34 @@ test("engine modules contain no Three.js runtime import", async () => {
     assert.doesNotMatch(source,/from\s+["']three["']/);
     assert.doesNotMatch(source,/import\s*\(\s*["']three["']\s*\)/);
   }
+});
+
+
+test("both renderers consume clustered-light lists without a fixed shader light cap", async () => {
+  const [webgl,webgpu,clusters] = await Promise.all([
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("clustered-lighting.js")
+  ]);
+  assert.match(webgpu,/var<storage,read> lightData: array<vec4<f32>>/);
+  assert.match(webgpu,/var<storage,read> clusterOffsets: array<u32>/);
+  assert.match(webgpu,/var<storage,read> clusterLightIndices: array<u32>/);
+  assert.match(webgpu,/for\(var item=firstLight;item<endLight;item=item\+1u\)/);
+  assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
+  assert.match(webgpu,/maxStorageBufferBindingSize/);
+  assert.match(webgpu,/no lights are silently discarded/);
+  assert.match(webgpu,/minBindingSize:560/);
+  assert.match(webgl,/uniform sampler2D uClusterLightData/);
+  assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
+  assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
+  assert.match(webgl,/gl\.RGBA32F/);
+  assert.match(webgl,/gl\.RG32UI/);
+  assert.match(webgl,/gl\.R32UI/);
+  assert.match(webgl,/texelFetch\(uClusterIndexTexture/);
+  assert.match(webgl,/MAX_TEXTURE_SIZE/);
+  assert.match(webgl,/clusterIndexTextureWidth/);
+  assert.doesNotMatch(webgl,/lightIndex<16/);
+  assert.doesNotMatch(webgpu,/lightIndex<16/);
+  assert.match(clusters,/clusterOffsets/);
+  assert.match(clusters,/lightIndices/);
 });
