@@ -107,6 +107,6 @@ export function createRainStreakGeometry() {
     vertices: new Float32Array(data),
     count: data.length / 8,
     topology: "triangle-list",
-    boundsRadius: Math.SQRT1_2
+    boundsRadius: Math.sqrt(3) / 2
   };
 }
