@@ -427,8 +427,8 @@ export class EngineRenderer {
     this.environmentController?.abort();
     const controller = new AbortController();
     this.environmentController = controller;
-    const { parseRadianceHDR, prefilterRadianceHDR } = await import("./hdr-environment.js");
-    const hdr = parseRadianceHDR(await file.arrayBuffer());
+    const { parseRadianceHDRAsync, prefilterRadianceHDR } = await import("./hdr-environment.js");
+    const hdr = await parseRadianceHDRAsync(await file.arrayBuffer(), { signal: controller.signal });
     const ibl = await prefilterRadianceHDR(hdr, {
       signal: controller.signal,
       environmentSize: options.environmentSize || 128,
