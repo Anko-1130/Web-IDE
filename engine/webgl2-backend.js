@@ -1,5 +1,5 @@
 import { mat4LookAt } from "./math.js";
-import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights, selectLocalLights } from "./lighting.js";
+import { buildClusteredLightLists } from "./clustered-lighting.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -73,8 +73,12 @@ const FRAGMENT_SHADER = [
 "uniform float uPrefilterMaxMip;",
 "uniform sampler2D uBaseColorMap;",
 "uniform float uHasBaseColorMap;",
-"uniform vec4 uLocalLights[64];",
-"uniform int uLocalLightCount;",
+"uniform sampler2D uClusterLightData;",
+"uniform highp usampler2D uClusterRangeTexture;",
+"uniform highp usampler2D uClusterIndexTexture;",
+"uniform ivec4 uClusterGrid;",
+"uniform vec3 uClusterDepth;",
+"uniform int uClusterIndexTextureWidth;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
@@ -158,13 +162,21 @@ const FRAGMENT_SHADER = [
 "  vec3 f0=mix(vec3(0.04),baseColor.rgb,metallic);",
 "  vec3 direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3(3.2))*shadowVisibility(n,l);",
 "  vec3 localDirect=vec3(0.0);",
-"  for(int lightIndex=0;lightIndex<16;lightIndex++) {",
-"    if(lightIndex>=uLocalLightCount) break;",
-"    int baseIndex=lightIndex*4;",
-"    vec4 positionRadius=uLocalLights[baseIndex];",
-"    vec4 colorIntensity=uLocalLights[baseIndex+1];",
-"    vec4 directionType=uLocalLights[baseIndex+2];",
-"    vec2 cone=uLocalLights[baseIndex+3].xy;",
+"  int tileX=clamp(int(gl_FragCoord.x)/uClusterGrid.w,0,uClusterGrid.x-1);",
+"  int tileY=clamp(int(gl_FragCoord.y)/uClusterGrid.w,0,uClusterGrid.y-1);",
+"  float viewDepth=clamp(vViewDepth,uClusterDepth.x,uClusterDepth.y);",
+"  int depthSlice=clamp(int(floor(log(viewDepth/uClusterDepth.x)*uClusterDepth.z)),0,uClusterGrid.z-1);",
+"  uvec2 clusterRange=texelFetch(uClusterRangeTexture,ivec2(tileX,tileY+depthSlice*uClusterGrid.y),0).rg;",
+"  uint firstLight=clusterRange.x;",
+"  uint endLight=firstLight+clusterRange.y;",
+"  for(uint item=firstLight;item<endLight;item++){",
+"    uint indexX=item%uint(uClusterIndexTextureWidth);",
+"    uint indexY=item/uint(uClusterIndexTextureWidth);",
+"    uint lightIndex=texelFetch(uClusterIndexTexture,ivec2(int(indexX),int(indexY)),0).r;",
+"    vec4 positionRadius=texelFetch(uClusterLightData,ivec2(0,int(lightIndex)),0);",
+"    vec4 colorIntensity=texelFetch(uClusterLightData,ivec2(1,int(lightIndex)),0);",
+"    vec4 directionType=texelFetch(uClusterLightData,ivec2(2,int(lightIndex)),0);",
+"    vec2 cone=texelFetch(uClusterLightData,ivec2(3,int(lightIndex)),0).xy;",
 "    vec3 toLight=positionRadius.xyz-vWorldPosition;",
 "    float distanceSquared=max(dot(toLight,toLight),0.0001);",
 "    float distanceToLight=sqrt(distanceSquared);",
@@ -366,8 +378,16 @@ export class WebGL2Backend {
     this.whiteTexture = null;
     this.environmentReady = false;
     this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, exposure: 1.0, focusDistance: 12, focusRange: 5.5 };
-    this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
-    this.localLightOverflowReported = false;
+    this.clusterLightTexture = null;
+    this.clusterRangeTexture = null;
+    this.clusterIndexTexture = null;
+    this.clusterTextureSizes = {
+      light: { width: 0, height: 0 },
+      range: { width: 0, height: 0 },
+      index: { width: 0, height: 0 }
+    };
+    this.clusterIndexTextureWidth = 0;
+    this.clusterTextureScratch = null;
   }
 
   async initialize() {
@@ -400,11 +420,31 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uLocalLights[0]", "uLocalLightCount", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
     gl.uniform1i(this.uniforms.uBaseColorMap,3);
+    gl.uniform1i(this.uniforms.uClusterLightData,4);
+    gl.uniform1i(this.uniforms.uClusterRangeTexture,5);
+    gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
+    const createClusterTexture = () => {
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    this.clusterLightTexture=createClusterTexture();
+    this.clusterRangeTexture=createClusterTexture();
+    this.clusterIndexTexture=createClusterTexture();
+    this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<7 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<7) {
+      throw new Error("WebGL2 requires at least seven fragment texture units for the invariant clustered-lighting layout.");
+    }
     const createFallbackCube = color => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
@@ -659,7 +699,55 @@ export class WebGL2Backend {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null, projection = null, inverseProjection = null) {
+  uploadClusterTexture(texture,kind,width,height,internalFormat,format,type,data) {
+    const gl=this.gl;
+    const size=this.clusterTextureSizes[kind];
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    if(size.width!==width||size.height!==height){
+      gl.texImage2D(gl.TEXTURE_2D,0,internalFormat,width,height,0,format,type,data);
+      size.width=width; size.height=height;
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,format,type,data);
+    }
+  }
+
+  updateClusteredLighting(scene,viewMatrix,projectionMatrix) {
+    const gl=this.gl;
+    const clustered=buildClusteredLightLists({
+      lights:Array.isArray(scene.lights)?scene.lights:[],
+      viewMatrix,projectionMatrix,
+      width:this.canvas.width,height:this.canvas.height,
+      near:0.08,far:180,tileSize:64,depthSlices:24
+    });
+    const lightCount=Math.max(1,clustered.lightCount);
+    const lightData=clustered.lightCount?clustered.lightData:new Float32Array(16);
+    const rangeWidth=clustered.grid.tilesX;
+    const rangeHeight=clustered.grid.tilesY*clustered.depthSlices;
+    if(rangeWidth>this.maxClusterTextureSize||rangeHeight>this.maxClusterTextureSize){
+      throw new RangeError("Cluster range texture exceeds WebGL2 MAX_TEXTURE_SIZE; lights will not be silently discarded.");
+    }
+    const rangeData=new Uint32Array(rangeWidth*rangeHeight*2);
+    for(let cluster=0;cluster<clustered.clusterCount;cluster++){
+      const offset=cluster*2;
+      rangeData[offset]=clustered.clusterOffsets[cluster];
+      rangeData[offset+1]=clustered.clusterOffsets[cluster+1]-clustered.clusterOffsets[cluster];
+    }
+    const indexWidth=Math.min(this.maxClusterTextureSize,Math.max(1,clustered.totalAssignments));
+    const indexHeight=Math.max(1,Math.ceil(clustered.totalAssignments/indexWidth));
+    if(indexHeight>this.maxClusterTextureSize){
+      throw new RangeError("Cluster index texture exceeds WebGL2 MAX_TEXTURE_SIZE; no cluster members were dropped.");
+    }
+    const indexData=new Uint32Array(indexWidth*indexHeight);
+    if(clustered.totalAssignments) indexData.set(clustered.lightIndices);
+    this.uploadClusterTexture(this.clusterLightTexture,"light",4,lightCount,gl.RGBA32F,gl.RGBA,gl.FLOAT,lightData);
+    this.uploadClusterTexture(this.clusterRangeTexture,"range",rangeWidth,rangeHeight,gl.RG32UI,gl.RG_INTEGER,gl.UNSIGNED_INT,rangeData);
+    this.uploadClusterTexture(this.clusterIndexTexture,"index",indexWidth,indexHeight,gl.R32UI,gl.RED_INTEGER,gl.UNSIGNED_INT,indexData);
+    this.clusterIndexTextureWidth=indexWidth;
+    this.clusteredLighting=clustered;
+    return clustered;
+  }
+
+  render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null, projection = null, inverseProjection = null, viewMatrix = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
     if (postSettings) this.postSettings = postSettings;
@@ -669,6 +757,23 @@ export class WebGL2Backend {
       instanceCount: 1, instanceData: object._fallbackInstanceData || (object._fallbackInstanceData = new Float32Array(32))
     }));
     this.usedResources.clear();
+    if(!projection) throw new Error("Clustered lighting requires the current camera projection matrix.");
+    const cameraViewMatrix=viewMatrix||scene.cameraViewMatrix||this.viewMatrixScratch;
+    if(!viewMatrix&&!scene.cameraViewMatrix) mat4LookAt(cameraViewMatrix,cameraPosition,scene.cameraTarget||[0,0.85,0]);
+    this.updateClusteredLighting(scene,cameraViewMatrix,projection);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,
+      this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+    gl.uniform1i(this.uniforms.uClusterIndexTextureWidth,this.clusterIndexTextureWidth);
     const shadowBatches = batches?.shadowBatches || [];
     // Instance transforms are identical for all three cascades. Upload each
     // shadow batch once, then reuse the same GPU stream for every cascade.
@@ -731,14 +836,6 @@ export class WebGL2Backend {
       const resource = this.getResource(batch.geometry);
       this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
       const material = batch.material;
-      const selectedLights=selectLocalLights(scene.lights,batch.objects||[material]);
-      const packedLights=packLocalLights(selectedLights.lights,this.localLightScratch);
-      gl.uniform1i(this.uniforms.uLocalLightCount,packedLights.count);
-      gl.uniform4fv(this.uniforms["uLocalLights[0]"],packedLights.data);
-      if(selectedLights.overflowCount>0&&!this.localLightOverflowReported){
-        console.warn(`[WebGL2] ${selectedLights.overflowCount} intersecting local light(s) exceed the per-draw capacity of ${MAX_LOCAL_LIGHTS}; strongest lights are selected per batch. Use a texture-backed/tiled path before increasing this capacity.`);
-        this.localLightOverflowReported=true;
-      }
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
@@ -824,6 +921,9 @@ export class WebGL2Backend {
       this.gl.deleteVertexArray(resource.vao);
     }
     this.resources.clear();
+    if(this.clusterLightTexture) this.gl.deleteTexture(this.clusterLightTexture);
+    if(this.clusterRangeTexture) this.gl.deleteTexture(this.clusterRangeTexture);
+    if(this.clusterIndexTexture) this.gl.deleteTexture(this.clusterIndexTexture);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
