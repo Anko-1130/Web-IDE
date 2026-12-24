@@ -45,6 +45,7 @@ const VERTEX_SHADER = [
 const FRAGMENT_SHADER = [
 "#version 300 es",
 "precision highp float;",
+"precision highp int;",
 "in vec3 vWorldPosition;",
 "in vec3 vWorldNormal;",
 "in vec3 vViewNormal;",
