@@ -1,7 +1,6 @@
 import { EngineRenderer } from "./renderer.js";
 
 const viewport = document.getElementById("viewport");
-const backendButton = document.getElementById("backendToggle");
 const backendBadge = document.getElementById("engineRuntimeBadge");
 const metrics = document.getElementById("rendererMetrics");
 const headerFps = document.getElementById("headerFps");
@@ -11,7 +10,6 @@ const environmentButton = document.getElementById("environmentButton");
 const importHdrButton = document.getElementById("importHdrButton");
 const hdrFileInput = document.getElementById("hdrFileInput");
 let canvas = document.getElementById("engineCanvas");
-let requestedBackend = "auto";
 let engine;
 
 function updateState(state) {
@@ -33,9 +31,7 @@ function updateState(state) {
     statusLine.textContent = message;
     statusLine.title = message;
   }
-  if (backendButton && state.backend) {
-    backendButton.textContent = requestedBackend.toUpperCase() + "  /  " + state.backend.toUpperCase();
-  }
+
 }
 
 function updateCanvas(nextCanvas) {
@@ -90,23 +86,6 @@ hdrFileInput?.addEventListener("change", async () => {
   }
 });
 
-if (backendButton) {
-  backendButton.addEventListener("click", async () => {
-    if (!engine || backendButton.disabled) return;
-    const cycle = ["auto", "webgl2", "webgpu"];
-    requestedBackend = cycle[(cycle.indexOf(requestedBackend) + 1) % cycle.length];
-    backendButton.disabled = true;
-    backendButton.textContent = "SWITCHING…";
-    try {
-      await engine.initialize(requestedBackend);
-      viewport?.classList.add("engine-ready");
-    } catch (error) {
-      console.error("[Web IDE Renderer]", error);
-    } finally {
-      backendButton.disabled = false;
-    }
-  });
-}
 
 const environments = [
   { name: "Daylight", background: "linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%)", light: [-0.45,-0.82,-0.34], top: [0.24,0.39,0.52], bottom: [0.16,0.20,0.19], fog: [0.25,0.34,0.37], density: 0.006, intensity: 0.62 },
