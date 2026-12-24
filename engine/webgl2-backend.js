@@ -250,6 +250,10 @@ export class WebGL2Backend {
     });
     if (!gl) throw new Error("WebGL2 is unavailable on this device.");
     this.gl = gl;
+    this.floatColorBufferExtension = gl.getExtension("EXT_color_buffer_float");
+    if (!this.floatColorBufferExtension) {
+      throw new Error("WebGL2 requires EXT_color_buffer_float for invariant HDR rendering; refusing an LDR quality downgrade.");
+    }
     const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
     const fragment = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
     const program = gl.createProgram();
@@ -352,7 +356,7 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D, this.sceneColorTexture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    this.postColorFormat = gl.getExtension("EXT_color_buffer_float") ? gl.RGBA16F : gl.RGBA8;
+    this.postColorFormat = gl.RGBA16F;
     gl.texImage2D(gl.TEXTURE_2D,0,this.postColorFormat,this.canvas.width,this.canvas.height,0,gl.RGBA,this.postColorFormat===gl.RGBA16F?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.sceneColorTexture,0);
     this.sceneDepthTexture = gl.createTexture();
@@ -364,7 +368,7 @@ export class WebGL2Backend {
     const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindTexture(gl.TEXTURE_2D,null);
-    if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("Post-process framebuffer is incomplete: "+status);
+    if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 HDR framebuffer is incomplete: "+status);
   }
 
   setPostProcessSettings(settings) {
