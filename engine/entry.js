@@ -8,6 +8,8 @@ const headerFps = document.getElementById("headerFps");
 const headerDrawCalls = document.getElementById("headerDrawCalls");
 const statusLine = document.getElementById("rendererStatus");
 const environmentButton = document.getElementById("environmentButton");
+const importHdrButton = document.getElementById("importHdrButton");
+const hdrFileInput = document.getElementById("hdrFileInput");
 const qualitySelect = document.getElementById("qualitySelect");
 let canvas = document.getElementById("engineCanvas");
 let requestedBackend = "auto";
@@ -56,6 +58,39 @@ async function startEngine() {
 }
 
 qualitySelect?.addEventListener("change", () => engine?.setQuality(qualitySelect.value));
+
+importHdrButton?.addEventListener("click", () => {
+  if (engine && hdrFileInput) hdrFileInput.click();
+});
+
+hdrFileInput?.addEventListener("change", async () => {
+  const file = hdrFileInput.files && hdrFileInput.files[0];
+  if (!file || !engine || importHdrButton?.disabled) return;
+  if (importHdrButton) {
+    importHdrButton.disabled = true;
+    importHdrButton.textContent = "HDR…";
+  }
+  if (statusLine) statusLine.textContent = "Decoding HDR and prefiltering diffuse/GGX environment lighting…";
+  try {
+    await engine.loadEnvironmentHDRFile(file, {
+      environmentSize: 128,
+      irradianceSize: 16,
+      prefilterSize: 64,
+      diffuseSamples: 48,
+      specularSamples: 48
+    });
+    if (statusLine) statusLine.textContent = "HDR environment, irradiance and GGX mip chain ready.";
+  } catch (error) {
+    if (statusLine) statusLine.textContent = "HDR import failed: " + error.message;
+    console.error("[Web IDE HDR Import]", error);
+  } finally {
+    if (importHdrButton) {
+      importHdrButton.disabled = false;
+      importHdrButton.textContent = "HDR…";
+    }
+    hdrFileInput.value = "";
+  }
+});
 
 if (backendButton) {
   backendButton.addEventListener("click", async () => {
