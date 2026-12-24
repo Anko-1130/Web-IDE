@@ -178,6 +178,6 @@ test("asynchronous HDR parsing matches the synchronous decoder and honors cancel
 });
 
 test("HDR parser rejects inputs beyond its decoded-memory budget before allocation", () => {
-  const header=new TextEncoder().encode("#?RADIANCE\\nFORMAT=32-bit_rle_rgbe\\n\\n-Y 4096 +X 4096\\n");
+  const header=new TextEncoder().encode(["#?RADIANCE","FORMAT=32-bit_rle_rgbe","","-Y 4096 +X 4096",""].join(String.fromCharCode(10)));
   assert.throws(()=>parseRadianceHDR(header.buffer),/safe decode budget/);
 });
