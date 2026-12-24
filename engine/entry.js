@@ -71,10 +71,10 @@ if (backendButton) {
 }
 
 const environments = [
-  { name: "Daylight", background: "linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%)", light: [-0.45,-0.82,-0.34] },
-  { name: "Sunset", background: "linear-gradient(180deg,#76566b 0%,#c18c72 48%,#49565d 100%)", light: [-0.72,-0.42,-0.55] },
-  { name: "Night", background: "linear-gradient(180deg,#101a34 0%,#293b55 58%,#17252c 100%)", light: [0.18,-0.94,-0.3] },
-  { name: "Studio", background: "radial-gradient(ellipse at 50% 30%,#63717a 0%,#303b44 56%,#172027 100%)", light: [-0.3,-0.9,-0.25] }
+  { name: "Daylight", background: "linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%)", light: [-0.45,-0.82,-0.34], top: [0.24,0.39,0.52], bottom: [0.16,0.20,0.19], fog: [0.25,0.34,0.37], density: 0.006, intensity: 0.62 },
+  { name: "Sunset", background: "linear-gradient(180deg,#76566b 0%,#c18c72 48%,#49565d 100%)", light: [-0.72,-0.42,-0.55], top: [0.48,0.20,0.24], bottom: [0.22,0.15,0.17], fog: [0.42,0.25,0.24], density: 0.008, intensity: 0.7 },
+  { name: "Night", background: "linear-gradient(180deg,#101a34 0%,#293b55 58%,#17252c 100%)", light: [0.18,-0.94,-0.3], top: [0.035,0.07,0.16], bottom: [0.025,0.035,0.055], fog: [0.06,0.10,0.17], density: 0.004, intensity: 0.28 },
+  { name: "Studio", background: "radial-gradient(ellipse at 50% 30%,#63717a 0%,#303b44 56%,#172027 100%)", light: [-0.3,-0.9,-0.25], top: [0.38,0.42,0.46], bottom: [0.12,0.14,0.16], fog: [0.22,0.25,0.29], density: 0.002, intensity: 0.85 }
 ];
 let environmentIndex = 0;
 environmentButton?.addEventListener("click", () => {
@@ -82,7 +82,14 @@ environmentButton?.addEventListener("click", () => {
   const environment = environments[environmentIndex];
   environmentButton.childNodes[0].textContent = environment.name + " ";
   viewport.style.background = environment.background;
-  if (engine) engine.scene.lightDirection = environment.light;
+  if (engine) {
+    engine.scene.lightDirection = environment.light;
+    engine.scene.environmentTop = environment.top;
+    engine.scene.environmentBottom = environment.bottom;
+    engine.scene.fogColor = environment.fog;
+    engine.scene.fogDensity = environment.density;
+    engine.scene.environmentIntensity = environment.intensity;
+  }
 });
 
 window.addEventListener("beforeunload", () => engine?.dispose(), { once: true });
