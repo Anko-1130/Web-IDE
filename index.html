@@ -583,7 +583,6 @@ body[data-mode="split"] .environment-button { display: none; }
   const codeInput = document.getElementById('codeInput');
   const codeHighlight = document.getElementById('codeHighlight');
   const lineNumbers = document.getElementById('lineNumbers');
-  let running = false;
   let activeOverlay = null;
 
   const escapeHtml = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -688,31 +687,16 @@ body[data-mode="split"] .environment-button { display: none; }
     document.querySelectorAll('[data-drawer-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.drawerContent !== button.dataset.drawerTab));
   }));
 
-  playButton.addEventListener('click', () => {
-    running = !running;
-    playButton.classList.toggle('is-running', running);
-    playButton.setAttribute('aria-label', running ? 'Stop play mode' : 'Play');
-    playButton.title = running ? 'Stop play mode' : 'Play';
-    playButton.innerHTML = running
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
-    if (running) setMode('scene');
-  });
+  const requestRuntimeAction = action => {
+    window.dispatchEvent(new CustomEvent('webide:runtime-action', {
+      detail: { action }
+    }));
+  };
+  playButton.addEventListener('click', () => requestRuntimeAction('toggle'));
   const pauseButton = document.getElementById('pauseButton');
-  if (pauseButton) pauseButton.addEventListener('click', event => {
-    if (!running) return;
-    event.currentTarget.classList.toggle('is-active');
-    event.currentTarget.setAttribute('aria-pressed', String(event.currentTarget.classList.contains('is-active')));
-  });
+  if (pauseButton) pauseButton.addEventListener('click', () => requestRuntimeAction('pause'));
   const stopButton = document.getElementById('stopButton');
-  if (stopButton) stopButton.addEventListener('click', () => {
-    running = false;
-    playButton.classList.remove('is-running');
-    playButton.setAttribute('aria-label', 'Play');
-    playButton.title = 'Play';
-    playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
-    if (pauseButton) pauseButton.classList.remove('is-active');
-  });
+  if (stopButton) stopButton.addEventListener('click', () => requestRuntimeAction('stop'));
 
   document.querySelectorAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
     document.querySelectorAll('.tool-button[data-tool]').forEach(item => item.classList.toggle('is-active', item === button));
@@ -781,6 +765,7 @@ body[data-mode="split"] .environment-button { display: none; }
 })();
 
   </script>
+  <script type="module" src="./engine/editor/editor-entry.js"></script>
   <script type="module" src="./engine/entry.js"></script>
 </body>
 </html>
