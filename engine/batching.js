@@ -21,11 +21,11 @@ function materialKey(object) {
   const map = object.baseColorMap?.id || object.baseColorMap || "";
   return [
     object.unlit ? 1 : 0,
-    Number(object.metalness || 0).toFixed(3),
-    Number(object.roughness ?? 0.72).toFixed(3),
-    color.map(value => Number(value).toFixed(3)).join(","),
+    Number(object.metalness || 0).toPrecision(7),
+    Number(object.roughness ?? 0.72).toPrecision(7),
+    color.map(value => Number(value).toPrecision(7)).join(","),
     map,
-    object.opacity === undefined ? 1 : Number(object.opacity).toFixed(3)
+    object.opacity === undefined ? 1 : Number(object.opacity).toPrecision(7)
   ].join("|");
 }
 
@@ -42,14 +42,24 @@ export class RenderBatcher {
     this.shadowActive = [];
     this.modelScratch = new Float32Array(16);
     this.normalScratch = new Float32Array(16);
+    this.visibleSet = new Set();
+    this.visibleMap = new Map();
+    this.shadowMap = new Map();
+    this.frameIndex = 0;
+    this.result = { colorBatches: this.active, shadowBatches: this.shadowActive };
   }
 
   build(objects, timeSeconds, cameraPosition, visibleObjects = objects) {
+    this.frameIndex++;
     this.active.length = 0;
     this.shadowActive.length = 0;
-    const visibleSet = new Set(visibleObjects);
-    const visibleMap = new Map();
-    const shadowMap = new Map();
+    this.visibleSet.clear();
+    for (const object of visibleObjects) this.visibleSet.add(object);
+    const visibleSet = this.visibleSet;
+    const visibleMap = this.visibleMap;
+    const shadowMap = this.shadowMap;
+    visibleMap.clear();
+    shadowMap.clear();
     for (const record of this.records.values()) record.objects.length = 0;
     for (const record of this.shadowRecords.values()) record.objects.length = 0;
 
@@ -71,11 +81,13 @@ export class RenderBatcher {
           objects: [], instanceData: new Float32Array(0), instanceCount: 0,
           drawDistance: distance, timeSeconds
         };
+        record.lastSeenFrame = this.frameIndex;
         this.records.set(key, record);
       }
       record.instanceCount = 0;
       record.drawDistance = distance;
       record.timeSeconds = timeSeconds;
+      record.lastSeenFrame = this.frameIndex;
       if (visibleSet.has(object)) {
         visibleMap.set(key, record);
         record.objects.push(object);
@@ -88,9 +100,11 @@ export class RenderBatcher {
             objects: [], instanceData: new Float32Array(0), instanceCount: 0,
             drawDistance: distance, timeSeconds
           };
+          shadowRecord.lastSeenFrame = this.frameIndex;
           this.shadowRecords.set(keyBase, shadowRecord);
         }
         shadowMap.set(keyBase, shadowRecord);
+        shadowRecord.lastSeenFrame = this.frameIndex;
         shadowRecord.objects.push(object);
       }
     }
@@ -132,6 +146,14 @@ export class RenderBatcher {
       this.shadowActive.push(record);
     }
     this.active.sort((a, b) => Number(a.transparent) - Number(b.transparent) || (b.transparent ? b.drawDistance - a.drawDistance : 0));
-    return { colorBatches: this.active, shadowBatches: this.shadowActive };
+    if ((this.frameIndex % 120) === 0) {
+      for (const [key, record] of this.records) {
+        if (this.frameIndex - record.lastSeenFrame > 120) this.records.delete(key);
+      }
+      for (const [key, record] of this.shadowRecords) {
+        if (this.frameIndex - record.lastSeenFrame > 120) this.shadowRecords.delete(key);
+      }
+    }
+    return this.result;
   }
 }
