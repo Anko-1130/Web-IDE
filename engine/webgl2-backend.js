@@ -7,12 +7,15 @@ const VERTEX_SHADER = [
 "layout(location=1) in vec3 aNormal;",
 "uniform mat4 uViewProjection;",
 "uniform mat4 uModel;",
+"uniform mat4 uLightViewProjection;",
 "out vec3 vWorldPosition;",
 "out vec3 vWorldNormal;",
+"out vec4 vLightPosition;",
 "void main() {",
 "  vec4 world = uModel * vec4(aPosition, 1.0);",
 "  vWorldPosition = world.xyz;",
 "  vWorldNormal = normalize(mat3(uModel) * aNormal);",
+"  vLightPosition = uLightViewProjection * world;",
 "  gl_Position = uViewProjection * world;",
 "}"
 ].join("\n");
@@ -22,10 +25,13 @@ const FRAGMENT_SHADER = [
 "precision highp float;",
 "in vec3 vWorldPosition;",
 "in vec3 vWorldNormal;",
+"in vec4 vLightPosition;",
 "uniform vec4 uBaseColor;",
 "uniform vec4 uMaterial;",
 "uniform vec3 uLightDirection;",
 "uniform vec3 uCameraPosition;",
+"uniform sampler2D uShadowMap;",
+"uniform vec2 uShadowTexel;",
 "out vec4 outColor;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
@@ -33,6 +39,17 @@ const FRAGMENT_SHADER = [
 "float geometrySchlickGGX(float ndv, float roughness) { float r=roughness+1.0; float k=(r*r)/8.0; return ndv/max(ndv*(1.0-k)+k,0.0001); }",
 "float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness); }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
+"float shadowVisibility(vec3 n, vec3 l) {",
+"  vec3 projected = vLightPosition.xyz / vLightPosition.w * 0.5 + 0.5;",
+"  if (projected.x < 0.0 || projected.x > 1.0 || projected.y < 0.0 || projected.y > 1.0 || projected.z > 1.0) return 1.0;",
+"  float bias = max(0.0015 * (1.0 - dot(n,l)), 0.00035);",
+"  float visibility = 0.0;",
+"  for (int x=-1; x<=1; x++) for (int y=-1; y<=1; y++) {",
+"    float depth = texture(uShadowMap, projected.xy + vec2(float(x),float(y))*uShadowTexel).r;",
+"    visibility += projected.z - bias <= depth ? 1.0 : 0.0;",
+"  }",
+"  return visibility / 9.0;",
+"}",
 "void main() {",
 "  if (uMaterial.w > 0.5) { outColor=vec4(uBaseColor.rgb,uBaseColor.a); return; }",
 "  vec3 n=normalize(vWorldNormal); vec3 v=normalize(uCameraPosition-vWorldPosition);",
@@ -42,7 +59,7 @@ const FRAGMENT_SHADER = [
 "  vec3 f0=mix(vec3(0.04),uBaseColor.rgb,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0);",
 "  float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness);",
 "  vec3 specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);",
-"  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*uBaseColor.rgb/PI+specular)*ndl*3.2;",
+"  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*uBaseColor.rgb/PI+specular)*ndl*3.2; direct *= shadowVisibility(n,l);",
 "  float hemi=mix(0.18,0.42,n.y*0.5+0.5); vec3 ambient=uBaseColor.rgb*hemi*(1.0-metallic*0.45);",
 "  vec3 color=aces(direct+ambient); color=pow(color,vec3(1.0/2.2));",
 "  outColor=vec4(color,uBaseColor.a);",
@@ -95,14 +112,58 @@ export class WebGL2Backend {
     this.program = program;
     this.uniforms = Object.fromEntries([
       "uViewProjection", "uModel", "uBaseColor", "uMaterial",
-      "uLightDirection", "uCameraPosition"
+      "uLightDirection", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uShadowTexel"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
+    this.createShadowTargets();
+    this.shadowProgram = gl.createProgram();
+    const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
+      "#version 300 es", "precision highp float;",
+      "layout(location=0) in vec3 aPosition;", "layout(location=1) in vec3 aNormal;",
+      "uniform mat4 uLightViewProjection;", "uniform mat4 uModel;",
+      "void main(){ gl_Position = uLightViewProjection * uModel * vec4(aPosition,1.0); }"
+    ].join("\\n"));
+    const shadowFragment = compileShader(gl, gl.FRAGMENT_SHADER, [
+      "#version 300 es", "precision highp float;", "void main(){}"
+    ].join("\\n"));
+    gl.attachShader(this.shadowProgram, shadowVertex);
+    gl.attachShader(this.shadowProgram, shadowFragment);
+    gl.linkProgram(this.shadowProgram);
+    gl.deleteShader(shadowVertex);
+    gl.deleteShader(shadowFragment);
+    if (!gl.getProgramParameter(this.shadowProgram, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(this.shadowProgram) || "Shadow shader link failed");
+    }
+    this.shadowUniforms = {
+      lightViewProjection: gl.getUniformLocation(this.shadowProgram, "uLightViewProjection"),
+      model: gl.getUniformLocation(this.shadowProgram, "uModel")
+    };
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.clearColor(0, 0, 0, 0);
     return this;
+  }
+
+  createShadowTargets() {
+    const gl = this.gl;
+    this.shadowSize = 1536;
+    this.shadowTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.shadowSize, this.shadowSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    this.shadowFramebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowTexture, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 shadow framebuffer is incomplete: " + status);
   }
 
   resize(width, height) {
@@ -131,13 +192,35 @@ export class WebGL2Backend {
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds) {
+  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection) {
     const gl = this.gl;
     if (!gl || !this.program) return;
     this.drawCalls = 0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
+    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.shadowProgram);
+    gl.uniformMatrix4fv(this.shadowUniforms.lightViewProjection, false, lightViewProjection);
+    for (const object of scene.objects) {
+      if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
+      const resource = this.getResource(object.geometry);
+      const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
+      const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
+      gl.uniformMatrix4fv(this.shadowUniforms.model, false, model);
+      gl.bindVertexArray(resource.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, resource.count);
+      this.drawCalls++;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
+    gl.uniform1i(this.uniforms.uShadowMap, 0);
+    gl.uniform2f(this.uniforms.uShadowTexel, 1 / this.shadowSize, 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
+    gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, lightViewProjection);
     gl.uniform3fv(this.uniforms.uLightDirection, scene.lightDirection);
     gl.uniform3fv(this.uniforms.uCameraPosition, cameraPosition);
     for (const object of scene.objects) {
@@ -170,6 +253,9 @@ export class WebGL2Backend {
       this.gl.deleteVertexArray(resource.vao);
     }
     this.resources.clear();
+    if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
+    if (this.shadowFramebuffer) this.gl.deleteFramebuffer(this.shadowFramebuffer);
+    if (this.shadowProgram) this.gl.deleteProgram(this.shadowProgram);
     if (this.program) this.gl.deleteProgram(this.program);
     this.program = null;
     this.gl = null;
