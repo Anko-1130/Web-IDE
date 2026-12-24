@@ -1,5 +1,5 @@
 import { mat4LookAt } from "./math.js";
-import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights } from "./lighting.js";
+import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights, selectLocalLights } from "./lighting.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -80,14 +80,14 @@ const FRAGMENT_SHADER = [
 "layout(location=2) out vec4 outReflection;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
+"vec3 fresnelSchlickRoughness(float cosine, vec3 f0, float roughness) { vec3 grazing=max(vec3(1.0-roughness),f0); return f0+(grazing-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0); }",
 "float distributionGGX(vec3 n, vec3 h, float roughness) { float a=roughness*roughness; float a2=a*a; float ndh=max(dot(n,h),0.0); float d=ndh*ndh*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }",
-"float geometrySchlickGGX(float ndv, float roughness) { float r=roughness+1.0; float k=(r*r)/8.0; return ndv/max(ndv*(1.0-k)+k,0.0001); }",
-"float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness); }",
+"float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { float ndv=max(dot(n,v),0.0),ndl=max(dot(n,l),0.0); float alpha=roughness*roughness,alphaSquared=alpha*alpha; float viewTerm=sqrt(ndl*ndl*(1.0-alphaSquared)+alphaSquared); float lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared); return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001); }",
 "float hash21(vec2 p) { p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }",
 "float valueNoise(vec2 p) { vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y); }",
 "float puddleNoise(vec2 p) { float value=0.0,weight=0.5; for(int i=0;i<4;i++){ value+=valueNoise(p)*weight; p=p*2.03+vec2(17.1,9.2); weight*=0.5; } return value; }",
 "vec2 encodeOctahedral(vec3 n) { n /= max(abs(n.x)+abs(n.y)+abs(n.z),0.00001); vec2 p=n.xy; if(n.z<0.0) p=(1.0-abs(p.yx))*sign(p.xy); return p*0.5+0.5; }",
-"vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=(d*g*f)/max(4.0*ndv*ndl,0.001); vec3 kd=(vec3(1.0)-f)*(1.0-metallic); return (kd*baseColor/PI+specular)*radiance*ndl; }",
+"vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=d*g*f; vec3 kd=(vec3(1.0)-f)*(1.0-metallic); return (kd*baseColor/PI+specular)*radiance*ndl; }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
 "float sampleCascade(vec4 lightPosition, int cascade, vec3 n, vec3 l) {",
 "  vec3 projected = lightPosition.xyz / lightPosition.w * 0.5 + 0.5;",
@@ -180,10 +180,12 @@ const FRAGMENT_SHADER = [
 "  vec3 ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);",
 "  vec3 reflected=reflect(-v,n);",
 "  vec3 specularEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(reflected.y*0.5+0.5,0.0,1.0));",
-"  vec3 environmentFresnel=fresnelSchlick(ndv,f0);",
+"  vec3 environmentFresnel=fresnelSchlickRoughness(ndv,f0,roughness);",
+  "  vec3 diffuseEnvironmentWeight=(vec3(1.0)-environmentFresnel)*(1.0-metallic);",
+  "  ambient*=diffuseEnvironmentWeight;",
 "  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uEnvironmentParams.y;",
 "  if (uEnvironmentReady > 0.5) {",
-"    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*(1.0-metallic);",
+"    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*diffuseEnvironmentWeight;",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
 "  }",
 "  vec3 color=direct+localDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
@@ -661,7 +663,7 @@ export class WebGL2Backend {
     if (postSettings) this.postSettings = postSettings;
     this.drawCalls = 0;
     const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
-      geometry: object._resolvedGeometry || object.geometry, material: object,
+      geometry: object._resolvedGeometry || object.geometry, material: object, objects: [object],
       instanceCount: 1, instanceData: object._fallbackInstanceData || (object._fallbackInstanceData = new Float32Array(32))
     }));
     this.usedResources.clear();
@@ -698,13 +700,6 @@ export class WebGL2Backend {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
     gl.uniform1i(this.uniforms.uShadowMap, 0);
-    const packedLights=packLocalLights(scene.lights,this.localLightScratch);
-    if(packedLights.overflowCount>0&&!this.localLightOverflowReported){
-      console.warn(`[WebGL2] ${packedLights.overflowCount} local light(s) exceed the current ${MAX_LOCAL_LIGHTS}-light shader capacity; remaining lights are not rendered. Clustered lighting is pending.`);
-      this.localLightOverflowReported=true;
-    }
-    gl.uniform1i(this.uniforms.uLocalLightCount,packedLights.count);
-    gl.uniform4fv(this.uniforms["uLocalLights[0]"],packedLights.data);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
     const viewMatrix = scene.cameraViewMatrix || this.viewMatrixScratch;
@@ -734,6 +729,14 @@ export class WebGL2Backend {
       const resource = this.getResource(batch.geometry);
       this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
       const material = batch.material;
+      const selectedLights=selectLocalLights(scene.lights,batch.objects||[material]);
+      const packedLights=packLocalLights(selectedLights.lights,this.localLightScratch);
+      gl.uniform1i(this.uniforms.uLocalLightCount,packedLights.count);
+      gl.uniform4fv(this.uniforms["uLocalLights[0]"],packedLights.data);
+      if(selectedLights.overflowCount>0&&!this.localLightOverflowReported){
+        console.warn(`[WebGL2] ${selectedLights.overflowCount} intersecting local light(s) exceed the per-draw capacity of ${MAX_LOCAL_LIGHTS}; strongest lights are selected per batch. Use a texture-backed/tiled path before increasing this capacity.`);
+        this.localLightOverflowReported=true;
+      }
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
