@@ -47,3 +47,61 @@ The following ten feature entries have an implementation in the current PR branc
 All other entries in the canonical A–H graphics inventory remain required. In particular, **GPU Particle System** (compute/transform-feedback simulation) is not completed by the GPU-instanced rain renderer. Clustered light culling, area lights/LTC, local-light shadows, planar/probe reflections, volumetric atmosphere, high-quality multi-resolution bloom, advanced materials, advanced AO, occlusion culling, virtual texturing, multi-draw indirect and large-world precision remain separately tracked.
 
 No item may be marked GPU-validated from Node tests or source-code presence alone.
+
+
+## Top 30 priority implementation matrix
+
+The ranks below preserve the agreed implementation order. Status is evidence-based: an entry is not marked complete merely because a related shader function exists. "Implemented — not GPU-validated" means the current code path and automated source/CPU tests exist, but the cross-backend visual acceptance process is still open.
+
+| Rank | Required feature | Current status | Implemented boundary and remaining limit |
+|---:|---|---|---|
+| 1 | PBR Lighting | In progress | Shared direct-light BRDF with GGX distribution, height-correlated Smith visibility and Fresnel; environment diffuse/specular terms use energy-aware weighting. Still needs full material-channel integration, additional light classes, local shadowing, and real GPU/image validation. |
+| 2 | HDR Rendering | In progress | Both backends render scene color and auxiliary targets in RGBA16F; explicit fixed linear exposure is applied immediately before ACES. Still needs measured HDR format/precision validation on target devices and validated color-space output behavior. |
+| 3 | GGX Specular | In progress | GGX normal distribution plus height-correlated Smith visibility replaces the earlier separable Schlick-GGX approximation; matching formula is used in WGSL/GLSL. Multiple-scattering compensation and real visual validation remain open. |
+| 4 | Image-Based Lighting (IBL) | In progress | Radiance HDR decoding, diffuse irradiance and roughness-prefiltered GGX environment cubemaps exist. A split-sum BRDF integration LUT, local probes/parallax correction and GPU validation remain open. |
+| 5 | Metallic-Roughness PBR | In progress | Backend-neutral scalar metallic/roughness factors feed the shared BRDF, with base-color texture support and a bounded roughness floor. Packed metallic-roughness/occlusion maps and normal-map material input are not implemented yet. |
+| 6 | Emissive Materials | Implemented — not GPU-validated | Per-material linear emissive RGB and intensity contribute to scene-linear HDR radiance before tone mapping. Emissive bloom isolation and actual GPU validation remain open. |
+| 7 | Multiple Light Sources | In progress | Point/spot lights are selected independently for each render batch; the highest-scoring intersecting lights are packed and bound to that batch. The shader still accepts at most 16 lights per batch; no unlimited clustered list or local-light shadows yet. |
+| 8 | Light Attenuation | In progress | Point/spot contribution uses smooth finite-range windowing multiplied by inverse-square distance attenuation. Photometric unit calibration and cross-device visual measurement remain open. |
+| 9 | Light Culling | In progress | Conservative render-batch bounding-sphere intersection, spotlight-cone rejection and stable influence sorting avoid sending irrelevant scene lights to every batch. This is not screen-tile/cluster culling; wide batches can retain false positives, and the 16-light per-batch cap remains. |
+| 10 | Dynamic Rain System | Implemented — not GPU-validated | Renderer-integrated weather controls drive deterministic camera-relative rainfall, wind, particle visibility and wetness accumulation. Particle state is CPU-integrated; GPU compute simulation is not included. |
+| 11 | Wet Surface Shading | Implemented — not GPU-validated | Rain wetness changes base-color response and water-film roughness; analytic surface-wave normals now feed the view-space reflection-normal buffer. No GPU image comparison yet. |
+| 12 | Dynamic Puddles | Implemented — not GPU-validated | World-space procedural puddle coverage is restricted to upward-facing surfaces and driven by rain/wetness. It is a shading mask, not displaced fluid geometry or a spatial fluid solver. |
+| 13 | Screen Space Reflections (SSR) | Implemented — not GPU-validated | Bounded view-space depth traversal, hit refinement, edge/distance/roughness confidence, Fresnel composition and environment-specular fallback. Hierarchical-Z acceleration, temporal accumulation and visual validation remain open. |
+| 14 | Water Ripple Simulation | In progress | Three directional traveling-wave fields and analytic gradients deform the shading normal without extra texture fetches. This is a procedural wave model, not impact-driven hydrodynamics or a fluid solver. |
+| 15 | Reflection Blending | In progress | SSR is confidence-blended against environment IBL. Planar captures, local probes and their weighting/parallax correction are still missing. |
+| 16 | Roughness-based Reflections | In progress | Environment prefilter mip selection and SSR confidence vary with roughness. A validated split-sum BRDF, variance-aware filtering and multi-sample rough reflections remain open. |
+| 17 | Fresnel Effect | Implemented — not GPU-validated | Schlick Fresnel is used in direct GGX and SSR composition; roughness-aware Fresnel is used by IBL. GPU validation remains open. |
+| 18 | Planar Reflections | Not started | No planar reflection capture/render pass exists. |
+| 19 | Reflection Probes | Not started | No local probe volume, probe capture lifecycle or parallax-corrected blending exists. |
+| 20 | GPU Particle System | Not started | GPU instancing renders rain particles, but particle state is still simulated on CPU; compute/transform-feedback simulation and GPU-resident state are not implemented. |
+| 21 | Volumetric Fog | Not started | The current distance fog is an exponential depth-based surface blend, not a froxel/volume integration system. |
+| 22 | Volumetric Lighting | Not started | No participating-media light integration or volumetric shadowing pass exists. |
+| 23 | Area Lights | Not started | No finite-area emitter BRDF or LTC lookup integration exists. |
+| 24 | Cascaded Shadow Maps | In progress | Three directional cascades with cascade-edge blending and filtered depth comparison are implemented. Stabilization, full bias/overlap evaluation and both-backend GPU validation remain open. |
+| 25 | High-Resolution Shadow Mapping | In progress | Depth shadow targets and a configurable shadow-target allocation path exist; default resolution and precision still require representative scene/device evaluation and GPU validation. |
+| 26 | Contact Shadows | Not started | No screen-space contact-shadow pass exists. |
+| 27 | Bloom | In progress | HDR luminance-threshold extraction and an eight-tap neighborhood contribution exist. A multi-resolution bloom pyramid, stable wide-radius filtering and emissive isolation remain open. |
+| 28 | ACES Tone Mapping | Implemented — not GPU-validated | Matching ACES filmic curves run after explicit fixed exposure and HDR composition in both backends. Output color-space and image-regression validation remain open. |
+| 29 | Color Grading | Not started | No authored 3D LUT or lift/gamma/gain color-grading stage exists. |
+| 30 | Rain Particle Simulation | Implemented — not GPU-validated | Deterministic CPU particle integration with bounded timestep, wind drift, camera-relative wrapping and finite-input checks. This does not satisfy the separate GPU Particle System compute-simulation requirement. |
+
+## Dependency order and integration gates
+
+The top 30 are implemented as a dependency graph, not 30 isolated toggles:
+
+1. **Material/BRDF base:** Metallic-Roughness PBR → GGX Specular + Fresnel → PBR Lighting. Material channels and consistent world/view normal spaces must be correct before reflection polish is accepted.
+2. **Radiance and display transform:** HDR Rendering → fixed exposure → ACES Tone Mapping. Emissive Materials enter the scene-linear HDR buffer before exposure/tone mapping; Bloom is extracted from HDR radiance and composed before tone mapping; Color Grading follows the documented display-transform policy.
+3. **Scalable direct lighting:** Light Attenuation → Light Culling → Multiple Light Sources. Per-batch selection is an intermediate step; tiled/clustered indexing and a scalable GPU data path are required before dense-city lighting can be called complete. Area Lights and local-light shadows depend on this foundation.
+4. **Environment and screen-space reflections:** IBL supplies diffuse/specular environment lighting → roughness/Fresnel shape the response → SSR replaces only the confident visible portion → Reflection Blending combines it with Planar Reflections and Reflection Probes. Missing/off-screen information must always retain a valid environment fallback.
+5. **Rain and wet materials:** Dynamic Rain System + Rain Particle Simulation → wetness accumulation → Wet Surface Shading + Dynamic Puddles → Water Ripple Simulation → roughness/Fresnel/SSR response. GPU Particle System is a distinct later step for GPU-resident particle-state simulation.
+6. **Shadows and atmosphere:** Cascaded/High-Resolution Shadow Mapping provide directional visibility; Contact Shadows fill near-contact gaps. Volumetric Fog must precede Volumetric Lighting so scattering and light shafts share the same density/depth representation.
+
+## Latest implementation increment
+
+- Local-light selection now runs per render batch on both backends, rather than selecting a single scene-global first-16 list. WebGPU stores a distinct light uniform buffer/bind group per batch so successive batch uploads cannot overwrite one another before the draw submission.
+- GGX visibility now uses the height-correlated Smith formulation on both backends; IBL uses roughness-aware Fresnel and energy-weighted diffuse contribution.
+- Wet-surface normal perturbations are transformed into view space and written to the normal MRT used by SSR. Puddle coverage uses upward-facing normals rather than absolute normal-Y, and water-film roughness is applied once rather than attenuated twice.
+- Both backends now apply an explicit fixed exposure parameter immediately before ACES tone mapping. This is an authored constant/configuration, not auto exposure or device-dependent quality adaptation.
+- Automated CI is required to validate the new source contracts; no GPU validation is implied by this source update.
+
