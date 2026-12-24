@@ -5,6 +5,12 @@ import {
 import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
 import { WebGPUBackend } from "./webgpu-backend.js";
+import { RenderBatcher } from "./batching.js";
+import { selectGeometryLOD } from "./lod.js";
+import { buildDirectionalCascades } from "./shadow-cascades.js";
+import { getPostProcessSettings } from "./post-processing.js";
+import { TextureStreamManager } from "./texture-streaming.js";
+import { loadRadianceHDR } from "./hdr-environment.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -19,6 +25,13 @@ export class EngineRenderer {
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
     this.backend = null;
+    this.batcher = new RenderBatcher();
+    this.textureManager = null;
+    this.environmentController = null;
+    this.environmentUrl = null;
+    this.cascadeData = null;
+    this.postSettings = getPostProcessSettings("High");
+    this.lastRenderBatches = null;
     this.preference = "auto";
     this.quality = "High";
     this.maxPixelRatio = 1.6;
@@ -129,6 +142,8 @@ export class EngineRenderer {
       this.lastHeight = 0;
     }
 
+    this.textureManager?.dispose();
+    this.textureManager = null;
     const attempts = preference === "webgl2" ? ["webgl2"] :
       preference === "webgpu" ? ["webgpu", "webgl2"] : ["webgpu", "webgl2"];
     let lastError = null;
@@ -144,8 +159,14 @@ export class EngineRenderer {
           await attemptedBackend.initialize();
           this.backend = attemptedBackend;
         }
+        this.textureManager = new TextureStreamManager({
+          maxBytes: (navigator.deviceMemory || 4) <= 4 ? 64 * 1024 * 1024 : 192 * 1024 * 1024,
+          upload: asset => this.backend.uploadTexture?.(asset) ?? Promise.resolve(null),
+          onState: state => this.onState({ status: "asset", asset: state })
+        });
         const qualitySelect = document.getElementById("qualitySelect");
         this.setQuality(qualitySelect?.value || "High");
+        if (this.environmentUrl) await this.loadEnvironmentHDR(this.environmentUrl);
         this.onState({
           status: "ready",
           backend: this.backend.kind,
@@ -211,10 +232,12 @@ export class EngineRenderer {
     };
     const profile = profiles[this.quality];
     this.maxPixelRatio = profile.pixelRatio;
+    this.postSettings = getPostProcessSettings(this.quality, this.renderScale);
     this.renderScale = 1;
     this.lowFpsSamples = 0;
     this.stableFpsSamples = 0;
     this.backend?.setShadowResolution(profile.shadowResolution);
+    this.backend?.setPostProcessSettings?.(this.postSettings);
     this.lastWidth = 0;
     this.lastHeight = 0;
     this.resize();
@@ -233,19 +256,15 @@ export class EngineRenderer {
     this.cameraPosition[2] = target[2] + Math.cos(yaw) * horizontal;
     mat4LookAt(this.view, this.cameraPosition, target);
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    mat4Perspective(this.projection, Math.PI / 3.2, aspect, 0.08, 260);
+    const fov = Math.PI / 3.2;
+    mat4Perspective(this.projection, fov, aspect, 0.08, 180);
     mat4Multiply(this.viewProjection, this.projection, this.view);
     extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
-    const lightDirection = this.scene.lightDirection;
-    const lightTarget = [0, 0.8, 0];
-    const lightEye = [
-      lightTarget[0] - lightDirection[0] * 28,
-      lightTarget[1] - lightDirection[1] * 28,
-      lightTarget[2] - lightDirection[2] * 28
-    ];
-    mat4LookAt(this.lightView, lightEye, lightTarget);
-    mat4Orthographic(this.lightProjection, -14, 14, -14, 14, 0.1, 70);
-    mat4Multiply(this.lightViewProjection, this.lightProjection, this.lightView);
+    this.camera.position = Array.from(this.cameraPosition);
+    this.cascadeData = buildDirectionalCascades(
+      this.camera, aspect, this.scene.lightDirection,
+      { near: 0.08, far: 180, fov, resolution: this.backend?.shadowSize || 1024, lambda: 0.68 }
+    );
   }
 
   updateVisibleObjects() {
@@ -258,6 +277,8 @@ export class EngineRenderer {
         Math.abs(object.scale[2])
       );
       const radius = localRadius * maxScale;
+      const lodGeometry = selectGeometryLOD(object, this.cameraPosition, this.canvas.height, Math.PI / 3.2);
+      object._resolvedGeometry = lodGeometry;
       if (sphereIntersectsFrustum(this.frustumPlanes, object.position, radius)) {
         this.visibleObjects.push(object);
       }
@@ -278,7 +299,12 @@ export class EngineRenderer {
     const start = performance.now();
     this.updateCamera();
     this.updateVisibleObjects();
-    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds, this.lightViewProjection, this.visibleObjects);
+    this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
+    this.postSettings = getPostProcessSettings(this.quality, this.renderScale);
+    this.backend.render(
+      this.scene, this.viewProjection, this.cameraPosition, seconds,
+      this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings
+    );
     this.frameMs = performance.now() - start;
     this.frameCount++;
     if (now - this.lastStatsAt >= 500) {
@@ -323,6 +349,32 @@ export class EngineRenderer {
     }
   }
 
+  async loadEnvironmentHDR(url, options = {}) {
+    if (!this.backend) throw new Error("Renderer backend is not initialized.");
+    this.environmentController?.abort();
+    const controller = new AbortController();
+    this.environmentController = controller;
+    this.environmentUrl = url;
+    this.onState({ status: "environment", message: "Loading HDR environment and prefiltering GGX mips…" });
+    const result = await loadRadianceHDR(url, {
+      signal: controller.signal,
+      environmentSize: options.environmentSize || 128,
+      irradianceSize: options.irradianceSize || 16,
+      prefilterSize: options.prefilterSize || 64,
+      diffuseSamples: options.diffuseSamples || 48,
+      specularSamples: options.specularSamples || 48
+    });
+    if (controller.signal.aborted || !this.backend) return null;
+    await this.backend.setEnvironmentIBL?.(result.ibl);
+    this.onState({ status: "ready", backend: this.backend.kind, message: "HDR environment and GGX prefilter mips are ready." });
+    return result;
+  }
+
+  loadTexture(id, url, priority = 0) {
+    if (!this.textureManager) return Promise.reject(new Error("Texture streaming is not initialized."));
+    return this.textureManager.request(id, url, priority);
+  }
+
   startLoop() {
     if (this.running || document.hidden) return;
     this.running = true;
@@ -341,6 +393,9 @@ export class EngineRenderer {
     this.stopLoop();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
+    this.environmentController?.abort();
+    this.textureManager?.dispose();
+    this.textureManager = null;
     if (this.backend) this.backend.dispose();
     this.backend = null;
   }
