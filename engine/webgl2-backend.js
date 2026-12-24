@@ -332,6 +332,7 @@ export class WebGL2Backend {
     this.environmentReady = false;
     this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, focusDistance: 12, focusRange: 5.5 };
     this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+    this.localLightOverflowReported = false;
   }
 
   async initialize() {
@@ -667,6 +668,10 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
     gl.uniform1i(this.uniforms.uShadowMap, 0);
     const packedLights=packLocalLights(scene.lights,this.localLightScratch);
+    if(packedLights.overflowCount>0&&!this.localLightOverflowReported){
+      console.warn(`[WebGL2] ${packedLights.overflowCount} local light(s) exceed the current ${MAX_LOCAL_LIGHTS}-light shader capacity; remaining lights are not rendered. Clustered lighting is pending.`);
+      this.localLightOverflowReported=true;
+    }
     gl.uniform1i(this.uniforms.uLocalLightCount,packedLights.count);
     gl.uniform4fv(this.uniforms["uLocalLights[0]"],packedLights.data);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
