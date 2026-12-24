@@ -735,7 +735,7 @@ export class WebGL2Backend {
       rangeData[offset]=clustered.clusterOffsets[cluster];
       rangeData[offset+1]=clustered.clusterOffsets[cluster+1]-clustered.clusterOffsets[cluster];
     }
-    const indexWidth=Math.min(this.maxClusterTextureSize,Math.max(1,clustered.totalAssignments));
+    const indexWidth=Math.min(this.maxClusterTextureSize,Math.max(1,Math.ceil(Math.sqrt(Math.max(1,clustered.totalAssignments)))));
     const indexHeight=Math.max(1,Math.ceil(clustered.totalAssignments/indexWidth));
     if(indexHeight>this.maxClusterTextureSize){
       throw new RangeError("Cluster index texture exceeds WebGL2 MAX_TEXTURE_SIZE; no cluster members were dropped.");
