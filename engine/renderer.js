@@ -1,4 +1,7 @@
-import { mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, clamp } from "./math.js";
+import {
+  extractFrustumPlanes, sphereIntersectsFrustum,
+  mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, clamp
+} from "./math.js";
 import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
 import { WebGPUBackend } from "./webgpu-backend.js";
@@ -35,6 +38,8 @@ export class EngineRenderer {
     this.view = new Float32Array(16);
     this.projection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
+    this.frustumPlanes = Array.from({ length: 6 }, () => new Float32Array(4));
+    this.visibleObjects = [];
     this.lightView = new Float32Array(16);
     this.lightProjection = new Float32Array(16);
     this.lightViewProjection = new Float32Array(16);
@@ -230,6 +235,7 @@ export class EngineRenderer {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     mat4Perspective(this.projection, Math.PI / 3.2, aspect, 0.08, 260);
     mat4Multiply(this.viewProjection, this.projection, this.view);
+    extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
     const lightDirection = this.scene.lightDirection;
     const lightTarget = [0, 0.8, 0];
     const lightEye = [
@@ -240,6 +246,22 @@ export class EngineRenderer {
     mat4LookAt(this.lightView, lightEye, lightTarget);
     mat4Orthographic(this.lightProjection, -14, 14, -14, 14, 0.1, 70);
     mat4Multiply(this.lightViewProjection, this.lightProjection, this.lightView);
+  }
+
+  updateVisibleObjects() {
+    this.visibleObjects.length = 0;
+    for (const object of this.scene.objects) {
+      const localRadius = object.geometry.boundsRadius ?? 1.75;
+      const maxScale = Math.max(
+        Math.abs(object.scale[0]),
+        Math.abs(object.scale[1]),
+        Math.abs(object.scale[2])
+      );
+      const radius = localRadius * maxScale;
+      if (sphereIntersectsFrustum(this.frustumPlanes, object.position, radius)) {
+        this.visibleObjects.push(object);
+      }
+    }
   }
 
   frame(now) {
@@ -255,7 +277,8 @@ export class EngineRenderer {
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
-    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds, this.lightViewProjection);
+    this.updateVisibleObjects();
+    this.backend.render(this.scene, this.viewProjection, this.cameraPosition, seconds, this.lightViewProjection, this.visibleObjects);
     this.frameMs = performance.now() - start;
     this.frameCount++;
     if (now - this.lastStatsAt >= 500) {
