@@ -178,6 +178,12 @@ export class WebGPUBackend {
       ]
     });
     const module = this.device.createShaderModule({ code: WGSL });
+    const compilationInfo = await module.getCompilationInfo();
+    const shaderErrors = compilationInfo.messages.filter(message => message.type === "error");
+    if (shaderErrors.length) {
+      throw new Error("WebGPU shader compilation failed: " + shaderErrors.map(message => message.message).join("\\n"));
+    }
+    this.device.pushErrorScope("validation");
     const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
     const shadowPipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.shadowBindGroupLayout] });
     const makePipeline = topology => this.device.createRenderPipeline({
@@ -228,6 +234,8 @@ export class WebGPUBackend {
       primitive: { topology: "triangle-list", cullMode: "back" },
       depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" }
     });
+    const pipelineError = await this.device.popErrorScope();
+    if (pipelineError) throw new Error("WebGPU pipeline validation failed: " + pipelineError.message);
     return this;
   }
 
