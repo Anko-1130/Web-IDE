@@ -126,6 +126,7 @@ export class WebGPUBackend {
     this.kind = "WebGPU";
     this.drawCalls = 0;
     this.resources = new Map();
+    this.objectResources = new Map();
     this.device = null;
     this.context = null;
     this.format = null;
@@ -239,7 +240,7 @@ export class WebGPUBackend {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
     });
     this.shadowView = this.shadowTexture.createView();
-    for (const resource of this.resources.values()) {
+    for (const resource of this.objectResources.values()) {
       resource.bindGroup = this.device.createBindGroup({
         layout: this.bindGroupLayout,
         entries: [
@@ -264,33 +265,48 @@ export class WebGPUBackend {
     this.depthSize = [this.canvas.width, this.canvas.height];
   }
 
-  getResource(geometry) {
-    let resource = this.resources.get(geometry);
+  getResource(object) {
+    const geometry = object.geometry;
+    let geometryResource = this.resources.get(geometry);
+    if (!geometryResource) {
+      const vertexBuffer = this.device.createBuffer({
+        size: geometry.vertices.byteLength,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+      });
+      this.device.queue.writeBuffer(vertexBuffer, 0, geometry.vertices);
+      geometryResource = { vertexBuffer, count: geometry.count, topology: geometry.topology };
+      this.resources.set(geometry, geometryResource);
+    }
+
+    let resource = this.objectResources.get(object);
+    if (resource && resource.geometry !== geometry) {
+      resource.uniformBuffer.destroy();
+      this.objectResources.delete(object);
+      resource = null;
+    }
     if (resource) return resource;
-    const device = this.device;
-    const vertexBuffer = device.createBuffer({
-      size: geometry.vertices.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-    });
-    device.queue.writeBuffer(vertexBuffer, 0, geometry.vertices);
-    const uniformBuffer = device.createBuffer({
+
+    const uniformBuffer = this.device.createBuffer({
       size: 512,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
-    const bindGroup = device.createBindGroup({
+    const bindGroup = this.device.createBindGroup({
       layout: this.bindGroupLayout,
       entries: [
-        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 256 } },
+        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 320 } },
         { binding: 1, resource: this.shadowView },
         { binding: 2, resource: this.shadowSampler }
       ]
     });
-    const shadowBindGroup = device.createBindGroup({
+    const shadowBindGroup = this.device.createBindGroup({
       layout: this.shadowBindGroupLayout,
       entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 320 } }]
     });
-    resource = { vertexBuffer, uniformBuffer, bindGroup, shadowBindGroup, count: geometry.count, topology: geometry.topology };
-    this.resources.set(geometry, resource);
+    resource = {
+      geometry, vertexBuffer: geometryResource.vertexBuffer, uniformBuffer,
+      bindGroup, shadowBindGroup, count: geometryResource.count, topology: geometryResource.topology
+    };
+    this.objectResources.set(object, resource);
     return resource;
   }
 
@@ -299,7 +315,7 @@ export class WebGPUBackend {
     this.drawCalls = 0;
     const encoder = this.device.createCommandEncoder();
     for (const object of scene.objects) {
-      const resource = this.getResource(object.geometry);
+      const resource = this.getResource(object);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
       const uniforms = new Float32Array(80);
@@ -362,10 +378,9 @@ export class WebGPUBackend {
   }
 
   dispose() {
-    for (const resource of this.resources.values()) {
-      resource.vertexBuffer.destroy();
-      resource.uniformBuffer.destroy();
-    }
+    for (const resource of this.objectResources.values()) resource.uniformBuffer.destroy();
+    for (const resource of this.resources.values()) resource.vertexBuffer.destroy();
+    this.objectResources.clear();
     this.resources.clear();
     if (this.depthTexture) this.depthTexture.destroy();
     if (this.shadowTexture) this.shadowTexture.destroy();
