@@ -851,4 +851,5 @@ export class WebGPUBackend {
       for(const resource of resources) resource?.destroy?.();
       device.destroy();
     });
-  }}
+  }
+}
