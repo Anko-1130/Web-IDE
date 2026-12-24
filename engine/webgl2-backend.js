@@ -251,8 +251,9 @@ export class WebGL2Backend {
     if (!gl) throw new Error("WebGL2 is unavailable on this device.");
     this.gl = gl;
     this.floatColorBufferExtension = gl.getExtension("EXT_color_buffer_float");
-    if (!this.floatColorBufferExtension) {
-      throw new Error("WebGL2 requires EXT_color_buffer_float for invariant HDR rendering; refusing an LDR quality downgrade.");
+    this.floatLinearExtension = gl.getExtension("OES_texture_float_linear");
+    if (!this.floatColorBufferExtension || !this.floatLinearExtension) {
+      throw new Error("WebGL2 requires EXT_color_buffer_float and OES_texture_float_linear for invariant HDR rendering; refusing an LDR or unfiltered-HDR downgrade.");
     }
     const vertex = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
     const fragment = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
