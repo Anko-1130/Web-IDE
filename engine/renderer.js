@@ -17,6 +17,11 @@ export class EngineRenderer {
     this.scene = createDefaultScene();
     this.backend = null;
     this.preference = "auto";
+    this.quality = "High";
+    this.maxPixelRatio = 1.6;
+    this.renderScale = 1;
+    this.lowFpsSamples = 0;
+    this.stableFpsSamples = 0;
     this.frameId = 0;
     this.running = false;
     this.lastTime = 0;
@@ -134,6 +139,8 @@ export class EngineRenderer {
           await attemptedBackend.initialize();
           this.backend = attemptedBackend;
         }
+        const qualitySelect = document.getElementById("qualitySelect");
+        this.setQuality(qualitySelect?.value || "High");
         this.onState({
           status: "ready",
           backend: this.backend.kind,
@@ -170,8 +177,7 @@ export class EngineRenderer {
       this.stopLoop();
       return;
     }
-    const mobile = window.matchMedia("(max-width: 767px)").matches;
-    const ratio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+    const ratio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio) * this.renderScale;
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
     if (width === this.lastWidth && height === this.lastHeight) {
@@ -182,6 +188,36 @@ export class EngineRenderer {
     this.lastHeight = height;
     this.backend.resize(width, height);
     if (!this.running && !document.hidden) this.startLoop();
+  }
+
+  setQuality(name) {
+    const allowed = ["Auto", "Mobile", "Balanced", "High", "Ultra"];
+    this.quality = allowed.includes(name) ? name : "Auto";
+    const mobile = window.matchMedia("(max-width: 767px)").matches;
+    const lowMemory = (navigator.deviceMemory || 8) <= 4;
+    const profiles = {
+      Auto: mobile || lowMemory
+        ? { pixelRatio: 1.15, shadowResolution: 768 }
+        : { pixelRatio: 1.65, shadowResolution: 1280 },
+      Mobile: { pixelRatio: 1.0, shadowResolution: 512 },
+      Balanced: { pixelRatio: 1.25, shadowResolution: 768 },
+      High: { pixelRatio: 1.6, shadowResolution: 1024 },
+      Ultra: { pixelRatio: 2.0, shadowResolution: 1536 }
+    };
+    const profile = profiles[this.quality];
+    this.maxPixelRatio = profile.pixelRatio;
+    this.renderScale = 1;
+    this.lowFpsSamples = 0;
+    this.stableFpsSamples = 0;
+    this.backend?.setShadowResolution(profile.shadowResolution);
+    this.lastWidth = 0;
+    this.lastHeight = 0;
+    this.resize();
+    this.onState({
+      status: this.backend ? "ready" : "loading",
+      backend: this.backend?.kind,
+      message: this.quality + " quality · shadow map " + profile.shadowResolution + "px"
+    });
   }
 
   updateCamera() {
@@ -227,13 +263,39 @@ export class EngineRenderer {
       this.fps = this.frameCount * 1000 / elapsed;
       this.frameCount = 0;
       this.lastStatsAt = now;
+      if (this.quality === "Auto") {
+        if (this.fps < 48) {
+          this.lowFpsSamples++;
+          this.stableFpsSamples = 0;
+          if (this.lowFpsSamples >= 3 && this.renderScale > 0.68) {
+            this.renderScale = Math.max(0.68, this.renderScale - 0.1);
+            this.lowFpsSamples = 0;
+            this.lastWidth = 0;
+            this.resize();
+          }
+        } else if (this.fps > 58) {
+          this.stableFpsSamples++;
+          this.lowFpsSamples = 0;
+          if (this.stableFpsSamples >= 10 && this.renderScale < 1) {
+            this.renderScale = Math.min(1, this.renderScale + 0.05);
+            this.stableFpsSamples = 0;
+            this.lastWidth = 0;
+            this.resize();
+          }
+        } else {
+          this.lowFpsSamples = 0;
+          this.stableFpsSamples = 0;
+        }
+      }
       this.onState({
         status: "ready",
         backend: this.backend.kind,
         fps: Math.round(this.fps),
         frameMs: Number(this.frameMs.toFixed(2)),
         drawCalls: this.backend.drawCalls,
-        resolution: this.canvas.width + "×" + this.canvas.height
+        resolution: this.canvas.width + "×" + this.canvas.height,
+        quality: this.quality,
+        renderScale: Number(this.renderScale.toFixed(2))
       });
     }
   }
