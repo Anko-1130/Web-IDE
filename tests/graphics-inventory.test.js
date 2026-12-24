@@ -66,7 +66,7 @@ test("top-30 priority matrix preserves every ranked feature, status and dependen
   const start = status.indexOf(heading);
   assert.notEqual(start, -1, "top-30 implementation matrix is missing");
   const matrix = status.slice(start, status.indexOf("## Dependency order and integration gates", start));
-  const rows = [...matrix.matchAll(/^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/gm)];
+  const rows = [...matrix.matchAll(/^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/gm)];
   const expected = [
     "PBR Lighting", "HDR Rendering", "GGX Specular", "Image-Based Lighting (IBL)",
     "Metallic-Roughness PBR", "Emissive Materials", "Multiple Light Sources", "Light Attenuation",
