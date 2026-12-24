@@ -299,7 +299,10 @@ void main() {
     vec4 reflected=traceSSR(vUv,viewPosition+viewNormal*0.035,reflect(incident,viewNormal),roughness);
     if(reflected.a>0.0) {
       vec3 environmentSpecular=texture(uReflectionTexture,vUv).rgb;
-      vec3 screenSpecular=reflected.rgb*mix(0.04,1.0,clamp(metallic,0.0,1.0));
+"      vec3 viewDirection=normalize(-viewPosition);",
+"      float dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,viewNormal),0.0),5.0);",
+"      float reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));",
+"      vec3 screenSpecular=reflected.rgb*reflectionFresnel;",
       color+=(screenSpecular-environmentSpecular)*reflected.a;
     }
   }
