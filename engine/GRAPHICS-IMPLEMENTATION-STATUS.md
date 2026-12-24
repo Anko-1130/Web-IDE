@@ -6,7 +6,7 @@ Status meanings:
 - **Not started** — no engine implementation exists.
 - **In progress** — a partial implementation exists, dependencies or required behavior are still missing.
 - **Implemented — automated validation pending** — implementation exists, but required repository tests or static contracts have not yet passed.
-- **Implemented — automated validation pending** — implementation, backend contracts, deterministic CPU behavior, dependency integration, and repository regression tests pass. Physical-device GPU validation is optional and is not required for completion.
+- **Implemented — automated validation pending** — implementation exists, but the latest branch-head repository test suite has not yet completed successfully. Physical-device GPU validation is optional and is not required for completion.
 
 ## Current milestone: rain, wet surfaces and emissive lighting
 
