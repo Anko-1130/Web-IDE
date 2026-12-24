@@ -28,6 +28,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/stepMode:"instance"/);
   assert.match(webgpu,/textureSampleCompare/);
   assert.match(webgpu,/retireTexture\(texture\)/);
+  assert.match(webgpu,/retireResource\(resource\)/);
   assert.match(webgpu,/postUniformScratch/);
   assert.match(batching,/class RenderBatcher/);
   assert.match(cascades,/buildDirectionalCascades/);
@@ -72,8 +73,9 @@ test("HDR post-process pipeline includes SSAO, bloom, depth of field and tone ma
   }
   assert.match(webgl,/RGBA16F/);
   assert.match(webgpu,/format:"rgba16float"/);
-  assert.match(post,/Mobile/);
-  assert.match(post,/Ultra/);
+  assert.match(post,/renderScale: 1/);
+  assert.match(post,/FIXED_SETTINGS/);
+  assert.doesNotMatch(post,/const PROFILES/);
   assert.match(webgl,/uFocusDistance/);
   assert.match(webgpu,/fullscreenFragment/);
 });
@@ -93,7 +95,9 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(geometry,/data\.length \/ 8/);
   assert.match(geometry,/boundsRadius: Math\.hypot/);
   assert.match(renderer,/this\.canvas\.width \/ Math\.max\(1, this\.canvas\.height\)/);
-  assert.match(renderer,/selectGeometryLOD/);
+  assert.doesNotMatch(renderer,/selectGeometryLOD/);
+  assert.match(renderer,/sphereIntersectsFrustum/);
+  assert.match(renderer,/sceneVisibilityObserver/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
