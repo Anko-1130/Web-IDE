@@ -80,6 +80,7 @@ const FRAGMENT_SHADER = [
 "uniform ivec4 uClusterGrid;",
 "uniform vec3 uClusterDepth;",
 "uniform int uClusterIndexTextureWidth;",
+"uniform sampler2D uWaterHeightField;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
@@ -208,7 +209,14 @@ const FRAGMENT_SHADER = [
 "  float waveSlopeC=cos(waveC)*0.003;",
 "  float rippleStrength=puddleMask*uSurface.z*waterFilm;",
 "  vec2 rippleGradient=normalize(vec2(0.83,0.56))*waveSlopeA+normalize(vec2(-0.42,0.91))*waveSlopeB+normalize(vec2(0.97,-0.24))*waveSlopeC;",
-"  n=normalize(n+vec3(rippleGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength));",
+"  vec2 waterUv=fract(vWorldPosition.xz/64.0+0.5);",
+"  vec2 waterTexel=vec2(1.0/256.0);",
+"  float waterLeft=texture(uWaterHeightField,waterUv-vec2(waterTexel.x,0.0)).r;",
+"  float waterRight=texture(uWaterHeightField,waterUv+vec2(waterTexel.x,0.0)).r;",
+"  float waterDown=texture(uWaterHeightField,waterUv-vec2(0.0,waterTexel.y)).r;",
+"  float waterUp=texture(uWaterHeightField,waterUv+vec2(0.0,waterTexel.y)).r;",
+"  vec2 simulatedWaterGradient=vec2(waterRight-waterLeft,waterUp-waterDown)*2.0;",
+"  n=normalize(n+vec3(rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength));",
 "  vec3 v=normalize(uCameraPosition-vWorldPosition);",
 "  vec3 l=normalize(-uLightDirection);",
 "  float ndv=max(dot(n,v),0.001);",
@@ -472,7 +480,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -481,6 +489,7 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uClusterLightData,4);
     gl.uniform1i(this.uniforms.uClusterRangeTexture,5);
     gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
+    gl.uniform1i(this.uniforms.uWaterHeightField,7);
     const createClusterTexture = () => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -493,10 +502,18 @@ export class WebGL2Backend {
     this.clusterLightTexture=createClusterTexture();
     this.clusterRangeTexture=createClusterTexture();
     this.clusterIndexTexture=createClusterTexture();
+    this.waterHeightTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
     this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
-    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<7 ||
-       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<7) {
-      throw new Error("WebGL2 requires at least seven fragment texture units for the invariant clustered-lighting layout.");
+    if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<8 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<8) {
+      throw new Error("WebGL2 requires at least eight fragment texture units for the invariant clustered-lighting and water-field layout.");
     }
     const createFallbackCube = color => {
       const texture=gl.createTexture();
@@ -764,6 +781,17 @@ export class WebGL2Backend {
     }
   }
 
+  uploadWaterHeightField(scene) {
+    const data=scene.waterSurfaceHeight;
+    if(data==null) return;
+    if(!(data instanceof Float32Array)||data.length!==256*256) {
+      throw new TypeError("scene.waterSurfaceHeight must be a 256x256 Float32Array.");
+    }
+    const gl=this.gl;
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,gl.FLOAT,data);
+  }
+
   updateClusteredLighting(scene,viewMatrix,projectionMatrix) {
     const gl=this.gl;
     const clustered=buildClusteredLightLists({
@@ -817,12 +845,15 @@ export class WebGL2Backend {
     const cameraViewMatrix=viewMatrix||scene.cameraViewMatrix||this.viewMatrixScratch;
     if(!viewMatrix&&!scene.cameraViewMatrix) mat4LookAt(cameraViewMatrix,cameraPosition,scene.cameraTarget||[0,0.85,0]);
     this.updateClusteredLighting(scene,cameraViewMatrix,projection);
+    this.uploadWaterHeightField(scene);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
     gl.uniform4i(this.uniforms.uClusterGrid,
       this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
       this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
@@ -980,6 +1011,7 @@ export class WebGL2Backend {
     if(this.clusterLightTexture) this.gl.deleteTexture(this.clusterLightTexture);
     if(this.clusterRangeTexture) this.gl.deleteTexture(this.clusterRangeTexture);
     if(this.clusterIndexTexture) this.gl.deleteTexture(this.clusterIndexTexture);
+    if(this.waterHeightTexture) this.gl.deleteTexture(this.waterHeightTexture);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
