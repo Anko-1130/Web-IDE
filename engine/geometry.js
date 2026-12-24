@@ -5,7 +5,11 @@ function packTriangles(faces) {
     const [normal, vertices] = face;
     for (const vertex of vertices) data.push(...vertex, ...normal);
   }
-  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list" };
+  let boundsRadiusSquared = 0;
+  for (let index = 0; index < data.length; index += 6) {
+    boundsRadiusSquared = Math.max(boundsRadiusSquared, data[index] ** 2 + data[index + 1] ** 2 + data[index + 2] ** 2);
+  }
+  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: Math.sqrt(boundsRadiusSquared) };
 }
 
 export function createCube() {
@@ -41,7 +45,7 @@ export function createSphere(segments = 48, rings = 32) {
       for (const p of [a, b, d, b, c, d]) data.push(...p, ...p);
     }
   }
-  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list" };
+  return { vertices: new Float32Array(data), count: data.length / 6, topology: "triangle-list", boundsRadius: 1 };
 }
 
 export function createPlane(size = 80) {
@@ -58,7 +62,7 @@ export function createGrid(size = 40, divisions = 40) {
     data.push(-half, 0.012, p, 0, 1, 0, half, 0.012, p, 0, 1, 0);
     data.push(p, 0.012, -half, 0, 1, 0, p, 0.012, half, 0, 1, 0);
   }
-  return { vertices: new Float32Array(data), count: data.length / 6, topology: "line-list" };
+  return { vertices: new Float32Array(data), count: data.length / 6, topology: "line-list", boundsRadius: Math.SQRT2 * size * 0.5 };
 }
 
 export function createPyramid() {
