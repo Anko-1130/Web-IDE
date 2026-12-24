@@ -45,10 +45,13 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/uEmissive/);
   assert.match(webgl,/uSurface/);
   assert.match(webgl,/uWeather/);
+  assert.match(webgl,/colorMaski\(1,false/);
+  assert.match(webgl,/colorMaski\(2,false/);
   assert.match(webgl,/puddleNoise/);
   assert.match(webgpu,/uniforms\.emissive/);
   assert.match(webgpu,/uniforms\.surfaceParams/);
   assert.match(webgpu,/uniforms\.weatherParams/);
+  assert.match(webgpu,/writeMask:transparent\?0:0xF/);
   assert.match(webgpu,/puddleNoise/);
   assert.match(renderer,/new RainSystem/);
   assert.match(renderer,/this\.rainSystem\.update/);
