@@ -203,7 +203,7 @@ export class EngineRenderer {
       this.stopLoop();
       return;
     }
-    const ratio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio) * this.renderScale;
+    const ratio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio) * (this.postSettings?.renderScale || 1);
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
     if (width === this.lastWidth && height === this.lastHeight) {
@@ -255,6 +255,10 @@ export class EngineRenderer {
     this.cameraPosition[1] = target[1] + Math.sin(pitch) * distance;
     this.cameraPosition[2] = target[2] + Math.cos(yaw) * horizontal;
     mat4LookAt(this.view, this.cameraPosition, target);
+    const forward = [target[0]-this.cameraPosition[0],target[1]-this.cameraPosition[1],target[2]-this.cameraPosition[2]];
+    const forwardLength = Math.hypot(forward[0],forward[1],forward[2]) || 1;
+    this.scene.cameraForward = [forward[0]/forwardLength,forward[1]/forwardLength,forward[2]/forwardLength];
+    this.scene.cameraTarget = [...target];
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const fov = Math.PI / 3.2;
     mat4Perspective(this.projection, fov, aspect, 0.08, 180);
@@ -372,7 +376,30 @@ export class EngineRenderer {
 
   loadTexture(id, url, priority = 0) {
     if (!this.textureManager) return Promise.reject(new Error("Texture streaming is not initialized."));
-    return this.textureManager.request(id, url, priority);
+    return this.textureManager.request(id, url, priority).then(resource => {
+      this.backend?.setMaterialTexture?.(id, resource);
+      return resource;
+    });
+  }
+
+  async loadEnvironmentHDRFile(file, options = {}) {
+    if (!this.backend) throw new Error("Renderer backend is not initialized.");
+    this.environmentController?.abort();
+    const controller = new AbortController();
+    this.environmentController = controller;
+    const { parseRadianceHDR, prefilterRadianceHDR } = await import("./hdr-environment.js");
+    const hdr = parseRadianceHDR(await file.arrayBuffer());
+    const ibl = await prefilterRadianceHDR(hdr, {
+      signal: controller.signal,
+      environmentSize: options.environmentSize || 128,
+      irradianceSize: options.irradianceSize || 16,
+      prefilterSize: options.prefilterSize || 64,
+      diffuseSamples: options.diffuseSamples || 48,
+      specularSamples: options.specularSamples || 48
+    });
+    if (controller.signal.aborted || !this.backend) return null;
+    await this.backend.setEnvironmentIBL?.(ibl);
+    return { hdr, ibl };
   }
 
   startLoop() {
