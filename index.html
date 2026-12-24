@@ -173,7 +173,10 @@ body[data-mode="split"] .environment-button { display: none; }
 #rendererStatus { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #rendererMetrics { margin-left:auto; white-space:nowrap; font:8px var(--mono); color:#a7b3ba; }
 .backend-toggle { max-width:150px; overflow:hidden; text-overflow:ellipsis; font:8px var(--mono); letter-spacing:.02em; }
+.hdr-import-button { font:8px var(--mono); letter-spacing:.04em; }
+.hdr-import-button:disabled { opacity:.45; cursor:wait; }
 @media (max-width: 767px) {
+  .hdr-import-button { padding-left:5px; padding-right:5px; }
   .engine-runtime-badge { top:64px; right:10px; font-size:7px; }
   .backend-toggle { max-width:112px; }
   #rendererMetrics { display:none; }
@@ -464,6 +467,8 @@ body[data-mode="split"] .environment-button { display: none; }
             <button class="tool-button compact" id="snapToggle" title="Toggle snapping"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
             <div class="scene-toolbar-spacer"></div>
             <button class="tool-select environment-button" id="environmentButton">Daylight <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Load a Radiance HDR environment map">HDR…</button>
+            <input id="hdrFileInput" type="file" accept=".hdr,.rgbe,image/vnd.radiance" hidden>
             <button class="tool-select backend-toggle" id="backendToggle" type="button" title="Switch rendering backend">AUTO / GPU</button>
             <button class="tool-button compact" title="Focus selection"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
           </div>
