@@ -218,6 +218,7 @@ uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
 uniform float uFocusDistance;
+uniform float uExposure;
 uniform mat4 uInverseProjectionMatrix;
 uniform mat4 uProjectionMatrix;
 out vec4 outColor;
@@ -329,7 +330,7 @@ void main() {
   float blurAmount=clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
   vec3 blurred=sampleColor(vUv+texel*vec2(2.0,0.0))+sampleColor(vUv-texel*vec2(2.0,0.0))+sampleColor(vUv+texel*vec2(0.0,2.0))+sampleColor(vUv-texel*vec2(0.0,2.0));
   color=mix(color,blurred*0.25,blurAmount);
-  color=aces(color*ao+bloom);
+  color=aces((color*ao+bloom)*max(uExposure,0.0001));
   outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
 }`;
 
@@ -364,7 +365,7 @@ export class WebGL2Backend {
     this.materialTextures = new Map();
     this.whiteTexture = null;
     this.environmentReady = false;
-    this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, focusDistance: 12, focusRange: 5.5 };
+    this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, exposure: 1.0, focusDistance: 12, focusRange: 5.5 };
     this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
     this.localLightOverflowReported = false;
   }
@@ -436,7 +437,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uResolution","uPostParams","uLensParams","uFocusDistance","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
@@ -801,6 +802,7 @@ export class WebGL2Backend {
     gl.uniform4f(this.postUniforms.uLensParams,0.08,180,
       this.postSettings.bloomRadius,this.postSettings.focusRange);
     gl.uniform1f(this.postUniforms.uFocusDistance,this.postSettings.focusDistance);
+    gl.uniform1f(this.postUniforms.uExposure,this.postSettings.exposure??1.0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
     gl.enable(gl.DEPTH_TEST);
