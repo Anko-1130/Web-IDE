@@ -33,7 +33,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/stepMode:"instance"/);
   assert.match(webgpu,/textureSampleCompare/);
   assert.match(webgpu,/blendStart=splits\.y-\(splits\.y-splits\.x\)\*0\.06/);
-  assert.match(webgl,/uCascadeSplits\.x\+\(uCascadeSplits\.y-uCascadeSplits\.x\)\*0\.94/);
+  assert.match(webgl,/float blendStart = uCascadeSplits\.x \+ \(uCascadeSplits\.y-uCascadeSplits\.x\)\*0\.94/);
   assert.match(webgpu,/magFilter:"nearest",minFilter:"nearest",compare:"less-equal"/);
   assert.match(webgpu,/retireTexture\(texture\)/);
   assert.match(webgpu,/retireResource\(resource\)/);
