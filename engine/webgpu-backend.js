@@ -217,14 +217,14 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   var n=normalize(input.worldNormal);
   let metallic=clamp(uniforms.material.x,0.0,1.0);
   let baseRoughness=clamp(uniforms.material.y,0.045,1.0);
-  let groundMask=smoothstep(0.88,0.995,abs(n.y));
+  let groundMask=smoothstep(0.88,0.995,max(n.y,0.0));
   let puddleField=puddleNoise(input.worldPosition.xz*0.22);
   let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
   let waterFilm=clamp(wetness*(0.42+0.58*puddleMask),0.0,1.0);
   let filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));
-  let roughness=mix(baseRoughness,filmRoughness,waterFilm);
+  let roughness=filmRoughness;
   // Three traveling wave fields with distinct directions and wavelengths.
   // Analytic derivatives perturb the normal without finite-difference texture reads.
   let ripplePosition=input.worldPosition.xz;
@@ -266,7 +266,7 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
     localDirect+=evaluatePbrDirect(n,v,localL,baseColor.rgb,metallic,roughness,colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor);
   }
   let diffuseEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(n.y*0.5+0.5,0.0,1.0));
-  var ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);
+  var ambient=baseColor.rgb*diffuseEnvironment*0.34;
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
   let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
@@ -283,7 +283,8 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   color=mix(color,uniforms.fogColor.rgb,clamp(fog,0.0,0.86));
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
-  output.normalData=vec4<f32>(encodeOctahedral(input.viewNormal),roughness,select(metallic,-1.0,baseColor.a<0.999));
+  let reflectionNormal=normalize((uniforms.viewMatrix*vec4<f32>(n,0.0)).xyz);
+  output.normalData=vec4<f32>(encodeOctahedral(reflectionNormal),roughness,select(metallic,-1.0,baseColor.a<0.999));
   output.reflection=vec4<f32>(specularEnvironment,1.0);
   return output;
 }
