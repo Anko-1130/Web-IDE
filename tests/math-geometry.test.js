@@ -8,7 +8,8 @@ import {
   mat4Orthographic,
   extractFrustumPlanes,
   sphereIntersectsFrustum,
-  mat4Model
+  mat4Model,
+  mat4NormalModel
 } from "../engine/math.js";
 import {
   createCube,
@@ -117,4 +118,16 @@ test("geometry bounds conservatively contain every generated vertex", () => {
       assert.ok(radius <= geometry.boundsRadius + 1e-4);
     }
   }
+});
+
+test("normal matrix remains perpendicular to transformed tangents under non-uniform scale", () => {
+  const angle = 0.73;
+  const scale = [2.4, 0.65, 1.3];
+  const model = mat4Model(new Float32Array(16), [0, 0, 0], angle, scale);
+  const normal = mat4NormalModel(new Float32Array(16), angle, scale);
+  const tangent = transformPoint(model, [1, 0, 0, 0]);
+  const transformedNormal = transformPoint(normal, [0, 0, 1, 0]);
+  const dot = tangent[0] * transformedNormal[0] +
+    tangent[1] * transformedNormal[1] + tangent[2] * transformedNormal[2];
+  assert.ok(Math.abs(dot) < 1e-5);
 });
