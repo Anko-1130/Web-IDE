@@ -78,8 +78,41 @@ A feature is not graphically superior merely because it exists or runs faster. T
 - Do not count FPS, GPU milliseconds, memory, upscaling, lower resolution, denoising aggressiveness or dynamic quality reduction as a graphics-quality win.
 - A claim that this engine visually exceeds UE5 requires same-condition output captures and a documented comparison. Repository unit tests and shader-contract tests verify implementation correctness, not final perceptual superiority.
 
-## 4. Implemented foundation in this increment
+## 4. Current implementation state (branch head: CI-verified follow-up)
 
-The clustered-light builder adds deterministic logarithmic-Z lists, conservative near-plane handling and no per-cluster cap. Its tests verify retention beyond 16 lights, stable ordering, conservative coverage, invalid-input rejection and argument boundaries.
+### Integrated in both renderers
 
-**Not complete yet:** GPU consumption by the WebGPU and WebGL2 shaders, multiple-bounce GI, hierarchical SSR, planar captures, reflection probes, coupled fluid simulation and volumetric integration remain in progress until connected to both renderers and validated.
+**Clustered direct lighting**
+- A deterministic logarithmic-Z CPU builder creates conservative projected cluster bounds and CSR offset/index lists.
+- No per-cluster light count is truncated. All valid intersecting point/spot lights remain in the list.
+- WebGPU consumes the lists from read-only storage buffers; WebGL2 consumes the same records from R32F/RG32UI/R32UI textures using integer texel fetches.
+- WebGPU storage and WebGL2 texture API limits are checked explicitly and fail closed rather than dropping lights.
+- This is clustered direct-light assignment, not a completed area-light/LTC or multi-bounce GI system.
+
+**Volumetric atmosphere**
+- Both WGSL and GLSL integrate a height-dependent participating medium along the view ray using 32 integration segments, Beer–Lambert transmittance and a Henyey–Greenstein phase function.
+- Directional in-scattering uses cascaded directional-shadow visibility; environment-top/bottom radiance contributes an ambient term.
+- Current implementation is single-scattering view-ray integration. It is not yet a temporally accumulated froxel volume and does not implement local density volumes, multiple scattering, point/spot volumetric shadow injection or dedicated light shafts.
+
+**Rain-driven water-surface response**
+- A deterministic periodic damped shallow-water field uses a fixed-step wave equation with an explicit CFL stability check.
+- Seeded stochastic rainfall impulses are injected into the field; the height gradient is sampled in both renderers and perturbs wet-surface shading normals.
+- WebGPU samples R32F with integer texture loads; WebGL2 samples the same R32F field with integer texel fetches.
+- This is a shallow-water surface approximation, not a coupled nonlinear fluid solver. It does not yet transport foam/runoff, deform mesh geometry, or create individual splash particles matched to each rendered raindrop.
+
+**Existing reflection base**
+- Depth-buffer SSR with hit refinement and confidence blending remains integrated with environment IBL fallback.
+- The current SSR path does not yet have a hierarchical Z traversal or temporal history.
+
+### Not yet implemented to the required quality bar
+- Multiple-bounce dynamic GI / a scene-wide radiance cache and reference path tracer.
+- Finite area-light integration (LTC or converged stochastic integration) and local-light shadowing.
+- Hi-Z SSR, temporal accumulation and robust disocclusion rejection.
+- Actual Planar Reflection capture passes and local Reflection Probe cubemaps with box/parallax correction.
+- Multi-scale optical water with depth-aware refraction/absorption, foam transport, splashes, droplets and geometric displacement.
+- Local volumetric media, temporally validated froxel history, multiple scattering and light shafts.
+
+### Automated validation status
+- Latest confirmed GitHub Actions run: **61 tests passed, 0 failed**.
+- Tests cover deterministic CPU algorithms, clustered light membership/overflow boundaries, backend resource and shader-source contracts, volumetric integration source contracts, shallow-water numerical stability and the shared water-texture path.
+- These tests do not establish runtime GPU shader compilation or perceptual superiority over UE5. No such superiority claim is made until same-condition captures are produced and compared against a converged reference.
