@@ -287,7 +287,7 @@ export class WebGPUBackend {
     });
     const shadowBindGroup = device.createBindGroup({
       layout: this.shadowBindGroupLayout,
-      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 256 } }]
+      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 320 } }]
     });
     resource = { vertexBuffer, uniformBuffer, bindGroup, shadowBindGroup, count: geometry.count, topology: geometry.topology };
     this.resources.set(geometry, resource);
