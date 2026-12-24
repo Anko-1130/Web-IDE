@@ -145,7 +145,7 @@ export class WebGL2Backend {
     return this;
   }
 
-  createShadowTargets(size = 1536) {
+  createShadowTargets(size = 1024) {
     const gl = this.gl;
     this.shadowSize = size;
     this.shadowTexture = gl.createTexture();
