@@ -3,6 +3,8 @@ import { buildClusteredLightLists } from "./clustered-lighting.js";
 import { WATER_FIELD_SIZE } from "./water-surface.js";
 
 const WGSL = `
+const WATER_FIELD_SIZE: u32 = 256u;
+const WATER_WORLD_SIZE: f32 = 64.0;
 struct SceneUniforms {
   viewProjection: mat4x4<f32>,
   viewMatrix: mat4x4<f32>,
@@ -311,7 +313,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
     normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
     normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
-  let waterUv=fract(input.worldPosition.xz/64.0+vec2<f32>(0.5));
+  let waterUv=fract(input.worldPosition.xz/WATER_WORLD_SIZE+vec2<f32>(0.5));
   let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(256.0,256.0)));
   let waterLeft=waterFieldAt(waterPixel+vec2<i32>(-1,0));
   let waterRight=waterFieldAt(waterPixel+vec2<i32>(1,0));
