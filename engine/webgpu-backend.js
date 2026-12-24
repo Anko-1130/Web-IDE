@@ -650,11 +650,12 @@ export class WebGPUBackend {
   }
 
   setMaterialTexture(id,resource) {
-    if(!id||!resource) return;
-    const previous=this.materialTextures.get(id);
-    if(previous&&previous!==resource) previous.dispose?.();
-    this.materialTextures.set(id,resource);
-    for(const batch of this.batchResources.values()) if(batch.materialId===id) this.rebuildBatchBindGroup(batch);
+    if(!id) return;
+    if(resource) this.materialTextures.set(id,resource);
+    else this.materialTextures.delete(id);
+    for(const batch of this.batchResources.values()) {
+      if(batch.materialId===id) this.rebuildBatchBindGroup(batch);
+    }
   }
 
   async uploadTexture(asset) {
