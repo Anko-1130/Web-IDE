@@ -219,6 +219,28 @@ export class WebGPUBackend {
     return this;
   }
 
+  setShadowResolution(size) {
+    if (!this.device || size === this.shadowSize) return;
+    if (this.shadowTexture) this.shadowTexture.destroy();
+    this.shadowSize = size;
+    this.shadowTexture = this.device.createTexture({
+      size: [this.shadowSize, this.shadowSize, 1],
+      format: "depth32float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.shadowView = this.shadowTexture.createView();
+    for (const resource of this.resources.values()) {
+      resource.bindGroup = this.device.createBindGroup({
+        layout: this.bindGroupLayout,
+        entries: [
+          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 256 } },
+          { binding: 1, resource: this.shadowView },
+          { binding: 2, resource: this.shadowSampler }
+        ]
+      });
+    }
+  }
+
   resize(width, height) {
     if (!this.device) return;
     this.canvas.width = Math.max(1, width);
