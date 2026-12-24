@@ -91,12 +91,16 @@ export function createPyramid() {
 
 /** Two-sided vertical quad used for rain streak instances. */
 export function createRainStreakGeometry() {
-  const front = [[-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0]];
-  const back = [...front].reverse();
   const data = [];
-  for (const [vertices, normal] of [[front,[0,0,1]],[back,[0,0,-1]]]) {
-    for (const position of vertices) {
-      data.push(...position,...normal,position[0]+0.5,position[1]+0.5);
+  const planes = [
+    { normal: [0,0,1], positions: [[-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0]] },
+    { normal: [0,0,-1], positions: [[-0.5,0.5,0],[0.5,0.5,0],[0.5,-0.5,0],[-0.5,0.5,0],[0.5,-0.5,0],[-0.5,-0.5,0]] },
+    { normal: [1,0,0], positions: [[0,-0.5,-0.5],[0,-0.5,0.5],[0,0.5,0.5],[0,-0.5,-0.5],[0,0.5,0.5],[0,0.5,-0.5]] },
+    { normal: [-1,0,0], positions: [[0,0.5,0.5],[0,-0.5,0.5],[0,-0.5,-0.5],[0,0.5,0.5],[0,-0.5,-0.5],[0,0.5,-0.5]] }
+  ];
+  for (const plane of planes) {
+    for (const position of plane.positions) {
+      data.push(...position,...plane.normal,position[0]+0.5,position[1]+0.5);
     }
   }
   return {
