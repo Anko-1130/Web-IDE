@@ -9,6 +9,10 @@ struct SceneUniforms {
   lightDirection: vec4<f32>,
   cameraPosition: vec4<f32>,
   lightViewProjection: mat4x4<f32>,
+  environmentTop: vec4<f32>,
+  environmentBottom: vec4<f32>,
+  fogColor: vec4<f32>,
+  environmentParams: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -102,10 +106,16 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
   let direct = (kd * uniforms.baseColor.rgb / 3.14159265 + specular) * ndl * 3.2 *
     shadowVisibility(input, n, l);
-  let hemi = mix(0.18, 0.42, n.y * 0.5 + 0.5);
-  let ambient = uniforms.baseColor.rgb * hemi * (1.0 - metallic * 0.45);
-  let mapped = aces(direct + ambient);
-  let color = pow(mapped, vec3<f32>(1.0 / 2.2));
+  let diffuseEnvironment = mix(uniforms.environmentBottom.rgb, uniforms.environmentTop.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+  let ambient = uniforms.baseColor.rgb * diffuseEnvironment * 0.34 * (1.0 - metallic);
+  let reflected = reflect(-v, n);
+  var specularEnvironment = mix(uniforms.environmentBottom.rgb, uniforms.environmentTop.rgb, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
+  let environmentFresnel = fresnelSchlick(ndv, f0);
+  specularEnvironment *= environmentFresnel * (1.0 - roughness * 0.84) * uniforms.environmentParams.y;
+  let mapped = aces(direct + ambient + specularEnvironment);
+  let fogAmount = 1.0 - exp(-length(uniforms.cameraPosition.xyz - input.worldPosition) * uniforms.environmentParams.x);
+  let fogged = mix(mapped, uniforms.fogColor.rgb, clamp(fogAmount, 0.0, 0.86));
+  let color = pow(fogged, vec3<f32>(1.0 / 2.2));
   return vec4<f32>(color, uniforms.baseColor.a);
 }
 `;
@@ -155,7 +165,7 @@ export class WebGPUBackend {
       entries: [{
         binding: 0,
         visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "uniform", minBindingSize: 256 }
+        buffer: { type: "uniform", minBindingSize: 320 }
       }]
     });
     this.bindGroupLayout = this.device.createBindGroupLayout({
@@ -233,7 +243,7 @@ export class WebGPUBackend {
       resource.bindGroup = this.device.createBindGroup({
         layout: this.bindGroupLayout,
         entries: [
-          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 256 } },
+          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 320 } },
           { binding: 1, resource: this.shadowView },
           { binding: 2, resource: this.shadowSampler }
         ]
@@ -264,7 +274,7 @@ export class WebGPUBackend {
     });
     device.queue.writeBuffer(vertexBuffer, 0, geometry.vertices);
     const uniformBuffer = device.createBuffer({
-      size: 256,
+      size: 512,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     const bindGroup = device.createBindGroup({
@@ -292,7 +302,7 @@ export class WebGPUBackend {
       const resource = this.getResource(object.geometry);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      const uniforms = new Float32Array(64);
+      const uniforms = new Float32Array(80);
       uniforms.set(viewProjection, 0);
       uniforms.set(model, 16);
       uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 32);
@@ -300,6 +310,10 @@ export class WebGPUBackend {
       uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 40);
       uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 44);
       uniforms.set(lightViewProjection, 48);
+      uniforms.set([scene.environmentTop[0], scene.environmentTop[1], scene.environmentTop[2], 0], 64);
+      uniforms.set([scene.environmentBottom[0], scene.environmentBottom[1], scene.environmentBottom[2], 0], 68);
+      uniforms.set([scene.fogColor[0], scene.fogColor[1], scene.fogColor[2], 0], 72);
+      uniforms.set([scene.fogDensity, scene.environmentIntensity, 0, 0], 76);
       this.device.queue.writeBuffer(resource.uniformBuffer, 0, uniforms);
     }
     const shadowPass = encoder.beginRenderPass({
