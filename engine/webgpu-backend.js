@@ -866,7 +866,6 @@ export class WebGPUBackend {
     if(resource&&resource.geometry!==geometry){
       this.retireResource(resource.uniformBuffer);
       this.retireResource(resource.instanceBuffer);
-      this.retireResource(resource.lightUniformBuffer);
       this.batchResources.delete(batch.key);
       resource=null;
     }
