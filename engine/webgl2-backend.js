@@ -45,7 +45,7 @@ const FRAGMENT_SHADER = [
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
 "float shadowVisibility(vec3 n, vec3 l) {",
 "  vec3 projected = vLightPosition.xyz / vLightPosition.w * 0.5 + 0.5;",
-"  if (projected.x < 0.0 || projected.x > 1.0 || projected.y < 0.0 || projected.y > 1.0 || projected.z > 1.0) return 1.0;",
+"  if (projected.x < 0.0 || projected.x > 1.0 || projected.y < 0.0 || projected.y > 1.0 || projected.z < 0.0 || projected.z > 1.0) return 1.0;",
 "  float bias = max(0.0015 * (1.0 - dot(n,l)), 0.00035);",
 "  float visibility = 0.0;",
 "  for (int x=-1; x<=1; x++) for (int y=-1; y<=1; y++) {",
