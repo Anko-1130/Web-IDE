@@ -161,7 +161,7 @@ body[data-mode="split"] .environment-button { display: none; }
 .tool-select svg { width: 12px; height: 12px; color: var(--muted); }
 .tool-button.compact { width: 27px; }
 .scene-toolbar-spacer { flex: 1; }
-.viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #6a7d82; isolation: isolate; touch-action: pan-y; }
+.viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: linear-gradient(180deg,#63869a 0%,#a8c2c6 48%,#536f70 100%); isolation: isolate; touch-action: pan-y; }
 .environment-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .engine-canvas { position:absolute; inset:0; z-index:1; display:block; width:100%; height:100%; cursor:grab; outline:0; }
 .engine-canvas:active { cursor:grabbing; }
@@ -358,8 +358,8 @@ body[data-mode="split"] .environment-button { display: none; }
             <option>Auto</option><option>Mobile</option><option>Balanced</option><option selected>High</option><option>Ultra</option>
           </select>
         </label>
-        <div class="metrics desktop-only" aria-label="Performance metrics">
-          <span><b>FPS</b> 60</span><span><b>DRAW</b> 124</span><span><b>MEM</b> 486 MB</span>
+        <div class="metrics desktop-only" aria-label="Live renderer metrics">
+          <span><b>FPS</b> <span id="headerFps">--</span></span><span><b>DRAW</b> <span id="headerDrawCalls">--</span></span><span><b>MEM</b> <span id="headerMemory">—</span></span>
         </div>
         <span class="topbar-divider desktop-only"></span>
         <button class="icon-button desktop-only" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
