@@ -146,7 +146,7 @@ fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
 @fragment
 fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
   var baseColor=uniforms.baseColor;
-  if(uniforms.material.w>0.5){baseColor.rgb*=textureSample(baseColorMap,baseColorSampler,input.uv).rgb;}
+  if(uniforms.material.w>0.5){let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);baseColor.rgb*=mapSample.rgb;baseColor.a*=mapSample.a;}
   if(uniforms.material.z>0.5){return vec4<f32>(baseColor.rgb,baseColor.a);}
   let n=normalize(input.worldNormal);
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
