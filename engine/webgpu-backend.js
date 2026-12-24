@@ -140,7 +140,7 @@ export class WebGPUBackend {
     this.format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device: this.device, format: this.format, alphaMode: "premultiplied" });
 
-    this.shadowSize = 1536;
+    this.shadowSize = 1024;
     this.shadowTexture = this.device.createTexture({
       size: [this.shadowSize, this.shadowSize, 1],
       format: "depth32float",
