@@ -33,6 +33,8 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/stepMode:"instance"/);
   assert.match(webgpu,/textureSampleCompare/);
   assert.match(webgpu,/evaluatePbrDirect/);
+  assert.match(webgpu,/alphaSquared=alpha\*alpha/);
+  assert.match(webgl,/alphaSquared=alpha\*alpha/);
   assert.match(webgpu,/LightUniforms/);
   assert.match(webgpu,/traceSSR/);
   assert.match(webgpu,/sceneNormalView/);
@@ -41,7 +43,11 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/sceneReflectionTexture/);
   assert.match(renderer,/this\.projection, this\.inverseProjection, this\.view/);
   assert.match(webgpu,/setBindGroup\(1,this\.emptyBindGroup\)/);
-  assert.match(webgpu,/setBindGroup\(2,this\.lightBindGroup\)/);
+  assert.match(webgpu,/setBindGroup\(2,resource\.lightBindGroup\)/);
+  assert.match(webgpu,/writeBatchLights\(resource,scene,batch\)/);
+  assert.match(webgl,/selectLocalLights\(scene\.lights,batch\.objects/);
+  assert.match(webgpu,/fresnelSchlickRoughness/);
+  assert.match(webgl,/fresnelSchlickRoughness/);
   assert.match(webgl,/uEmissive/);
   assert.match(webgl,/uSurface/);
   assert.match(webgl,/uWeather/);
