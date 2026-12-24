@@ -7,6 +7,7 @@ import { RenderBatcher } from "../engine/batching.js";
 import { floatToHalf } from "../engine/half-float.js";
 import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/post-processing.js";
 import { TextureStreamManager } from "../engine/texture-streaming.js";
+import { WebGPUBackend } from "../engine/webgpu-backend.js";
 import { createDefaultScene } from "../engine/scene.js";
 
 function makeHdr(width, height, pixels, rle = false) {
@@ -130,6 +131,20 @@ test("rendering settings remain visually invariant regardless of device profile 
   assert.ok(baseline.dofIntensity>0);
   assert.ok(estimateRenderTargetBytes(1920,1080,{hdr:true,bloom:true})>
     estimateRenderTargetBytes(1920,1080,{hdr:false,bloom:false}));
+});
+
+test("WebGPU resource retirement waits for submitted queue work", async () => {
+  let complete;
+  let destroyed = false;
+  const queueDone = new Promise(resolve => { complete = resolve; });
+  const backend = Object.create(WebGPUBackend.prototype);
+  backend.device = { queue: { onSubmittedWorkDone: () => queueDone } };
+  backend.retireResource({ destroy() { destroyed = true; } });
+  assert.equal(destroyed, false, "resource must remain alive while queue work is pending");
+  complete();
+  await queueDone;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(destroyed, true, "resource is destroyed after queue completion");
 });
 
 test("texture streaming enforces a resident memory budget and detaches evicted GPU assets", async () => {
