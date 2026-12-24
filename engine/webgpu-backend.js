@@ -18,6 +18,9 @@ struct SceneUniforms {
   environmentBottom: vec4<f32>,
   fogColor: vec4<f32>,
   environmentParams: vec4<f32>,
+  emissive: vec4<f32>,
+  surfaceParams: vec4<f32>,
+  weatherParams: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 struct LightUniforms { meta: vec4<f32>, data: array<vec4<f32>,64> };
@@ -117,6 +120,24 @@ fn encodeOctahedral(value:vec3<f32>)->vec2<f32>{
   if(n.z<0.0){p=(vec2<f32>(1.0)-abs(p.yx))*sign(p.xy);}
   return p*0.5+vec2<f32>(0.5);
 }
+fn hash21(p0:vec2<f32>)->f32{
+  var p=fract(p0*vec2<f32>(123.34,456.21));
+  p+=dot(p,p+45.32);
+  return fract(p.x*p.y);
+}
+fn valueNoise(p:vec2<f32>)->f32{
+  let i=floor(p);
+  var f=fract(p);
+  f=f*f*(vec2<f32>(3.0)-2.0*f);
+  return mix(mix(hash21(i),hash21(i+vec2<f32>(1.0,0.0)),f.x),mix(hash21(i+vec2<f32>(0.0,1.0)),hash21(i+vec2<f32>(1.0,1.0)),f.x),f.y);
+}
+fn puddleNoise(p0:vec2<f32>)->f32{
+  var p=p0;
+  var value=0.0;
+  var weight=0.5;
+  for(var i=0;i<4;i=i+1){value+=valueNoise(p)*weight;p=p*2.03+vec2<f32>(17.1,9.2);weight*=0.5;}
+  return value;
+}
 fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,metallic:f32,roughness:f32,radiance:vec3<f32>)->vec3<f32>{
   let ndl=max(dot(n,l),0.0);
   if(ndl<=0.0){return vec3<f32>(0.0);}
@@ -188,11 +209,22 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
     unlit.reflection=vec4<f32>(0.0);
     return unlit;
   }
-  let n=normalize(input.worldNormal);
+  var n=normalize(input.worldNormal);
+  let metallic=clamp(uniforms.material.x,0.0,1.0);
+  let baseRoughness=clamp(uniforms.material.y,0.045,1.0);
+  let groundMask=smoothstep(0.88,0.995,abs(n.y));
+  let puddleField=puddleNoise(input.worldPosition.xz*0.22);
+  let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*uniforms.weatherParams.y;
+  let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.y+puddleMask,0.0,1.0);
+  baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
+  let roughness=mix(baseRoughness,max(0.045,baseRoughness*0.24),wetness);
+  let rippleCell=fract(input.worldPosition.xz*0.15)-vec2<f32>(0.5);
+  let rippleRadius=length(rippleCell);
+  let rippleWave=cos(rippleRadius*42.0-uniforms.weatherParams.x*3.7);
+  let rippleAmount=puddleMask*uniforms.surfaceParams.z*0.035*rippleWave;
+  n=normalize(n+vec3<f32>(rippleCell.x*rippleAmount,0.0,rippleCell.y*rippleAmount));
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
-  let metallic=clamp(uniforms.material.x,0.0,1.0);
-  let roughness=clamp(uniforms.material.y,0.045,1.0);
   let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
   var localDirect=vec3<f32>(0.0);
   for(var lightIndex:i32=0;lightIndex<16;lightIndex=lightIndex+1){
@@ -227,7 +259,7 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*(1.0-metallic);
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
-  var color=direct+localDirect+ambient+specularEnvironment;
+  var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
   let fog=1.0-exp(-length(uniforms.cameraPosition.xyz-input.worldPosition)*uniforms.environmentParams.x);
   color=mix(color,uniforms.fogColor.rgb,clamp(fog,0.0,0.86));
   var output:SceneOutput;
@@ -583,7 +615,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:480}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:528}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -771,7 +803,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:480}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:528}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -794,14 +826,14 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:512,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:528,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
-      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(120)};
+      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(132)};
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
     }
@@ -835,6 +867,11 @@ export class WebGPUBackend {
     data.set([scene.environmentBottom[0],scene.environmentBottom[1],scene.environmentBottom[2],0],108);
     data.set([scene.fogColor[0],scene.fogColor[1],scene.fogColor[2],0],112);
     data.set([scene.fogDensity,scene.environmentIntensity,this.environmentReady,this.prefilterMaxMip],116);
+    const emissive=material.emissiveColor||[0,0,0];
+    data.set([emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0],120);
+    data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,0],124);
+    const weather=scene.weather||{};
+    data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.windX||0,weather.windZ||0],128);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
