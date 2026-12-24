@@ -40,6 +40,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/sceneNormalView/);
   assert.match(webgl,/traceSSR/);
   assert.match(webgl,/uClusterLightData/);
+  assert.match(webgl,/gl\.useProgram\(program\);[\s\S]*?gl\.uniform1i\(this\.uniforms\.uClusterLightData,4\)/);
   assert.match(webgl,/sceneReflectionTexture/);
   assert.match(renderer,/this\.projection, this\.inverseProjection, this\.view/);
   assert.match(webgpu,/setBindGroup\(1,this\.emptyBindGroup\)/);
