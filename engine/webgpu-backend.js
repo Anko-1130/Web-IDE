@@ -278,6 +278,8 @@ export class WebGPUBackend {
     this.drawCalls = 0;
     this.geometryResources = new Map();
     this.batchResources = new Map();
+    this.usedGeometryResources = new Set();
+    this.usedBatchResources = new Set();
     this.device = null;
     this.context = null;
     this.format = null;
@@ -562,6 +564,7 @@ export class WebGPUBackend {
   }
 
   getGeometryResource(geometry) {
+    this.usedGeometryResources.add(geometry);
     let resource=this.geometryResources.get(geometry);
     if(resource) return resource;
     const buffer=this.device.createBuffer({
@@ -592,6 +595,7 @@ export class WebGPUBackend {
   }
 
   getBatchResource(batch) {
+    this.usedBatchResources.add(batch.key);
     let resource=this.batchResources.get(batch.key);
     const geometry=batch.geometry;
     if(resource&&resource.geometry!==geometry){
@@ -608,7 +612,7 @@ export class WebGPUBackend {
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
-      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId};
+      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(104)};
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
     }
@@ -624,7 +628,7 @@ export class WebGPUBackend {
   }
 
   writeBatchUniform(resource,scene,viewProjection,cameraPosition,cascades,material) {
-    const data=new Float32Array(104);
+    const data=resource.uniformScratch;
     data.set(viewProjection,0);
     const color=material.color||[1,1,1];
     data.set([color[0],color[1],color[2],material.opacity??1],16);
@@ -699,6 +703,8 @@ export class WebGPUBackend {
   render(scene,viewProjection,cameraPosition,timeSeconds,cascades,visibleObjects=scene.objects,batches=null,postSettings=null) {
     if(!this.device||!this.context||!this.depthTexture) return;
     this.drawCalls=0;
+    this.usedGeometryResources.clear();
+    this.usedBatchResources.clear();
     if(postSettings) this.postSettings=postSettings;
     const colorBatches=batches?.colorBatches||[];
     const shadowBatches=batches?.shadowBatches||[];
@@ -783,6 +789,19 @@ export class WebGPUBackend {
     finalPass.draw(3);
     finalPass.end();
     this.device.queue.submit([encoder.finish()]);
+    for(const [key,resource] of this.batchResources) {
+      if(!this.usedBatchResources.has(key)) {
+        resource.uniformBuffer.destroy();
+        resource.instanceBuffer.destroy();
+        this.batchResources.delete(key);
+      }
+    }
+    for(const [geometry,resource] of this.geometryResources) {
+      if(!this.usedGeometryResources.has(geometry)) {
+        resource.buffer.destroy();
+        this.geometryResources.delete(geometry);
+      }
+    }
   }
 
   dispose() {
