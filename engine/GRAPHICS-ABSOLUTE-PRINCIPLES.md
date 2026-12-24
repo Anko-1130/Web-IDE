@@ -53,6 +53,148 @@ The HDR pipeline must provide controllable exposure, a documented filmic tone ma
 
 The material system must support layered PBR, base-color/normal/metallic-roughness/emissive/occlusion channels, clear coat, anisotropy, transmission/refraction, thin-film effects, subsurface scattering, parallax/height techniques, decals, and procedural/detail materials. Material definitions must be backend-neutral; GLSL ES 3.00 and WGSL implementations must match semantics.
 
+
+## Complete mandatory graphics feature inventory (canonical; no omissions)
+
+Every feature name below is a **required engine capability**, not a suggestion or optional stretch goal. The list is the acceptance-scope inventory for future design, implementation, testing, optimization, and renderer PR reviews. A feature is not complete merely because its name exists here: completion requires a working implementation on both backends where applicable, parity validation, documented limitations, and visual/performance evidence.
+
+The same feature may appear in more than one domain because it must satisfy each system's integration requirements. Cross-system features (for example Volumetric Lighting, Light Shafts, and Cascaded Shadow Maps) must be implemented coherently rather than as isolated effects.
+
+### A — Lighting
+
+- **PBR Lighting** — natural light interaction based on the object's physical material.
+- **HDR Lighting** — high-intensity neon and light-source representation without clipping the lighting calculation prematurely.
+- **Image-Based Lighting (IBL)** — environment-driven diffuse and specular illumination.
+- **GGX Specular** — high-quality specular response for metal, paint, glass, and other surfaces.
+- **Multiple Light Sources** — simultaneous illumination from dense groups of neon signs, lamps, and other emitters.
+- **Area Lights** — illumination from finite-size signs and lighting fixtures.
+- **Emissive Materials** — materials that emit light, including signs, windows, and vehicle lamps.
+- **Light Attenuation** — physically motivated distance falloff.
+- **Light Culling** — efficient selection/binning of relevant lights for each rendered region.
+- **Cascaded Shadow Maps** — high-quality directional-light shadows across near and distant view ranges.
+- **Volumetric Lighting** — visible light transport through fog, haze, and rain.
+- **Light Shafts** — directional extensions and scattering around strong light sources.
+- **Indirect Lighting** — neon and other illumination contributing to surrounding buildings, surfaces, and roads.
+
+### B — Reflections
+
+- **Screen Space Reflections (SSR)** — reflection of visible scene objects and light on surfaces such as roads.
+- **Planar Reflections** — high-quality reflections for authored planes and water surfaces.
+- **Reflection Probes** — local and global capture-based environmental reflections.
+- **Roughness-based Reflections** — reflection response that changes with surface roughness.
+- **Metallic Reflections** — physically credible reflections on vehicle bodies and other metallic surfaces.
+- **Fresnel Effect** — view-angle-dependent reflectance.
+- **Reflection Blending** — stable integration of SSR, planar captures, probes, and environment IBL, including fallback and confidence handling.
+
+### C — Weather and water
+
+- **Dynamic Rain System**
+- **Rain Particle Simulation**
+- **GPU Particle System**
+- **Wet Surface Shading**
+- **Dynamic Puddles**
+- **Water Ripple Simulation**
+- **Raindrop Splash Effects**
+- **Water Droplet Materials**
+- **Rain Streak Rendering**
+- **Wind-Driven Rain**
+- **Rain Accumulation**
+- **Surface Roughness Variation**
+- **Water Film Rendering**
+- **Vehicle Water Droplets**
+
+These features must interact: rain intensity and wind affect precipitation; accumulation changes wetness; wetness changes roughness and reflectance; impacts produce splashes and ripples; vehicles receive their own droplet/water response. They must not be implemented as disconnected decorative overlays.
+
+### D — Atmosphere
+
+- **Volumetric Fog**
+- **Height Fog**
+- **Local Fog Volumes**
+- **Atmospheric Scattering**
+- **Volumetric Lighting**
+- **Light Shafts**
+- **Distance Fog**
+- **Particle-based Mist**
+- **Smoke Simulation**
+- **Depth-based Atmospheric Perspective**
+
+Fog, mist, smoke, atmospheric perspective, and lighting must share consistent depth, density, scattering, and compositing semantics.
+
+### E — Post-processing and image formation
+
+- **HDR Rendering** — preserve a wide range of scene luminance through the HDR pipeline.
+- **ACES Tone Mapping** — filmic luminance and color transformation.
+- **Bloom** — controlled light spread around emissive neon and other bright sources.
+- **Fixed Exposure Control (no Auto Exposure)** — stable authored exposure that does not automatically adapt the scene's image brightness.
+- **Depth of Field** — depth-dependent optical defocus.
+- **Motion Blur** — motion-dependent image integration.
+- **Chromatic Aberration** — lens-related wavelength separation near image boundaries.
+- **Film Grain** — subtle cinematic image texture.
+- **Vignette** — controlled peripheral falloff.
+- **Color Grading** — coherent scene-wide color look.
+- **Lens Dirt** — optical response around intense light sources.
+
+All post effects must be ordered in a documented color-space pipeline. Fixed exposure is an image-formation rule, never a mechanism for device-specific quality adaptation.
+
+### F — Materials and shaders
+
+- **Metallic-Roughness PBR**
+- **Clear Coat**
+- **Anisotropic Shading**
+- **Transmission**
+- **Refraction**
+- **Thin Film Effects**
+- **Subsurface Scattering**
+- **Parallax Occlusion Mapping**
+- **Normal Mapping**
+- **Height Mapping**
+- **Detail Mapping**
+- **Decal System**
+- **Layered Materials**
+- **Procedural Materials**
+
+Material definitions must remain backend-neutral. WebGL2 GLSL ES 3.00 and WebGPU WGSL must preserve the same material semantics, parameter ranges, texture interpretation, energy behavior, and visual acceptance criteria.
+
+### G — Shadows and occlusion
+
+- **High-Resolution Shadow Mapping**
+- **Cascaded Shadow Maps**
+- **Percentage-Closer Filtering (PCF)**
+- **Percentage-Closer Soft Shadows (PCSS)**
+- **Contact Shadows**
+- **Screen Space Ambient Occlusion (SSAO)**
+- **Ground Truth Ambient Occlusion (GTAO)**
+- **Horizon-Based Ambient Occlusion (HBAO)**
+- **Screen Space Contact Occlusion**
+
+Shadowing and occlusion must be coherent across directional/local lighting, contact regions, fine geometry, and large environments. Multiple AO algorithms are required capabilities for the engine's rendering toolbox; they must not be stacked blindly if doing so double-counts occlusion or damages the image.
+
+### H — GPU and large-scene rendering
+
+- **GPU Instancing**
+- **Multi-Draw Indirect**
+- **Geometry Batching**
+- **Advanced Frustum Culling**
+- **Occlusion Culling**
+- **GPU-driven Rendering**
+- **Texture Arrays**
+- **Virtual Texturing**
+- **Bindless Resource Management (where supported, as an optimization)**
+- **Large World Coordinates**
+- **Streaming Asset Management**
+- **GPU Particle Rendering**
+
+The purpose of these systems is to make dense, detailed environments feasible without reducing authored geometry, texture detail, output resolution, shadow quality, or effect quality. API-specific implementations are acceptable where required by WebGPU/WebGL2 capabilities, but they must preserve the same authored quality contract. Unsupported native capabilities must be handled explicitly; do not silently replace them with a lower-quality visual path.
+
+## Inventory completion policy
+
+1. Every feature above remains in scope until its implementation and validation are complete. The inventory must not be shortened simply because an item is difficult, expensive, or backend-specific.
+2. Shared foundational systems must be designed before dependent effects are considered complete. Examples: emissive material output must integrate with HDR/Bloom and lighting; wetness must affect PBR roughness/reflections; fog must integrate with volumetric lighting and shafts; SSR must blend with probes and IBL.
+3. The same quality intent applies to WebGPU and WebGL2. Different GPU APIs may require different algorithms or data paths, but not different user-visible quality tiers.
+4. Performance work must target algorithmic complexity, light/geometry visibility, memory bandwidth, cache locality, batching, scheduling, and resource lifetimes. No automatic LOD, dynamic resolution scaling, device-class quality profile, or frame-rate-triggered quality reduction is permitted.
+5. Each feature must have a traceable status in implementation planning: **Not started**, **In progress**, **Implemented — not GPU-validated**, or **GPU-validated**. Never mark a feature complete from source-code presence or CPU-only tests alone.
+6. A future PR that implements any inventory item must link to this canonical section, identify affected dependencies, update its status evidence, and add tests for invalid input, resource lifetime, resize, context/device loss, and cross-backend behavior as applicable.
+
 ## Required review checklist for every renderer PR
 
 - [ ] A–F requirements remain intact; any unimplemented requirement is tracked explicitly rather than implied complete.
