@@ -30,63 +30,114 @@ function decodeRadianceHeader(bytes) {
   };
 }
 
-export function parseRadianceHDR(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const header = decodeRadianceHeader(bytes);
+const MAX_HDR_PIXELS = 8_388_608;
+
+function validateHDRDimensions(header) {
   const { width, height } = header;
-  if (!width || !height || width > 16384 || height > 16384) throw new Error("HDR dimensions are invalid or exceed safety limits.");
-  const rgbe = new Uint8Array(width * height * 4);
-  let cursor = header.cursor;
-  const scanline = new Uint8Array(width * 4);
-  for (let y = 0; y < height; y++) {
-    const rle = width >= 8 && width <= 32767 &&
-      bytes[cursor] === 2 && bytes[cursor + 1] === 2 &&
-      (bytes[cursor + 2] & 0x80) === 0 &&
-      ((bytes[cursor + 2] << 8) | bytes[cursor + 3]) === width;
-    if (rle) {
-      cursor += 4;
-      for (let channel = 0; channel < 4; channel++) {
-        let x = 0;
-        while (x < width) {
-          const count = bytes[cursor++];
-          if (count > 128) {
-            const run = count - 128;
-            const value = bytes[cursor++];
-            if (!run || x + run > width) throw new Error("Corrupt Radiance HDR RLE run.");
-            for (let i = 0; i < run; i++) scanline[(x + i) * 4 + channel] = value;
-            x += run;
-          } else {
-            const run = count;
-            if (!run || x + run > width) throw new Error("Corrupt Radiance HDR literal run.");
-            for (let i = 0; i < run; i++) scanline[(x + i) * 4 + channel] = bytes[cursor++];
-            x += run;
+  if (!width || !height || width > 16384 || height > 16384 || width * height > MAX_HDR_PIXELS) {
+    throw new Error("HDR dimensions exceed the safe decode budget (maximum 8.4 megapixels).");
+  }
+}
+
+function decodeRadianceScanline(bytes, header, y, cursor, scanline, rgbe) {
+  const width = header.width;
+  const rle = width >= 8 && width <= 32767 &&
+    cursor + 4 <= bytes.length &&
+    bytes[cursor] === 2 && bytes[cursor + 1] === 2 &&
+    (bytes[cursor + 2] & 0x80) === 0 &&
+    ((bytes[cursor + 2] << 8) | bytes[cursor + 3]) === width;
+  if (rle) {
+    cursor += 4;
+    for (let channel = 0; channel < 4; channel++) {
+      let x = 0;
+      while (x < width) {
+        if (cursor >= bytes.length) throw new Error("Radiance HDR RLE scanline is truncated.");
+        const count = bytes[cursor++];
+        if (count > 128) {
+          const run = count - 128;
+          if (cursor >= bytes.length) throw new Error("Radiance HDR RLE run is truncated.");
+          const value = bytes[cursor++];
+          if (!run || x + run > width) throw new Error("Corrupt Radiance HDR RLE run.");
+          for (let i = 0; i < run; i++) scanline[(x + i) * 4 + channel] = value;
+          x += run;
+        } else {
+          const run = count;
+          if (!run || x + run > width || cursor + run > bytes.length) {
+            throw new Error("Corrupt Radiance HDR literal run.");
           }
+          for (let i = 0; i < run; i++) scanline[(x + i) * 4 + channel] = bytes[cursor++];
+          x += run;
         }
       }
-    } else {
-      const required = width * 4;
-      if (cursor + required > bytes.length) throw new Error("Radiance HDR pixel data is truncated.");
-      scanline.set(bytes.subarray(cursor, cursor + required));
-      cursor += required;
     }
-    const destinationY = header.ySign === "-" ? y : height - 1 - y;
-    for (let x = 0; x < width; x++) {
-      const destinationX = header.xSign === "+" ? x : width - 1 - x;
-      const src = x * 4;
-      const dst = (destinationY * width + destinationX) * 4;
-      rgbe.set(scanline.subarray(src, src + 4), dst);
-    }
+  } else {
+    const required = width * 4;
+    if (cursor + required > bytes.length) throw new Error("Radiance HDR pixel data is truncated.");
+    scanline.set(bytes.subarray(cursor, cursor + required));
+    cursor += required;
   }
-  const data = new Float32Array(width * height * 3);
-  for (let index = 0, out = 0; index < rgbe.length; index += 4, out += 3) {
+
+  const destinationY = header.ySign === "-" ? y : header.height - 1 - y;
+  const rowOffset = destinationY * width * 4;
+  for (let x = 0; x < width; x++) {
+    const destinationX = header.xSign === "+" ? x : width - 1 - x;
+    const source = x * 4;
+    const destination = rowOffset + destinationX * 4;
+    rgbe[destination] = scanline[source];
+    rgbe[destination + 1] = scanline[source + 1];
+    rgbe[destination + 2] = scanline[source + 2];
+    rgbe[destination + 3] = scanline[source + 3];
+  }
+  return cursor;
+}
+
+function convertRGBEToFloat(header, rgbe) {
+  const data = new Float32Array(header.width * header.height * 3);
+  for (let index = 0, output = 0; index < rgbe.length; index += 4, output += 3) {
     const exponent = rgbe[index + 3];
     if (!exponent) continue;
     const scale = Math.pow(2, exponent - 136);
-    data[out] = rgbe[index] * scale;
-    data[out + 1] = rgbe[index + 1] * scale;
-    data[out + 2] = rgbe[index + 2] * scale;
+    data[output] = rgbe[index] * scale;
+    data[output + 1] = rgbe[index + 1] * scale;
+    data[output + 2] = rgbe[index + 2] * scale;
   }
-  return { width, height, data, encoding: "linear-rgb-float32", header: header.header };
+  return {
+    width: header.width,
+    height: header.height,
+    data,
+    encoding: "linear-rgb-float32",
+    header: header.header
+  };
+}
+
+export function parseRadianceHDR(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const header = decodeRadianceHeader(bytes);
+  validateHDRDimensions(header);
+  const rgbe = new Uint8Array(header.width * header.height * 4);
+  const scanline = new Uint8Array(header.width * 4);
+  let cursor = header.cursor;
+  for (let y = 0; y < header.height; y++) {
+    cursor = decodeRadianceScanline(bytes, header, y, cursor, scanline, rgbe);
+  }
+  return convertRGBEToFloat(header, rgbe);
+}
+
+export async function parseRadianceHDRAsync(buffer, options = {}) {
+  const bytes = new Uint8Array(buffer);
+  const header = decodeRadianceHeader(bytes);
+  validateHDRDimensions(header);
+  const rgbe = new Uint8Array(header.width * header.height * 4);
+  const scanline = new Uint8Array(header.width * 4);
+  const yieldRows = Math.max(1, options.yieldRows ?? 16);
+  let cursor = header.cursor;
+  for (let y = 0; y < header.height; y++) {
+    if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    cursor = decodeRadianceScanline(bytes, header, y, cursor, scanline, rgbe);
+    if ((y + 1) % yieldRows === 0) await yieldToBrowser();
+  }
+  if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  return convertRGBEToFloat(header, rgbe);
 }
 
 function directionForFace(face, u, v) {
@@ -249,6 +300,6 @@ export async function prefilterRadianceHDR(hdr, options = {}) {
 export async function loadRadianceHDR(url, options = {}) {
   const response = await fetch(url, { mode: "cors", credentials: "omit", signal: options.signal });
   if (!response.ok) throw new Error("HDR fetch failed (" + response.status + "): " + url);
-  const hdr = parseRadianceHDR(await response.arrayBuffer());
+  const hdr = await parseRadianceHDRAsync(await response.arrayBuffer(), { signal: options.signal });
   return { hdr, ibl: await prefilterRadianceHDR(hdr, options) };
 }
