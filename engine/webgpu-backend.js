@@ -1,402 +1,754 @@
-import { mat4Model, mat4NormalModel } from "./math.js";
+import { floatToHalf } from "./half-float.js";
 
 const WGSL = `
 struct SceneUniforms {
   viewProjection: mat4x4<f32>,
-  model: mat4x4<f32>,
-  normalMatrix: mat4x4<f32>,
   baseColor: vec4<f32>,
   material: vec4<f32>,
   lightDirection: vec4<f32>,
   cameraPosition: vec4<f32>,
-  lightViewProjection: mat4x4<f32>,
+  lightViewProjection0: mat4x4<f32>,
+  lightViewProjection1: mat4x4<f32>,
+  lightViewProjection2: mat4x4<f32>,
+  cascadeSplits: vec4<f32>,
+  cameraForward: vec4<f32>,
   environmentTop: vec4<f32>,
   environmentBottom: vec4<f32>,
   fogColor: vec4<f32>,
   environmentParams: vec4<f32>,
 };
-
+struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
-@group(0) @binding(1) var shadowTexture: texture_depth_2d;
+@group(0) @binding(1) var shadowTexture: texture_depth_2d_array;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
+@group(0) @binding(3) var irradianceMap: texture_cube<f32>;
+@group(0) @binding(4) var environmentSampler: sampler;
+@group(0) @binding(5) var prefilteredMap: texture_cube<f32>;
+@group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
+  @location(2) model0: vec4<f32>,
+  @location(3) model1: vec4<f32>,
+  @location(4) model2: vec4<f32>,
+  @location(5) model3: vec4<f32>,
+  @location(6) normal0: vec4<f32>,
+  @location(7) normal1: vec4<f32>,
+  @location(8) normal2: vec4<f32>,
+  @location(9) normal3: vec4<f32>,
 };
-
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) worldPosition: vec3<f32>,
   @location(1) worldNormal: vec3<f32>,
-  @location(2) lightPosition: vec4<f32>,
+  @location(2) lightPosition0: vec4<f32>,
+  @location(3) lightPosition1: vec4<f32>,
+  @location(4) lightPosition2: vec4<f32>,
+  @location(5) viewDepth: f32,
 };
+
+fn modelMatrix(input: VertexInput) -> mat4x4<f32> {
+  return mat4x4<f32>(input.model0,input.model1,input.model2,input.model3);
+}
+fn normalMatrix(input: VertexInput) -> mat4x4<f32> {
+  return mat4x4<f32>(input.normal0,input.normal1,input.normal2,input.normal3);
+}
 
 @vertex
 fn vertexMain(input: VertexInput) -> VertexOutput {
   var output: VertexOutput;
-  let world = uniforms.model * vec4<f32>(input.position, 1.0);
-  let cameraClip = uniforms.viewProjection * world;
-  output.position = vec4<f32>(cameraClip.xy, (cameraClip.z + cameraClip.w) * 0.5, cameraClip.w);
+  let model = modelMatrix(input);
+  let world = model * vec4<f32>(input.position,1.0);
+  output.position = uniforms.viewProjection * world;
   output.worldPosition = world.xyz;
-  output.worldNormal = normalize((uniforms.normalMatrix * vec4<f32>(input.normal, 0.0)).xyz);
-  let lightClip = uniforms.lightViewProjection * world;
-  output.lightPosition = vec4<f32>(lightClip.xy, (lightClip.z + lightClip.w) * 0.5, lightClip.w);
+  output.worldNormal = normalize((normalMatrix(input) * vec4<f32>(input.normal,0.0)).xyz);
+  output.lightPosition0 = uniforms.lightViewProjection0 * world;
+  output.lightPosition1 = uniforms.lightViewProjection1 * world;
+  output.lightPosition2 = uniforms.lightViewProjection2 * world;
+  output.viewDepth = dot(world.xyz-uniforms.cameraPosition.xyz,uniforms.cameraForward.xyz);
   return output;
 }
 
-fn fresnelSchlick(cosine: f32, f0: vec3<f32>) -> vec3<f32> {
-  return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
-}
-fn distributionGGX(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {
-  let a = roughness * roughness;
-  let a2 = a * a;
-  let ndh = max(dot(n, h), 0.0);
-  let d = ndh * ndh * (a2 - 1.0) + 1.0;
-  return a2 / max(3.14159265 * d * d, 0.0001);
-}
-fn geometrySchlickGGX(ndv: f32, roughness: f32) -> f32 {
-  let r = roughness + 1.0;
-  let k = (r * r) / 8.0;
-  return ndv / max(ndv * (1.0 - k) + k, 0.0001);
-}
-fn geometrySmith(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {
-  return geometrySchlickGGX(max(dot(n, v), 0.0), roughness) *
-         geometrySchlickGGX(max(dot(n, l), 0.0), roughness);
-}
-fn aces(x: vec3<f32>) -> vec3<f32> {
-  let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+@vertex
+fn shadowVertexMain(input: VertexInput) -> @builtin(position) vec4<f32> {
+  return shadowUniforms.lightViewProjection * modelMatrix(input) * vec4<f32>(input.position,1.0);
 }
 
-fn shadowVisibility(input: VertexOutput, n: vec3<f32>, l: vec3<f32>) -> f32 {
-  let ndc = input.lightPosition.xyz / input.lightPosition.w;
-  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  let depth = ndc.z;
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || depth > 1.0) { return 1.0; }
-  let texel = 1.0 / vec2<f32>(textureDimensions(shadowTexture));
-  let bias = max(0.0015 * (1.0 - dot(n, l)), 0.00035);
-  var visibility = 0.0;
-  for (var y: i32 = -1; y <= 1; y = y + 1) {
-    for (var x: i32 = -1; x <= 1; x = x + 1) {
-      let offset = vec2<f32>(f32(x), f32(y)) * texel;
-      visibility += textureSampleCompare(shadowTexture, shadowSampler, uv + offset, depth - bias);
+fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
+  return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
+}
+fn distributionGGX(n:vec3<f32>,h:vec3<f32>,roughness:f32)->f32 {
+  let a=roughness*roughness;
+  let a2=a*a;
+  let ndh=max(dot(n,h),0.0);
+  let d=ndh*ndh*(a2-1.0)+1.0;
+  return a2/max(3.14159265*d*d,0.0001);
+}
+fn geometrySchlickGGX(ndv:f32,roughness:f32)->f32 {
+  let r=roughness+1.0;
+  let k=(r*r)/8.0;
+  return ndv/max(ndv*(1.0-k)+k,0.0001);
+}
+fn geometrySmith(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,roughness:f32)->f32 {
+  return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness);
+}
+fn sampleCascade(lightPosition:vec4<f32>,layer:i32,n:vec3<f32>,l:vec3<f32>)->f32 {
+  let ndc=lightPosition.xyz/lightPosition.w;
+  let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+  let depth=ndc.z*0.5+0.5;
+  if(uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0||depth<0.0||depth>1.0){return 1.0;}
+  let dimensions=vec2<f32>(textureDimensions(shadowTexture));
+  let texel=1.0/dimensions;
+  let bias=max(0.0012*(1.0-dot(n,l)),0.00025);
+  var visibility=0.0;
+  for(var y:i32=-1;y<=1;y=y+1){
+    for(var x:i32=-1;x<=1;x=x+1){
+      let offset=vec2<f32>(f32(x),f32(y))*texel;
+      visibility+=textureSampleCompare(shadowTexture,shadowSampler,uv+offset,layer,depth-bias);
     }
   }
-  return visibility / 9.0;
+  return visibility/9.0;
+}
+fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
+  let splits=uniforms.cascadeSplits.xyz;
+  if(input.viewDepth<=splits.x){
+    return sampleCascade(input.lightPosition0,0,n,l);
+  }
+  if(input.viewDepth<=splits.y){
+    let current=sampleCascade(input.lightPosition1,1,n,l);
+    let blendStart=splits.y-(splits.y-splits.x)*0.06;
+    if(input.viewDepth>blendStart){
+      let previous=sampleCascade(input.lightPosition0,0,n,l);
+      return mix(previous,current,smoothstep(blendStart,splits.y,input.viewDepth));
+    }
+    return current;
+  }
+  if(input.viewDepth<=splits.z){
+    let current=sampleCascade(input.lightPosition2,2,n,l);
+    let blendStart=splits.z-(splits.z-splits.y)*0.06;
+    if(input.viewDepth>blendStart){
+      let previous=sampleCascade(input.lightPosition1,1,n,l);
+      return mix(previous,current,smoothstep(blendStart,splits.z,input.viewDepth));
+    }
+    return current;
+  }
+  return 1.0;
 }
 
 @fragment
-fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
-  if (uniforms.material.w > 0.5) {
-    return vec4<f32>(uniforms.baseColor.rgb, uniforms.baseColor.a);
+fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
+  if(uniforms.material.w>0.5){return vec4<f32>(uniforms.baseColor.rgb,uniforms.baseColor.a);}
+  let n=normalize(input.worldNormal);
+  let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
+  let l=normalize(-uniforms.lightDirection.xyz);
+  let h=normalize(v+l);
+  let metallic=clamp(uniforms.material.x,0.0,1.0);
+  let roughness=clamp(uniforms.material.y,0.045,1.0);
+  let ndl=max(dot(n,l),0.0);
+  let ndv=max(dot(n,v),0.001);
+  let f0=mix(vec3<f32>(0.04),uniforms.baseColor.rgb,metallic);
+  let f=fresnelSchlick(max(dot(h,v),0.0),f0);
+  let d=distributionGGX(n,h,roughness);
+  let g=geometrySmith(n,v,l,roughness);
+  let specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);
+  let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
+  let direct=(kd*uniforms.baseColor.rgb/3.14159265+specular)*ndl*3.2*shadowVisibility(input,n,l);
+  let diffuseEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(n.y*0.5+0.5,0.0,1.0));
+  var ambient=uniforms.baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);
+  let reflected=reflect(-v,n);
+  var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
+  let environmentFresnel=fresnelSchlick(ndv,f0);
+  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
+  if(uniforms.environmentParams.z>0.5){
+    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*uniforms.baseColor.rgb*(1.0-metallic);
+    specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
-  let n = normalize(input.worldNormal);
-  let v = normalize(uniforms.cameraPosition.xyz - input.worldPosition);
-  let l = normalize(-uniforms.lightDirection.xyz);
-  let h = normalize(v + l);
-  let metallic = clamp(uniforms.material.x, 0.0, 1.0);
-  let roughness = clamp(uniforms.material.y, 0.045, 1.0);
-  let ndl = max(dot(n, l), 0.0);
-  let ndv = max(dot(n, v), 0.001);
-  let f0 = mix(vec3<f32>(0.04), uniforms.baseColor.rgb, metallic);
-  let f = fresnelSchlick(max(dot(h, v), 0.0), f0);
-  let d = distributionGGX(n, h, roughness);
-  let g = geometrySmith(n, v, l, roughness);
-  let specular = (d * g * f) / max(4.0 * ndv * max(ndl, 0.001), 0.001);
-  let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
-  let direct = (kd * uniforms.baseColor.rgb / 3.14159265 + specular) * ndl * 3.2 *
-    shadowVisibility(input, n, l);
-  let diffuseEnvironment = mix(uniforms.environmentBottom.rgb, uniforms.environmentTop.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-  let ambient = uniforms.baseColor.rgb * diffuseEnvironment * 0.34 * (1.0 - metallic);
-  let reflected = reflect(-v, n);
-  var specularEnvironment = mix(uniforms.environmentBottom.rgb, uniforms.environmentTop.rgb, clamp(reflected.y * 0.5 + 0.5, 0.0, 1.0));
-  let environmentFresnel = fresnelSchlick(ndv, f0);
-  specularEnvironment *= environmentFresnel * (1.0 - roughness * 0.84) * uniforms.environmentParams.y;
-  let mapped = aces(direct + ambient + specularEnvironment);
-  let fogAmount = 1.0 - exp(-length(uniforms.cameraPosition.xyz - input.worldPosition) * uniforms.environmentParams.x);
-  let fogged = mix(mapped, uniforms.fogColor.rgb, clamp(fogAmount, 0.0, 0.86));
-  let color = pow(fogged, vec3<f32>(1.0 / 2.2));
-  return vec4<f32>(color, uniforms.baseColor.a);
+  var color=direct+ambient+specularEnvironment;
+  let fog=1.0-exp(-length(uniforms.cameraPosition.xyz-input.worldPosition)*uniforms.environmentParams.x);
+  color=mix(color,uniforms.fogColor.rgb,clamp(fog,0.0,0.86));
+  return vec4<f32>(color,uniforms.baseColor.a);
 }
 `;
+
+const POST_WGSL = `
+struct PostUniforms { params: vec4<f32>, lens: vec4<f32> };
+@group(0) @binding(0) var sceneTexture: texture_2d<f32>;
+@group(0) @binding(1) var depthTexture: texture_depth_2d;
+@group(0) @binding(2) var postSampler: sampler;
+@group(0) @binding(3) var<uniform> settings: PostUniforms;
+struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
+@vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
+  var out:FullscreenOutput;
+  var p=vec2<f32>(-1.0,-1.0);
+  if(index==1u){p=vec2<f32>(3.0,-1.0);}
+  if(index==2u){p=vec2<f32>(-1.0,3.0);}
+  out.position=vec4<f32>(p,0.0,1.0);
+  out.uv=p*0.5+vec2<f32>(0.5);
+  return out;
+}
+fn linearDepth(depth:f32)->f32{
+  let z=depth*2.0-1.0;
+  return (2.0*settings.lens.x*settings.lens.y)/(settings.lens.y+settings.lens.x-z*(settings.lens.y-settings.lens.x));
+}
+fn aces(x:vec3<f32>)->vec3<f32>{
+  return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),vec3<f32>(0.0),vec3<f32>(1.0));
+}
+@fragment fn fullscreenFragment(input:FullscreenOutput)->@location(0) vec4<f32>{
+  let dimensions=vec2<f32>(textureDimensions(sceneTexture));
+  let texel=1.0/dimensions;
+  var color=textureSample(sceneTexture,postSampler,input.uv).rgb;
+  let centerDepth=linearDepth(textureLoad(depthTexture,vec2<i32>(input.position.xy),0));
+  var occlusion=0.0;
+  let offsets=array<vec2<f32>,8>(
+    vec2<f32>(1.0,0.0),vec2<f32>(-1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,-1.0),
+    vec2<f32>(0.707,0.707),vec2<f32>(-0.707,0.707),vec2<f32>(0.707,-0.707),vec2<f32>(-0.707,-0.707)
+  );
+  for(var i:u32=0u;i<8u;i=i+1u){
+    let uv=clamp(input.uv+offsets[i]*texel*2.0,vec2<f32>(0.001),vec2<f32>(0.999));
+    let sampleDepth=linearDepth(textureLoad(depthTexture,vec2<i32>(uv*dimensions),0));
+    let delta=centerDepth-sampleDepth;
+    occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
+  }
+  let ao=1.0-(occlusion/8.0)*settings.params.x;
+  var bloom=vec3<f32>(0.0);
+  let bloomOffsets=array<vec2<f32>,8>(
+    vec2<f32>(1.0,0.0),vec2<f32>(-1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,-1.0),
+    vec2<f32>(1.0,1.0),vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,-1.0)
+  );
+  for(var i:u32=0u;i<8u;i=i+1u){
+    let sampleColor=textureSample(sceneTexture,postSampler,clamp(input.uv+bloomOffsets[i]*texel*settings.lens.z,vec2<f32>(0.001),vec2<f32>(0.999))).rgb;
+    let luminance=dot(sampleColor,vec3<f32>(0.2126,0.7152,0.0722));
+    bloom+=sampleColor*smoothstep(settings.params.w,settings.params.w+0.25,luminance);
+  }
+  bloom*=settings.params.y/8.0;
+  let focusDelta=abs(centerDepth-settings.lens.w);
+  let blurAmount=clamp(focusDelta/max(settings.params.z,0.001),0.0,1.0)*settings.params.z;
+  let blur=(
+    textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(2.0,0.0)).rgb+
+    textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(2.0,0.0)).rgb+
+    textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(0.0,2.0)).rgb+
+    textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(0.0,2.0)).rgb)*0.25;
+  color=mix(color,blur,blurAmount);
+  color=aces(color*ao+bloom);
+  color=pow(color,vec3<f32>(1.0/2.2));
+  return vec4<f32>(color,1.0);
+}
+`;
+
+const MIPMAP_WGSL = `
+@group(0) @binding(0) var sourceTexture:texture_2d<f32>;
+@group(0) @binding(1) var sourceSampler:sampler;
+struct Output{@builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>};
+@vertex fn vertexMain(@builtin(vertex_index) index:u32)->Output{
+ var out:Output;
+ var p=vec2<f32>(-1.0,-1.0);
+ if(index==1u){p=vec2<f32>(3.0,-1.0);}
+ if(index==2u){p=vec2<f32>(-1.0,3.0);}
+ out.position=vec4<f32>(p,0.0,1.0);
+ out.uv=p*0.5+vec2<f32>(0.5);
+ return out;
+}
+@fragment fn fragmentMain(input:Output)->@location(0) vec4<f32>{
+ return textureSampleLevel(sourceTexture,sourceSampler,input.uv,0.0);
+}
+`;
+
+function align(value, alignment) { return Math.ceil(value / alignment) * alignment; }
+
+function floatToHalfArray(values) {
+  const output = new Uint16Array(values.length);
+  for (let index = 0; index < values.length; index++) output[index] = floatToHalf(values[index]);
+  return output;
+}
 
 export class WebGPUBackend {
   constructor(canvas) {
     this.canvas = canvas;
     this.kind = "WebGPU";
     this.drawCalls = 0;
-    this.resources = new Map();
-    this.objectResources = new Map();
+    this.geometryResources = new Map();
+    this.batchResources = new Map();
     this.device = null;
     this.context = null;
     this.format = null;
     this.depthTexture = null;
-    this.depthSize = [0, 0];
+    this.sceneColorTexture = null;
+    this.shadowTexture = null;
+    this.shadowSize = 1024;
     this.pipelines = null;
-    this.bindGroupLayout = null;
+    this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
   }
 
   async initialize() {
     if (!navigator.gpu) throw new Error("WebGPU is not available in this browser.");
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No compatible WebGPU adapter was found.");
+    this.adapter = adapter;
     this.device = await adapter.requestDevice();
     this.device.lost.then(info => {
       this.lostReason = info.message || info.reason || "WebGPU device lost";
       window.dispatchEvent(new CustomEvent("engine-device-lost", { detail: this.lostReason }));
     });
-    const context = this.canvas.getContext("webgpu");
-    if (!context) throw new Error("Unable to create a WebGPU canvas context.");
-    this.context = context;
+    this.context = this.canvas.getContext("webgpu");
+    if (!this.context) throw new Error("Unable to create a WebGPU canvas context.");
     this.format = navigator.gpu.getPreferredCanvasFormat();
-    context.configure({ device: this.device, format: this.format, alphaMode: "premultiplied" });
+    this.context.configure({ device:this.device,format:this.format,alphaMode:"premultiplied" });
 
-    this.shadowSize = 1024;
-    this.shadowTexture = this.device.createTexture({
-      size: [this.shadowSize, this.shadowSize, 1],
-      format: "depth32float",
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
-    });
-    this.shadowView = this.shadowTexture.createView();
-    this.shadowSampler = this.device.createSampler({
-      addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge",
-      magFilter: "nearest", minFilter: "nearest", compare: "less-equal"
-    });
-    this.shadowBindGroupLayout = this.device.createBindGroupLayout({
-      entries: [{
-        binding: 0,
-        visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "uniform", minBindingSize: 384 }
-      }]
-    });
-    this.bindGroupLayout = this.device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 384 } },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d" } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } }
-      ]
-    });
-    const module = this.device.createShaderModule({ code: WGSL });
-    const compilationInfo = await module.getCompilationInfo();
-    const shaderErrors = compilationInfo.messages.filter(message => message.type === "error");
-    if (shaderErrors.length) {
-      throw new Error("WebGPU shader compilation failed: " + shaderErrors.map(message => message.message).join("\\n"));
-    }
-    this.device.pushErrorScope("validation");
-    const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
-    const shadowPipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.shadowBindGroupLayout] });
-    const makePipeline = topology => this.device.createRenderPipeline({
-      layout: pipelineLayout,
-      vertex: {
-        module, entryPoint: "vertexMain",
-        buffers: [{
-          arrayStride: 24,
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: "float32x3" },
-            { shaderLocation: 1, offset: 12, format: "float32x3" }
-          ]
-        }]
-      },
-      fragment: {
-        module, entryPoint: "fragmentMain",
-        targets: [{
-          format: this.format,
-          blend: {
-            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
-            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" }
-          }
-        }]
-      },
-      primitive: { topology, cullMode: topology === "triangle-list" ? "back" : "none" },
-      depthStencil: {
-        format: "depth24plus",
-        depthWriteEnabled: true,
-        depthCompare: "less-equal"
-      }
-    });
-    this.pipelines = {
-      "triangle-list": makePipeline("triangle-list"),
-      "line-list": makePipeline("line-list")
-    };
-    this.shadowPipeline = this.device.createRenderPipeline({
-      layout: shadowPipelineLayout,
-      vertex: {
-        module, entryPoint: "shadowVertexMain",
-        buffers: [{
-          arrayStride: 24,
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: "float32x3" },
-            { shaderLocation: 1, offset: 12, format: "float32x3" }
-          ]
-        }]
-      },
-      primitive: { topology: "triangle-list", cullMode: "back" },
-      depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" }
-    });
-    const pipelineError = await this.device.popErrorScope();
-    if (pipelineError) throw new Error("WebGPU pipeline validation failed: " + pipelineError.message);
+    this.createShadowTexture();
+    this.createFallbackEnvironment();
+    this.createLayoutsAndPipelines();
+    this.createMipmapPipeline();
+    this.createPostTargets();
     return this;
   }
 
-  setShadowResolution(size) {
-    if (!this.device || size === this.shadowSize) return;
+  createShadowTexture() {
     if (this.shadowTexture) this.shadowTexture.destroy();
-    this.shadowSize = size;
     this.shadowTexture = this.device.createTexture({
-      size: [this.shadowSize, this.shadowSize, 1],
-      format: "depth32float",
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+      size:{width:this.shadowSize,height:this.shadowSize,depthOrArrayLayers:3},
+      format:"depth32float",
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
-    this.shadowView = this.shadowTexture.createView();
-    for (const resource of this.objectResources.values()) {
-      resource.bindGroup = this.device.createBindGroup({
-        layout: this.bindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 384 } },
-          { binding: 1, resource: this.shadowView },
-          { binding: 2, resource: this.shadowSampler }
-        ]
-      });
-    }
+    this.shadowArrayView=this.shadowTexture.createView({dimension:"2d-array"});
+    this.shadowLayerViews=Array.from({length:3},(_,layer)=>this.shadowTexture.createView({
+      dimension:"2d",baseArrayLayer:layer,arrayLayerCount:1
+    }));
+    this.shadowSampler=this.device.createSampler({
+      addressModeU:"clamp-to-edge",addressModeV:"clamp-to-edge",
+      magFilter:"nearest",minFilter:"nearest",compare:"less-equal"
+    });
   }
 
-  resize(width, height) {
-    if (!this.device) return;
-    this.canvas.width = Math.max(1, width);
-    this.canvas.height = Math.max(1, height);
-    if (this.depthTexture) this.depthTexture.destroy();
-    this.depthTexture = this.device.createTexture({
-      size: [this.canvas.width, this.canvas.height, 1],
-      format: "depth24plus",
-      usage: GPUTextureUsage.RENDER_ATTACHMENT
+  createFallbackEnvironment() {
+    const data = new Uint16Array([0,0,0,floatToHalf(1)]);
+    const createCube = () => {
+      const texture=this.device.createTexture({
+        size:{width:1,height:1,depthOrArrayLayers:6},format:"rgba16float",mipLevelCount:1,
+        usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
+      });
+      for(let face=0;face<6;face++){
+        this.device.queue.writeTexture({texture,origin:{x:0,y:0,z:face}},data,{bytesPerRow:8,rowsPerImage:1},{width:1,height:1,depthOrArrayLayers:1});
+      }
+      return texture;
+    };
+    this.irradianceTexture=createCube();
+    this.prefilterTexture=createCube();
+    this.irradianceView=this.irradianceTexture.createView({dimension:"cube"});
+    this.prefilterView=this.prefilterTexture.createView({dimension:"cube"});
+    this.environmentSampler=this.device.createSampler({
+      addressModeU:"clamp-to-edge",addressModeV:"clamp-to-edge",addressModeW:"clamp-to-edge",
+      magFilter:"linear",minFilter:"linear",mipmapFilter:"linear"
     });
-    this.depthSize = [this.canvas.width, this.canvas.height];
+    this.environmentReady=0;
+    this.prefilterMaxMip=0;
   }
 
-  getResource(object) {
-    const geometry = object.geometry;
-    let geometryResource = this.resources.get(geometry);
-    if (!geometryResource) {
-      const vertexBuffer = this.device.createBuffer({
-        size: geometry.vertices.byteLength,
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
-      });
-      this.device.queue.writeBuffer(vertexBuffer, 0, geometry.vertices);
-      geometryResource = { vertexBuffer, count: geometry.count, topology: geometry.topology };
-      this.resources.set(geometry, geometryResource);
-    }
-
-    let resource = this.objectResources.get(object);
-    if (resource && resource.geometry !== geometry) {
-      resource.uniformBuffer.destroy();
-      this.objectResources.delete(object);
-      resource = null;
-    }
-    if (resource) return resource;
-
-    const uniformBuffer = this.device.createBuffer({
-      size: 512,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+  uploadCubeMap(levels) {
+    const mipLevelCount=levels.length;
+    const baseSize=levels[0].size;
+    const texture=this.device.createTexture({
+      size:{width:baseSize,height:baseSize,depthOrArrayLayers:6},
+      format:"rgba16float",mipLevelCount,
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
     });
-    const bindGroup = this.device.createBindGroup({
-      layout: this.bindGroupLayout,
-      entries: [
-        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 384 } },
-        { binding: 1, resource: this.shadowView },
-        { binding: 2, resource: this.shadowSampler }
+    for(let mip=0;mip<levels.length;mip++){
+      const level=levels[mip];
+      for(let face=0;face<6;face++){
+        const size=level.size;
+        const rowBytes=size*8;
+        const bytesPerRow=align(rowBytes,256);
+        const padded=new Uint16Array((bytesPerRow/2)*size);
+        const source=floatToHalfArray(level.faces[face]);
+        for(let row=0;row<size;row++){
+          padded.set(source.subarray(row*size*4,(row+1)*size*4),(row*bytesPerRow/2));
+        }
+        this.device.queue.writeTexture(
+          {texture,mipLevel:mip,origin:{x:0,y:0,z:face}},
+          padded,
+          {bytesPerRow,rowsPerImage:size},
+          {width:size,height:size,depthOrArrayLayers:1}
+        );
+      }
+    }
+    return texture;
+  }
+
+  async setEnvironmentIBL(ibl) {
+    const irradiance=this.uploadCubeMap([ibl.irradiance]);
+    const prefiltered=this.uploadCubeMap(ibl.prefiltered);
+    const oldIrradiance=this.irradianceTexture;
+    const oldPrefilter=this.prefilterTexture;
+    this.irradianceTexture=irradiance;
+    this.prefilterTexture=prefiltered;
+    this.irradianceView=irradiance.createView({dimension:"cube"});
+    this.prefilterView=prefiltered.createView({dimension:"cube"});
+    this.prefilterMaxMip=ibl.prefiltered.length-1;
+    this.environmentReady=1;
+    for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
+    oldIrradiance?.destroy();
+    oldPrefilter?.destroy();
+  }
+
+  createLayoutsAndPipelines() {
+    this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:416}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
+      {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
+      {binding:4,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
+      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}}
+    ]});
+    this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
+    ]});
+    this.shadowUniformBuffers=[];
+    this.shadowBindGroups=[];
+    for(let cascade=0;cascade<3;cascade++){
+      const buffer=this.device.createBuffer({size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      this.shadowUniformBuffers.push(buffer);
+      this.shadowBindGroups.push(this.device.createBindGroup({
+        layout:this.shadowBindGroupLayout,entries:[{binding:0,resource:{buffer}}]
+      }));
+    }
+
+    const module=this.device.createShaderModule({code:WGSL});
+    const info=await module.getCompilationInfo();
+    const errors=info.messages.filter(message=>message.type==="error");
+    if(errors.length) throw new Error("WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
+    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout]});
+    const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.shadowBindGroupLayout]});
+    const geometryBuffer=[{
+      arrayStride:24,stepMode:"vertex",
+      attributes:[
+        {shaderLocation:0,offset:0,format:"float32x3"},
+        {shaderLocation:1,offset:12,format:"float32x3"}
+      ]
+    }];
+    const instanceBuffer=[{
+      arrayStride:128,stepMode:"instance",
+      attributes:Array.from({length:8},(_,index)=>({
+        shaderLocation:index+2,offset:index*16,format:"float32x4"
+      }))
+    }];
+    const makePipeline=topology=>this.device.createRenderPipeline({
+      layout:mainLayout,
+      vertex:{module,entryPoint:"vertexMain",buffers:[...geometryBuffer,...instanceBuffer]},
+      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float"}]},
+      primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
+      depthStencil:{format:"depth24plus",depthWriteEnabled:true,depthCompare:"less-equal"}
+    });
+    this.pipelines={
+      "triangle-list":makePipeline("triangle-list"),
+      "line-list":makePipeline("line-list")
+    };
+    this.shadowPipeline=this.device.createRenderPipeline({
+      layout:shadowLayout,
+      vertex:{module,entryPoint:"shadowVertexMain",buffers:[...geometryBuffer,...instanceBuffer]},
+      primitive:{topology:"triangle-list",cullMode:"back"},
+      depthStencil:{format:"depth32float",depthWriteEnabled:true,depthCompare:"less"}
+    });
+    const error=await this.device.popErrorScope?.();
+    if(error) throw new Error("WebGPU pipeline validation failed: "+error.message);
+
+    this.shadowDummyLayout=this.mainBindGroupLayout;
+  }
+
+  createPostTargets() {
+    if(this.sceneColorTexture) this.sceneColorTexture.destroy();
+    if(this.depthTexture) this.depthTexture.destroy();
+    this.sceneColorTexture=this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height},
+      format:"rgba16float",
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.sceneColorView=this.sceneColorTexture.createView();
+    this.depthTexture=this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height},
+      format:"depth24plus",
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.depthView=this.depthTexture.createView();
+    if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.postBindGroup=this.device.createBindGroup({
+      layout:this.postBindGroupLayout,
+      entries:[
+        {binding:0,resource:this.sceneColorView},
+        {binding:1,resource:this.depthView},
+        {binding:2,resource:this.postSampler},
+        {binding:3,resource:{buffer:this.postUniformBuffer}}
       ]
     });
-    const shadowBindGroup = this.device.createBindGroup({
-      layout: this.shadowBindGroupLayout,
-      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 384 } }]
+  }
+
+  createPostPipeline() {
+    this.postBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:32}}
+    ]});
+    const module=this.device.createShaderModule({code:POST_WGSL});
+    const info=await module.getCompilationInfo();
+    const errors=info.messages.filter(message=>message.type==="error");
+    if(errors.length) throw new Error("Post-process WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
+    this.postPipeline=this.device.createRenderPipeline({
+      layout:this.device.createPipelineLayout({bindGroupLayouts:[this.postBindGroupLayout]}),
+      vertex:{module,entryPoint:"fullscreenVertex"},
+      fragment:{module,entryPoint:"fullscreenFragment",targets:[{format:this.format}]},
+      primitive:{topology:"triangle-list"}
     });
-    resource = {
-      geometry, vertexBuffer: geometryResource.vertexBuffer, uniformBuffer,
-      bindGroup, shadowBindGroup, count: geometryResource.count, topology: geometryResource.topology
-    };
-    this.objectResources.set(object, resource);
+  }
+
+  createMipmapPipeline() {
+    const module=this.device.createShaderModule({code:MIPMAP_WGSL});
+    this.mipmapBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
+    ]});
+    this.mipmapPipeline=this.device.createRenderPipeline({
+      layout:this.device.createPipelineLayout({bindGroupLayouts:[this.mipmapBindGroupLayout]}),
+      vertex:{module,entryPoint:"vertexMain"},
+      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba8unorm"}]},
+      primitive:{topology:"triangle-list"}
+    });
+    this.mipmapSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
+  }
+
+  setPostProcessSettings(settings) { this.postSettings=settings||this.postSettings; }
+
+  resize(width,height) {
+    if(!this.device) return;
+    this.canvas.width=Math.max(1,width);
+    this.canvas.height=Math.max(1,height);
+    this.createPostTargets();
+  }
+
+  getGeometryResource(geometry) {
+    let resource=this.geometryResources.get(geometry);
+    if(resource) return resource;
+    const buffer=this.device.createBuffer({
+      size:geometry.vertices.byteLength,
+      usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
+    });
+    this.device.queue.writeBuffer(buffer,0,geometry.vertices);
+    resource={buffer,count:geometry.count,topology:geometry.topology};
+    this.geometryResources.set(geometry,resource);
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection, visibleObjects = scene.objects) {
-    if (!this.device || !this.context || !this.depthTexture) return;
-    this.drawCalls = 0;
-    const encoder = this.device.createCommandEncoder();
-    for (const object of scene.objects) {
-      const resource = this.getResource(object);
-      const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-      const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      const uniforms = new Float32Array(96);
-      uniforms.set(viewProjection, 0);
-      uniforms.set(model, 16);
-      const normalMatrix = mat4NormalModel(new Float32Array(16), rotation, object.scale);
-      uniforms.set(normalMatrix, 32);
-      uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 48);
-      uniforms.set([object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0], 52);
-      uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 56);
-      uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 60);
-      uniforms.set(lightViewProjection, 64);
-      uniforms.set([scene.environmentTop[0], scene.environmentTop[1], scene.environmentTop[2], 0], 80);
-      uniforms.set([scene.environmentBottom[0], scene.environmentBottom[1], scene.environmentBottom[2], 0], 84);
-      uniforms.set([scene.fogColor[0], scene.fogColor[1], scene.fogColor[2], 0], 88);
-      uniforms.set([scene.fogDensity, scene.environmentIntensity, 0, 0], 92);
-      this.device.queue.writeBuffer(resource.uniformBuffer, 0, uniforms);
-    }
-    const shadowPass = encoder.beginRenderPass({
-      colorAttachments: [],
-      depthStencilAttachment: {
-        view: this.shadowView,
-        depthClearValue: 1,
-        depthLoadOp: "clear",
-        depthStoreOp: "store"
-      }
+  rebuildBatchBindGroup(resource) {
+    resource.bindGroup=this.device.createBindGroup({
+      layout:this.mainBindGroupLayout,
+      entries:[
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:416}},
+        {binding:1,resource:this.shadowArrayView},
+        {binding:2,resource:this.shadowSampler},
+        {binding:3,resource:this.irradianceView},
+        {binding:4,resource:this.environmentSampler},
+        {binding:5,resource:this.prefilterView}
+      ]
     });
-    shadowPass.setPipeline(this.shadowPipeline);
-    for (const object of scene.objects) {
-      if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
-      const resource = this.getResource(object);
-      shadowPass.setBindGroup(0, resource.shadowBindGroup);
-      shadowPass.setVertexBuffer(0, resource.vertexBuffer);
-      shadowPass.draw(resource.count);
-      this.drawCalls++;
+  }
+
+  getBatchResource(batch) {
+    let resource=this.batchResources.get(batch.key);
+    const geometry=batch.geometry;
+    if(resource&&resource.geometry!==geometry){
+      resource.uniformBuffer.destroy();
+      resource.instanceBuffer.destroy();
+      this.batchResources.delete(batch.key);
+      resource=null;
     }
-    shadowPass.end();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view: this.context.getCurrentTexture().createView(),
-        clearValue: { r: scene.clearColor[0], g: scene.clearColor[1], b: scene.clearColor[2], a: 0 },
-        loadOp: "clear",
-        storeOp: "store"
+    if(!resource){
+      const uniformBuffer=this.device.createBuffer({size:512,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const instanceCapacity=Math.max(1,batch.instanceCount);
+      const instanceBuffer=this.device.createBuffer({
+        size:instanceCapacity*128,
+        usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
+      });
+      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity};
+      this.rebuildBatchBindGroup(resource);
+      this.batchResources.set(batch.key,resource);
+    }
+    if(batch.instanceCount>resource.capacity){
+      resource.instanceBuffer.destroy();
+      resource.capacity=2**Math.ceil(Math.log2(batch.instanceCount));
+      resource.instanceBuffer=this.device.createBuffer({
+        size:resource.capacity*128,
+        usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
+      });
+    }
+    return resource;
+  }
+
+  writeBatchUniform(resource,scene,viewProjection,cameraPosition,cascades,material) {
+    const data=new Float32Array(104);
+    data.set(viewProjection,0);
+    const color=material.color||[1,1,1];
+    data.set([color[0],color[1],color[2],material.opacity??1],16);
+    data.set([material.metalness||0,material.roughness??0.72,0,material.unlit?1:0],20);
+    data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],24);
+    data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],28);
+    data.set(cascades.matrices[0],32);
+    data.set(cascades.matrices[1],48);
+    data.set(cascades.matrices[2],64);
+    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],80);
+    data.set([scene.cameraForward[0],scene.cameraForward[1],scene.cameraForward[2],0],84);
+    data.set([scene.environmentTop[0],scene.environmentTop[1],scene.environmentTop[2],0],88);
+    data.set([scene.environmentBottom[0],scene.environmentBottom[1],scene.environmentBottom[2],0],92);
+    data.set([scene.fogColor[0],scene.fogColor[1],scene.fogColor[2],0],96);
+    data.set([scene.fogDensity,scene.environmentIntensity,this.environmentReady,this.prefilterMaxMip],100);
+    this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
+  }
+
+  uploadInstances(resource,batch) {
+    const used=batch.instanceData.subarray(0,batch.instanceCount*32);
+    this.device.queue.writeBuffer(resource.instanceBuffer,0,used);
+  }
+
+  async uploadTexture(asset) {
+    if(!asset.bitmap) throw new Error("Decoded image bitmap is unavailable.");
+    const width=asset.bitmap.width,height=asset.bitmap.height;
+    const mipLevelCount=Math.floor(Math.log2(Math.max(width,height)))+1;
+    const texture=this.device.createTexture({
+      size:{width,height},mipLevelCount,format:"rgba8unorm",
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    this.device.queue.copyExternalImageToTexture(
+      {source:asset.bitmap,flipY:true},
+      {texture},
+      {width,height}
+    );
+    for(let mip=1;mip<mipLevelCount;mip++){
+      const sourceView=texture.createView({baseMipLevel:mip-1,mipLevelCount:1});
+      const targetView=texture.createView({baseMipLevel:mip,mipLevelCount:1});
+      const bindGroup=this.device.createBindGroup({
+        layout:this.mipmapBindGroupLayout,
+        entries:[{binding:0,resource:sourceView},{binding:1,resource:this.mipmapSampler}]
+      });
+      const encoder=this.device.createCommandEncoder();
+      const pass=encoder.beginRenderPass({
+        colorAttachments:[{view:targetView,loadOp:"clear",storeOp:"store",clearValue:{r:0,g:0,b:0,a:1}}]
+      });
+      pass.setPipeline(this.mipmapPipeline);
+      pass.setBindGroup(0,bindGroup);
+      pass.draw(3);
+      pass.end();
+      this.device.queue.submit([encoder.finish()]);
+    }
+    const view=texture.createView();
+    const sampler=this.device.createSampler({
+      magFilter:"linear",minFilter:"linear",mipmapFilter:"linear",
+      addressModeU:"repeat",addressModeV:"repeat"
+    });
+    return {texture,view,sampler,width,height,dispose:()=>texture.destroy()};
+  }
+
+  render(scene,viewProjection,cameraPosition,timeSeconds,cascades,visibleObjects=scene.objects,batches=null,postSettings=null) {
+    if(!this.device||!this.context||!this.depthTexture) return;
+    this.drawCalls=0;
+    if(postSettings) this.postSettings=postSettings;
+    const colorBatches=batches?.colorBatches||[];
+    const shadowBatches=batches?.shadowBatches||[];
+    const encoder=this.device.createCommandEncoder();
+
+    for(const batch of colorBatches){
+      const resource=this.getBatchResource(batch);
+      const geometry=this.getGeometryResource(batch.geometry);
+      this.uploadInstances(resource,batch);
+      this.writeBatchUniform(resource,scene,viewProjection,cameraPosition,cascades,batch.material);
+    }
+    for(const batch of shadowBatches){
+      const resource=this.getBatchResource(batch);
+      this.getGeometryResource(batch.geometry);
+      this.uploadInstances(resource,batch);
+    }
+
+    for(let cascade=0;cascade<3;cascade++){
+      this.device.queue.writeBuffer(this.shadowUniformBuffers[cascade],0,cascades.matrices[cascade]);
+      const pass=encoder.beginRenderPass({
+        colorAttachments:[],
+        depthStencilAttachment:{
+          view:this.shadowLayerViews[cascade],depthClearValue:1,
+          depthLoadOp:"clear",depthStoreOp:"store"
+        }
+      });
+      pass.setPipeline(this.shadowPipeline);
+      pass.setBindGroup(1,this.shadowBindGroups[cascade]);
+      for(const batch of shadowBatches){
+        const resource=this.getBatchResource(batch);
+        const geometry=this.getGeometryResource(batch.geometry);
+        pass.setVertexBuffer(0,geometry.buffer);
+        pass.setVertexBuffer(1,resource.instanceBuffer);
+        pass.draw(geometry.count,batch.instanceCount);
+        this.drawCalls++;
+      }
+      pass.end();
+    }
+
+    const scenePass=encoder.beginRenderPass({
+      colorAttachments:[{
+        view:this.sceneColorView,clearValue:{r:0,g:0,b:0,a:1},
+        loadOp:"clear",storeOp:"store"
       }],
-      depthStencilAttachment: {
-        view: this.depthTexture.createView(),
-        depthClearValue: 1,
-        depthLoadOp: "clear",
-        depthStoreOp: "store"
+      depthStencilAttachment:{
+        view:this.depthView,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"
       }
     });
-    for (const object of visibleObjects) {
-      const resource = this.getResource(object);
-      pass.setPipeline(this.pipelines[resource.topology] || this.pipelines["triangle-list"]);
-      pass.setBindGroup(0, resource.bindGroup);
-      pass.setVertexBuffer(0, resource.vertexBuffer);
-      pass.draw(resource.count);
+    for(const batch of colorBatches){
+      const resource=this.getBatchResource(batch);
+      const geometry=this.getGeometryResource(batch.geometry);
+      scenePass.setPipeline(this.pipelines[geometry.topology]||this.pipelines["triangle-list"]);
+      scenePass.setBindGroup(0,resource.bindGroup);
+      scenePass.setVertexBuffer(0,geometry.buffer);
+      scenePass.setVertexBuffer(1,resource.instanceBuffer);
+      scenePass.draw(geometry.count,batch.instanceCount);
       this.drawCalls++;
     }
-    pass.end();
+    scenePass.end();
+
+    const postValues=new Float32Array([
+      this.postSettings.ssaoIntensity,
+      this.postSettings.bloomIntensity,
+      this.postSettings.dofIntensity,
+      this.postSettings.bloomThreshold,
+      0.08,180,
+      this.postSettings.bloomRadius,
+      this.postSettings.focusDistance
+    ]);
+    this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
+    const finalPass=encoder.beginRenderPass({
+      colorAttachments:[{
+        view:this.context.getCurrentTexture().createView(),
+        clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"
+      }]
+    });
+    finalPass.setPipeline(this.postPipeline);
+    finalPass.setBindGroup(0,this.postBindGroup);
+    finalPass.draw(3);
+    finalPass.end();
     this.device.queue.submit([encoder.finish()]);
   }
 
   dispose() {
-    for (const resource of this.objectResources.values()) resource.uniformBuffer.destroy();
-    for (const resource of this.resources.values()) resource.vertexBuffer.destroy();
-    this.objectResources.clear();
-    this.resources.clear();
-    if (this.depthTexture) this.depthTexture.destroy();
-    if (this.shadowTexture) this.shadowTexture.destroy();
-    if (this.device) this.device.destroy();
-    this.device = null;
-    this.context = null;
+    for(const resource of this.batchResources.values()){
+      resource.uniformBuffer.destroy();
+      resource.instanceBuffer.destroy();
+    }
+    for(const resource of this.geometryResources.values()) resource.buffer.destroy();
+    for(const buffer of this.shadowUniformBuffers||[]) buffer.destroy();
+    this.batchResources.clear();
+    this.geometryResources.clear();
+    this.depthTexture?.destroy();
+    this.sceneColorTexture?.destroy();
+    this.shadowTexture?.destroy();
+    this.irradianceTexture?.destroy();
+    this.prefilterTexture?.destroy();
+    this.postUniformBuffer?.destroy();
+    this.device?.destroy();
+    this.device=null;
+    this.context=null;
   }
 }
