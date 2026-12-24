@@ -25,6 +25,9 @@ export class RainSystem {
     }
     this.geometry = geometry;
     this.count = count;
+    if (options.seed !== undefined && !Number.isInteger(options.seed)) {
+      throw new TypeError("Rain seed must be an integer.");
+    }
     this.seed = (options.seed ?? 0x51f15e) >>> 0;
     this.randomState = this.seed || 1;
     this.offsets = new Float32Array(count * 4); // local x, local y, local z, fall speed
@@ -32,9 +35,11 @@ export class RainSystem {
     this.objects = new Array(count);
     this.elapsed = 0;
     this.surfaceWetness = 0;
-    this.rainIntensity = options.rainIntensity ?? 0.72;
-    this.windX = options.windX ?? 1.15;
-    this.windZ = options.windZ ?? 0.35;
+    const initialWeather = [options.rainIntensity ?? 0.72, options.windX ?? 1.15, options.windZ ?? 0.35];
+    if (!initialWeather.every(Number.isFinite)) throw new TypeError("Initial rain intensity and wind must be finite numbers.");
+    this.rainIntensity = Math.max(0, Math.min(1, initialWeather[0]));
+    this.windX = Math.max(-18, Math.min(18, initialWeather[1]));
+    this.windZ = Math.max(-18, Math.min(18, initialWeather[2]));
     this.material = Object.freeze({
       color: [0.62, 0.75, 0.88],
       metalness: 0,
