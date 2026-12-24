@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights } from "../engine/lighting.js";
+import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights, selectLocalLights } from "../engine/lighting.js";
 
 test("local point and spot lights pack into the shared backend-neutral ABI", () => {
   const lights = [
@@ -52,4 +52,35 @@ test("local light packing enforces capacity without writing outside the GPU ABI"
   assert.equal(count, MAX_LOCAL_LIGHTS);
   assert.equal(overflowCount, 3);
   assert.equal(data.length, MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+});
+
+test("per-batch culling selects influential lights beyond the old scene-global limit", () => {
+  const object = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 1 } };
+  const lights = Array.from({ length: 24 }, (_, index) => ({
+    type: "point", position: [0, 0, 2], color: [1, 0.8, 0.6], intensity: index + 1, radius: 8
+  }));
+  lights.push({ type: "point", position: [100, 0, 0], intensity: 10000, radius: 2 });
+  const result = selectLocalLights(lights, [object]);
+  assert.equal(result.candidateCount, 24);
+  assert.equal(result.overflowCount, 8);
+  assert.equal(result.lights.length, MAX_LOCAL_LIGHTS);
+  assert.equal(result.lights[0].intensity, 24);
+  assert.equal(result.culledCount, 1);
+});
+test("per-batch culling preserves stable ties and rejects invalid inputs", () => {
+  const object = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 0.5 } };
+  const first = { type: "point", position: [1, 0, 0], color: [1, 1, 1], intensity: 10, radius: 5 };
+  const second = { ...first, position: [-1, 0, 0] };
+  const result = selectLocalLights([first, second, null, { type: "point", position: [NaN, 0, 0], radius: 5, intensity: 1 }], [object]);
+  assert.deepEqual(result.lights, [first, second]);
+  assert.equal(result.candidateCount, 2);
+  assert.throws(() => selectLocalLights([], [object], 17), RangeError);
+});
+test("spotlight culling keeps intersecting cones and rejects lights aimed away", () => {
+  const object = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 0.5 } };
+  const aimedAtBatch = { type: "spot", position: [0, 5, 0], direction: [0, -1, 0], innerConeCos: 0.95, outerConeCos: 0.8, intensity: 20, radius: 12 };
+  const aimedAway = { ...aimedAtBatch, direction: [0, 1, 0] };
+  const result = selectLocalLights([aimedAtBatch, aimedAway], [object]);
+  assert.deepEqual(result.lights, [aimedAtBatch]);
+  assert.equal(result.culledCount, 1);
 });
