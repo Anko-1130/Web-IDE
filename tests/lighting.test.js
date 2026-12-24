@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights } from "../engine/lighting.js";
+
+test("local point and spot lights pack into the shared backend-neutral ABI", () => {
+  const lights = [
+    { type: "point", position: [1, 2, 3], color: [0.5, 0.25, 1], intensity: 12, radius: 8 },
+    { type: "spot", position: [-1, 0, 2], direction: [0, -2, 0], color: [1, 0.5, 0.25], intensity: 6, radius: 10, innerConeCos: 0.7, outerConeCos: 0.9 }
+  ];
+  const { data, count } = packLocalLights(lights);
+  assert.equal(count, 2);
+  assert.equal(data.length, MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+  assert.deepEqual(Array.from(data.slice(0, 4)), [1, 2, 3, 8]);
+  assert.deepEqual(Array.from(data.slice(4, 8)), [0.5, 0.25, 1, 12]);
+  assert.deepEqual(Array.from(data.slice(16, 20)), [-1, 0, 2, 10]);
+  assert.deepEqual(Array.from(data.slice(24, 28)), [0, -1, 0, 1]);
+  assert.deepEqual(Array.from(data.slice(28, 32)), [0.9, 0.7, 0, 0]);
+});
+
+test("invalid local lights are rejected without leaking NaN or stale records", () => {
+  const output = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT).fill(99);
+  const { data, count } = packLocalLights([
+    null,
+    { type: "directional", position: [0, 0, 0], intensity: 5, radius: 4 },
+    { type: "point", position: [0, 0, 0], intensity: 1, radius: 0 },
+    { type: "point", position: [NaN, 0, 0], intensity: 1, radius: 4 },
+    { type: "point", position: [0, 0, 0], color: [-1, 1, 1], intensity: 1, radius: 4 },
+    { type: "point", position: [0, 0, 0], intensity: 1, radius: 4 }
+  ], output);
+  assert.equal(count, 1);
+  assert.ok(Array.from(data).every(Number.isFinite));
+  assert.deepEqual(Array.from(data.slice(16)), new Array(data.length - 16).fill(0));
+});
+
+test("local light packing enforces capacity without writing outside the GPU ABI", () => {
+  const lights = Array.from({ length: MAX_LOCAL_LIGHTS + 3 }, (_, index) => ({
+    type: "point", position: [index, 0, 0], color: [1, 1, 1], intensity: 1, radius: 5
+  }));
+  const { data, count } = packLocalLights(lights);
+  assert.equal(count, MAX_LOCAL_LIGHTS);
+  assert.equal(data.length, MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
+});
