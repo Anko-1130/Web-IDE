@@ -23,7 +23,7 @@ The renderer must support a physically based, HDR lighting model with:
 - light culling/binning that scales to dense scenes without arbitrarily truncating authored lights;
 - atmospheric participation and coherent light interaction with fog/volumetrics.
 
-Current implementation milestone: shared point/spot light records and HDR PBR direct-light evaluation. Area-light LTC, scalable tiled/clustered light lists, local-light shadows, emissive bloom isolation, and volumetric light integration remain explicit follow-up work until implemented and validated.
+Current implementation milestone: shared point/spot light records and HDR PBR direct-light evaluation. Lossless logarithmic-Z clustered lists are now consumed by both WebGPU (storage buffers) and WebGL2 (integer/float textures), with no per-cluster light cap. GPU-side cluster construction, area-light LTC, local-light shadows, emissive bloom isolation, and volumetric light integration remain explicit follow-up work until implemented and validated.
 
 ## B — Reflection system (permanent requirement)
 
