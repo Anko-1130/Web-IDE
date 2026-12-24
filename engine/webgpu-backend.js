@@ -1,5 +1,5 @@
 import { floatToHalf } from "./half-float.js";
-import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights } from "./lighting.js";
+import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights, selectLocalLights } from "./lighting.js";
 
 const WGSL = `
 struct SceneUniforms {
@@ -99,6 +99,10 @@ fn shadowVertexMain(input: VertexInput) -> @builtin(position) vec4<f32> {
 fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
   return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
 }
+fn fresnelSchlickRoughness(cosine:f32,f0:vec3<f32>,roughness:f32)->vec3<f32>{
+  let grazing=max(vec3<f32>(1.0-roughness),f0);
+  return f0+(grazing-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
+}
 fn distributionGGX(n:vec3<f32>,h:vec3<f32>,roughness:f32)->f32 {
   let a=roughness*roughness;
   let a2=a*a;
@@ -106,13 +110,14 @@ fn distributionGGX(n:vec3<f32>,h:vec3<f32>,roughness:f32)->f32 {
   let d=ndh*ndh*(a2-1.0)+1.0;
   return a2/max(3.14159265*d*d,0.0001);
 }
-fn geometrySchlickGGX(ndv:f32,roughness:f32)->f32 {
-  let r=roughness+1.0;
-  let k=(r*r)/8.0;
-  return ndv/max(ndv*(1.0-k)+k,0.0001);
-}
 fn geometrySmith(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,roughness:f32)->f32 {
-  return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness);
+  let ndv=max(dot(n,v),0.0);
+  let ndl=max(dot(n,l),0.0);
+  let alpha=roughness*roughness;
+  let alphaSquared=alpha*alpha;
+  let viewTerm=sqrt(ndl*ndl*(1.0-alphaSquared)+alphaSquared);
+  let lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared);
+  return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001);
 }
 fn encodeOctahedral(value:vec3<f32>)->vec2<f32>{
   let n=value/max(abs(value.x)+abs(value.y)+abs(value.z),0.00001);
@@ -147,7 +152,7 @@ fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,met
   let f=fresnelSchlick(max(dot(h,v),0.0),f0);
   let d=distributionGGX(n,h,roughness);
   let g=geometrySmith(n,v,l,roughness);
-  let specular=(d*g*f)/max(4.0*ndv*ndl,0.001);
+  let specular=d*g*f;
   let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
   return (kd*baseColor/3.14159265+specular)*radiance*ndl;
 }
@@ -265,10 +270,12 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
   let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
-  let environmentFresnel=fresnelSchlick(max(dot(n,v),0.001),f0);
+  let environmentFresnel=fresnelSchlickRoughness(max(dot(n,v),0.001),f0,roughness);
+  let diffuseEnvironmentWeight=(vec3<f32>(1.0)-environmentFresnel)*(1.0-metallic);
+  ambient*=diffuseEnvironmentWeight;
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
-    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*(1.0-metallic);
+    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight;
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
   var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
@@ -486,8 +493,6 @@ export class WebGPUBackend {
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
     this.postUniformScratch = new Float32Array(44);
-    this.localLightScratch = new Float32Array(MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
-    this.lightUniformScratch = new Float32Array(4 + MAX_LOCAL_LIGHTS * LOCAL_LIGHT_FLOATS_PER_LIGHT);
     this.localLightOverflowReported = false;
   }
 
@@ -642,8 +647,6 @@ export class WebGPUBackend {
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
     this.lightBindGroupLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:1040}}]});
-    this.lightUniformBuffer=this.device.createBuffer({size:1040,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    this.lightBindGroup=this.device.createBindGroup({layout:this.lightBindGroupLayout,entries:[{binding:0,resource:{buffer:this.lightUniformBuffer}}]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -837,6 +840,7 @@ export class WebGPUBackend {
     if(resource&&resource.geometry!==geometry){
       this.retireResource(resource.uniformBuffer);
       this.retireResource(resource.instanceBuffer);
+      this.retireResource(resource.lightUniformBuffer);
       this.batchResources.delete(batch.key);
       resource=null;
     }
@@ -847,8 +851,18 @@ export class WebGPUBackend {
         size:instanceCapacity*128,
         usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
       });
+      const lightUniformBuffer=this.device.createBuffer({size:1040,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const lightBindGroup=this.device.createBindGroup({
+        layout:this.lightBindGroupLayout,entries:[{binding:0,resource:{buffer:lightUniformBuffer}}]
+      });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
-      resource={key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,uniformScratch:new Float32Array(132)};
+      resource={
+        key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
+        lightUniformBuffer,lightBindGroup,
+        lightUniformScratch:new Float32Array(4+MAX_LOCAL_LIGHTS*LOCAL_LIGHT_FLOATS_PER_LIGHT),
+        localLightScratch:new Float32Array(MAX_LOCAL_LIGHTS*LOCAL_LIGHT_FLOATS_PER_LIGHT),
+        uniformScratch:new Float32Array(132)
+      };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
     }
@@ -888,6 +902,19 @@ export class WebGPUBackend {
     const weather=scene.weather||{};
     data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0],128);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
+  }
+
+  writeBatchLights(resource,scene,batch) {
+    const selected=selectLocalLights(scene.lights,batch.objects||[batch.material]);
+    const packed=packLocalLights(selected.lights,resource.localLightScratch);
+    const values=resource.lightUniformScratch;
+    values.set([packed.count,0,0,0],0);
+    values.set(packed.data,4);
+    this.device.queue.writeBuffer(resource.lightUniformBuffer,0,values);
+    if(selected.overflowCount>0&&!this.localLightOverflowReported){
+      console.warn(`[WebGPU] ${selected.overflowCount} intersecting local light(s) exceed the per-draw capacity of ${MAX_LOCAL_LIGHTS}; strongest lights are selected per batch. Use a storage-buffer/tiled path before increasing this capacity.`);
+      this.localLightOverflowReported=true;
+    }
   }
 
   uploadInstances(resource,batch) {
@@ -953,14 +980,6 @@ export class WebGPUBackend {
     const colorBatches=batches?.colorBatches||[];
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
-    const packedLights=packLocalLights(scene.lights,this.localLightScratch);
-    if(packedLights.overflowCount>0&&!this.localLightOverflowReported){
-      console.warn(`[WebGPU] ${packedLights.overflowCount} local light(s) exceed the current ${MAX_LOCAL_LIGHTS}-light shader capacity; remaining lights are not rendered. Clustered lighting is pending.`);
-      this.localLightOverflowReported=true;
-    }
-    this.lightUniformScratch.set([packedLights.count,0,0,0],0);
-    this.lightUniformScratch.set(packedLights.data,4);
-    this.device.queue.writeBuffer(this.lightUniformBuffer,0,this.lightUniformScratch);
     const encoder=this.device.createCommandEncoder();
 
     for(const batch of colorBatches){
@@ -968,6 +987,7 @@ export class WebGPUBackend {
       const geometry=this.getGeometryResource(batch.geometry);
       this.uploadInstances(resource,batch);
       this.writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,batch.material);
+      this.writeBatchLights(resource,scene,batch);
     }
     for(const batch of shadowBatches){
       const resource=this.getBatchResource(batch);
@@ -1015,7 +1035,7 @@ export class WebGPUBackend {
         : (this.pipelines[geometry.topology]||this.pipelines["triangle-list"]));
       scenePass.setBindGroup(0,resource.bindGroup);
       scenePass.setBindGroup(1,this.emptyBindGroup);
-      scenePass.setBindGroup(2,this.lightBindGroup);
+      scenePass.setBindGroup(2,resource.lightBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
       scenePass.draw(geometry.count,batch.instanceCount);
@@ -1053,6 +1073,7 @@ export class WebGPUBackend {
       if(!this.usedBatchResources.has(key)) {
         this.retireResource(resource.uniformBuffer);
         this.retireResource(resource.instanceBuffer);
+        this.retireResource(resource.lightUniformBuffer);
         this.batchResources.delete(key);
       }
     }
@@ -1069,14 +1090,14 @@ export class WebGPUBackend {
     if(!device) return;
     const resources=[];
     for(const resource of this.batchResources.values()){
-      resources.push(resource.uniformBuffer,resource.instanceBuffer);
+      resources.push(resource.uniformBuffer,resource.instanceBuffer,resource.lightUniformBuffer);
     }
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
-      this.postUniformBuffer,this.lightUniformBuffer
+      this.postUniformBuffer
     );
     this.batchResources.clear();
     this.geometryResources.clear();
