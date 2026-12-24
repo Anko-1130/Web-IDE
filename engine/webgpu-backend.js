@@ -1,9 +1,10 @@
-import { mat4Model } from "./math.js";
+import { mat4Model, mat4NormalModel } from "./math.js";
 
 const WGSL = `
 struct SceneUniforms {
   viewProjection: mat4x4<f32>,
   model: mat4x4<f32>,
+  normalMatrix: mat4x4<f32>,
   baseColor: vec4<f32>,
   material: vec4<f32>,
   lightDirection: vec4<f32>,
@@ -38,7 +39,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   let cameraClip = uniforms.viewProjection * world;
   output.position = vec4<f32>(cameraClip.xy, (cameraClip.z + cameraClip.w) * 0.5, cameraClip.w);
   output.worldPosition = world.xyz;
-  output.worldNormal = normalize((uniforms.model * vec4<f32>(input.normal, 0.0)).xyz);
+  output.worldNormal = normalize((uniforms.normalMatrix * vec4<f32>(input.normal, 0.0)).xyz);
   let lightClip = uniforms.lightViewProjection * world;
   output.lightPosition = vec4<f32>(lightClip.xy, (lightClip.z + lightClip.w) * 0.5, lightClip.w);
   return output;
@@ -166,12 +167,12 @@ export class WebGPUBackend {
       entries: [{
         binding: 0,
         visibility: GPUShaderStage.VERTEX,
-        buffer: { type: "uniform", minBindingSize: 320 }
+        buffer: { type: "uniform", minBindingSize: 384 }
       }]
     });
     this.bindGroupLayout = this.device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 320 } },
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 384 } },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d" } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } }
       ]
@@ -244,7 +245,7 @@ export class WebGPUBackend {
       resource.bindGroup = this.device.createBindGroup({
         layout: this.bindGroupLayout,
         entries: [
-          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 320 } },
+          { binding: 0, resource: { buffer: resource.uniformBuffer, offset: 0, size: 384 } },
           { binding: 1, resource: this.shadowView },
           { binding: 2, resource: this.shadowSampler }
         ]
@@ -293,14 +294,14 @@ export class WebGPUBackend {
     const bindGroup = this.device.createBindGroup({
       layout: this.bindGroupLayout,
       entries: [
-        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 320 } },
+        { binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 384 } },
         { binding: 1, resource: this.shadowView },
         { binding: 2, resource: this.shadowSampler }
       ]
     });
     const shadowBindGroup = this.device.createBindGroup({
       layout: this.shadowBindGroupLayout,
-      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 320 } }]
+      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 384 } }]
     });
     resource = {
       geometry, vertexBuffer: geometryResource.vertexBuffer, uniformBuffer,
@@ -318,18 +319,20 @@ export class WebGPUBackend {
       const resource = this.getResource(object);
       const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
       const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
-      const uniforms = new Float32Array(80);
+      const uniforms = new Float32Array(96);
       uniforms.set(viewProjection, 0);
       uniforms.set(model, 16);
-      uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 32);
-      uniforms.set([object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0], 36);
-      uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 40);
-      uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 44);
-      uniforms.set(lightViewProjection, 48);
-      uniforms.set([scene.environmentTop[0], scene.environmentTop[1], scene.environmentTop[2], 0], 64);
-      uniforms.set([scene.environmentBottom[0], scene.environmentBottom[1], scene.environmentBottom[2], 0], 68);
-      uniforms.set([scene.fogColor[0], scene.fogColor[1], scene.fogColor[2], 0], 72);
-      uniforms.set([scene.fogDensity, scene.environmentIntensity, 0, 0], 76);
+      const normalMatrix = mat4NormalModel(new Float32Array(16), rotation, object.scale);
+      uniforms.set(normalMatrix, 32);
+      uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 48);
+      uniforms.set([object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0], 52);
+      uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 56);
+      uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 60);
+      uniforms.set(lightViewProjection, 64);
+      uniforms.set([scene.environmentTop[0], scene.environmentTop[1], scene.environmentTop[2], 0], 80);
+      uniforms.set([scene.environmentBottom[0], scene.environmentBottom[1], scene.environmentBottom[2], 0], 84);
+      uniforms.set([scene.fogColor[0], scene.fogColor[1], scene.fogColor[2], 0], 88);
+      uniforms.set([scene.fogDensity, scene.environmentIntensity, 0, 0], 92);
       this.device.queue.writeBuffer(resource.uniformBuffer, 0, uniforms);
     }
     const shadowPass = encoder.beginRenderPass({
