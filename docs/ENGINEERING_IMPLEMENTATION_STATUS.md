@@ -37,7 +37,7 @@ This branch adds a first implementation pass for the editor/runtime issues ident
 ## Known limitations / follow-up work
 
 ### Language intelligence
-The current language service is a local lexical helper, not a complete TypeScript compiler or an LSP server. Completion candidates, hover help, lexical references/rename, simple definition lookup and formatting are available as helper APIs, but they are not yet integrated into an interactive completion/hover/rename UI. Rename is file-local and lexical; it is not type-safe or project-wide. The delimiter scanner is intentionally not a full parser and can report false positives for complex language constructs.
+The current language service is a local lexical helper, not a complete TypeScript compiler or an LSP server. A basic completion popup (Ctrl/Cmd+Space), hover title, Ctrl/Cmd-click definition lookup, F2 lexical rename and Shift+Alt+F whitespace formatter are wired into the editor. Completion candidates, hover help, lexical references/rename, simple definition lookup and formatting do not yet have project-wide semantic information. Rename is file-local and lexical; it is not type-safe or project-wide. The delimiter scanner is intentionally not a full parser and can report false positives for complex language constructs.
 
 Next step: select and integrate a TypeScript language service or a server implementation behind a transport abstraction; then wire LSP lifecycle, document synchronization, completion, hover, definition, references, rename, formatting, cancellation and multi-file diagnostics.
 
