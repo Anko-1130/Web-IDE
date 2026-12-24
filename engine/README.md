@@ -1,5 +1,7 @@
 # Native Web IDE Renderer
 
+**Normative contract:** [`GRAPHICS-ABSOLUTE-PRINCIPLES.md`](./GRAPHICS-ABSOLUTE-PRINCIPLES.md) defines the permanent A–F graphics requirements and the mandatory review checklist. Renderer changes must preserve it.
+
 The renderer is an independent browser-native implementation. It does not import or wrap Three.js. On page load it attempts WebGPU first and adopts it only after adapter, device, shader and pipeline initialization succeed; otherwise it replaces the canvas and initializes WebGL2. Device loss triggers a one-way recovery to WebGL2 for that session. WebGL2 context loss attempts WebGPU. The user does not select a quality tier or rendering backend. Both backends share scene data, packed geometry, batch descriptions, camera policy and fixed visual settings.
 
 ## Implemented render path
@@ -8,8 +10,8 @@ The renderer is an independent browser-native implementation. It does not import
 2. Opaque objects are grouped by geometry and exact material signature. Transparent instances remain individually ordered and are blended after opaque batches.
 3. Each batch uploads one reusable instance stream containing model and inverse-transpose normal matrices.
 4. Three texel-stabilized directional shadow cascades render into an atlas (WebGL2) or a depth-array texture (WebGPU). WebGL2 uploads each shadow batch’s instance stream once and reuses it across all three cascades. The material pass performs 3×3 PCF and blends cascade transitions.
-5. The scene is shaded into an HDR intermediate target with GGX microfacet BRDF, Schlick Fresnel, Smith visibility, diffuse irradiance and roughness-prefiltered specular environment lighting.
-6. A fullscreen composite applies depth-aware SSAO, threshold bloom, a lightweight depth-of-field blur and ACES tone mapping.
+5. The scene is shaded into HDR color plus view-normal/material and environment-specular MRTs. Directional light uses GGX/Smith/Fresnel and cascaded shadows; local point/spot lights use the same direct-light BRDF and smooth inverse-square range attenuation.
+6. A fullscreen composite traces bounded screen-space reflection rays against scene depth, confidence-fades edge/distance/roughness misses back to prefiltered environment specular, then applies depth-aware SSAO, threshold bloom, a lightweight depth-of-field blur and ACES tone mapping.
 
 ## Implemented capabilities
 
@@ -18,6 +20,8 @@ The renderer is an independent browser-native implementation. It does not import
 - Cosine-weighted diffuse irradiance convolution and Hammersley/GGX importance-sampled specular prefilter mips.
 - Import of HDR environment files directly from the Scene toolbar.
 - Three cascaded directional shadow maps with stable light-space texel snapping, PCF filtering and split blending.
+- Shared point/spot light packing and PBR direct-light evaluation in WebGL2 GLSL and WebGPU WGSL. The current first-stage shader list carries up to 16 valid local lights; scenes exceeding this current capacity must not be treated as fully lit. Clustered/tiled light lists are a required scale-up milestone.
+- Opaque screen-space reflections from depth and octahedral view-normal MRTs, blended over existing HDR environment specular when ray confidence is high. SSR is screen-bounded by definition and cannot replace planar/local probes or IBL.
 - GPU instancing and material batching for opaque objects; sorted transparent instances.
 - Position/normal/UV vertex streams, inverse-transpose normal transforms, streamed base-color textures and mip chains.
 - Bounded texture fetch/decode/upload concurrency, priority queueing, memory accounting and LRU eviction.
@@ -39,7 +43,7 @@ The current post-process implementation is intentionally bounded: SSAO uses a sm
 
 HDR IBL prefiltering is CPU-generated in yielding chunks. The resulting cubemaps are cached on the active GPU backend, but a persistent cross-session derived-asset cache and worker-based conversion are not yet implemented. Texture streaming currently covers base-color maps; normal, metallic-roughness, emissive and occlusion maps still need their material channels and texture formats wired into the shader system.
 
-GPU frame-time queries, automated GPU shader validation on representative browsers, mobile thermal soak tests, visual regression captures and comparative reference scenes are still required before making claims about stable frame pacing or high-end visual parity. The shader equations and post-process sampling parameters are aligned, but GPU-driver precision, texture filtering and framebuffer behavior can still create measurable differences. The CPU-side renderer submission metric does not represent full GPU execution time; FPS is measured from the animation loop.
+GPU frame-time queries, automated GPU shader validation on representative browsers, mobile thermal soak tests, visual regression captures and comparative reference scenes are still required before making claims about stable frame pacing or high-end visual parity. The new local-light and SSR code has CPU-side source-contract coverage only until it runs on real WebGPU and WebGL2 hardware. The current SSR marcher uses a fixed 32-step traversal plus 5-step refinement; hierarchical depth acceleration and temporal accumulation remain future work. The shader equations and post-process sampling parameters are aligned, but GPU-driver precision, texture filtering and framebuffer behavior can still create measurable differences. The CPU-side renderer submission metric does not represent full GPU execution time; FPS is measured from the animation loop.
 
 ## Architecture
 
@@ -51,8 +55,9 @@ GPU frame-time queries, automated GPU shader validation on representative browse
 - hdr-environment.js: RGBE decode, equirectangular sampling, irradiance convolution and GGX prefilter.
 - texture-streaming.js: bounded async asset queue, accounting and eviction.
 - post-processing.js: invariant post-processing parameters and render-target memory estimates.
-- webgl2-backend.js: GLSL, VAOs, instancing, shadow atlas, HDR framebuffer and fullscreen composite.
-- webgpu-backend.js: WGSL, pipelines, bind groups, depth-array cascades, storage, HDR framebuffer and command encoding.
+- lighting.js: backend-neutral point/spot light validation and packed GPU light records.
+- webgl2-backend.js: GLSL, VAOs, instancing, shadow atlas, HDR MRT framebuffer and SSR composite.
+- webgpu-backend.js: WGSL, pipelines, bind groups, depth-array cascades, storage, HDR MRT framebuffer and SSR composite.
 
 The UI talks to the renderer facade. It does not receive a WebGL context, WebGPU device, pipeline or GPU buffer.
 
