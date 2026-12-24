@@ -1,0 +1,125 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parseRadianceHDR, prefilterRadianceHDR } from "../engine/hdr-environment.js";
+import { buildDirectionalCascades } from "../engine/shadow-cascades.js";
+import { selectGeometryLOD } from "../engine/lod.js";
+import { RenderBatcher } from "../engine/batching.js";
+import { floatToHalf } from "../engine/half-float.js";
+import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/post-processing.js";
+
+function makeHdr(width, height, pixels, rle = false) {
+  const header = new TextEncoder().encode(
+    "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + height + " +X " + width + "\n"
+  );
+  const data = rle
+    ? new Uint8Array([2,2,(width>>8)&255,width&255,...pixels.flatMap(channel=>[128+width,channel])])
+    : new Uint8Array(pixels);
+  const result = new Uint8Array(header.length + data.length);
+  result.set(header,0);
+  result.set(data,header.length);
+  return result.buffer;
+}
+
+test("Radiance HDR flat RGBE decoding preserves linear radiance", () => {
+  const hdr = parseRadianceHDR(makeHdr(2,1,[128,64,32,129,64,32,16,128]));
+  assert.equal(hdr.width,2);
+  assert.equal(hdr.height,1);
+  assert.ok(Math.abs(hdr.data[0]-1)<1e-6);
+  assert.ok(Math.abs(hdr.data[1]-0.5)<1e-6);
+  assert.ok(Math.abs(hdr.data[2]-0.25)<1e-6);
+  assert.ok(Math.abs(hdr.data[3]-0.5)<1e-6);
+});
+
+test("Radiance HDR scanline RLE decoding handles repeated channels", () => {
+  const hdr = parseRadianceHDR(makeHdr(8,1,[128,64,32,129],true));
+  for(let x=0;x<8;x++){
+    const offset=x*3;
+    assert.ok(Math.abs(hdr.data[offset]-1)<1e-6);
+    assert.ok(Math.abs(hdr.data[offset+1]-0.5)<1e-6);
+    assert.ok(Math.abs(hdr.data[offset+2]-0.25)<1e-6);
+  }
+});
+
+test("HDR prefilter creates six irradiance faces and a complete GGX mip chain", async () => {
+  const hdr=parseRadianceHDR(makeHdr(2,1,[128,64,32,129,64,32,16,128]));
+  const result=await prefilterRadianceHDR(hdr,{
+    environmentSize:2,irradianceSize:1,prefilterSize:4,
+    diffuseSamples:4,specularSamples:4
+  });
+  assert.equal(result.environment.faces.length,6);
+  assert.equal(result.irradiance.faces.length,6);
+  assert.equal(result.prefiltered.length,3);
+  assert.deepEqual(result.prefiltered.map(level=>level.size),[4,2,1]);
+  for(const face of result.prefiltered[0].faces) assert.ok(face.every(Number.isFinite));
+});
+
+test("cascade splits are increasing and all light matrices are finite", () => {
+  const camera={position:[0,4,12],target:[0,1,0]};
+  const cascades=buildDirectionalCascades(camera,16/9,[-0.45,-0.82,-0.34],{near:0.08,far:180,resolution:1024});
+  assert.equal(cascades.count,3);
+  assert.equal(cascades.matrices.length,3);
+  assert.ok(cascades.splits[0]<cascades.splits[1]);
+  assert.ok(cascades.splits[1]<cascades.splits[2]);
+  assert.ok(cascades.splits[2]<cascades.splits[3]);
+  for(const matrix of cascades.matrices) assert.ok(matrix.every(Number.isFinite));
+});
+
+test("screen-space LOD uses hysteresis to avoid threshold oscillation", () => {
+  const high={vertices:new Float32Array(8),count:1,topology:"triangle-list",boundsRadius:1};
+  const low={vertices:new Float32Array(8),count:1,topology:"triangle-list",boundsRadius:1};
+  const object={
+    geometry:high,lodLevels:[
+      {geometry:high,minProjectedPixels:100},
+      {geometry:low,minProjectedPixels:0}
+    ],
+    position:[0,0,0],scale:[1,1,1],_lodIndex:0
+  };
+  const camera=[0,0,10];
+  const nearThreshold=selectGeometryLOD(object,camera,100,1);
+  assert.equal(nearThreshold,high);
+  const far=selectGeometryLOD(object,[0,0,18],100,1);
+  assert.equal(far,low);
+  const returningNear=selectGeometryLOD(object,[0,0,10],100,1);
+  assert.equal(returningNear,low);
+  const clearlyNear=selectGeometryLOD(object,[0,0,6],100,1);
+  assert.equal(clearlyNear,high);
+});
+
+test("opaque meshes batch by geometry and material while transparency stays sortable", () => {
+  const geometry={vertices:new Float32Array(24),count:3,topology:"triangle-list",boundsRadius:1};
+  const create=(color,opacity=1,x=0)=>({
+    geometry,position:[x,0,0],scale:[1,1,1],color,metalness:0.2,roughness:0.6,opacity
+  });
+  const objects=[
+    create([0.2,0.4,0.6],1,-1),
+    create([0.2,0.4,0.6],1,1),
+    create([0.8,0.2,0.1],1,2),
+    create([0.2,0.4,0.6],0.4,3)
+  ];
+  const batcher=new RenderBatcher();
+  const result=batcher.build(objects,1,[0,0,10],objects);
+  assert.equal(result.colorBatches.length,3);
+  const shared=result.colorBatches.find(batch=>batch.instanceCount===2);
+  assert.ok(shared);
+  assert.equal(shared.geometry,geometry);
+  assert.equal(result.shadowBatches.reduce((sum,batch)=>sum+batch.instanceCount,0),4);
+  assert.equal(shared.instanceData.length>=64,true);
+});
+
+test("half-float conversion returns standard binary16 representations", () => {
+  assert.equal(floatToHalf(0),0x0000);
+  assert.equal(floatToHalf(1),0x3c00);
+  assert.equal(floatToHalf(-2),0xc000);
+  assert.equal(floatToHalf(65504),0x7bff);
+  assert.equal(floatToHalf(Infinity),0x7c00);
+});
+
+test("post-processing profiles scale effects and render targets predictably", () => {
+  const mobile=getPostProcessSettings("Mobile");
+  const ultra=getPostProcessSettings("Ultra");
+  assert.equal(mobile.dofIntensity,0);
+  assert.ok(ultra.ssaoIntensity>mobile.ssaoIntensity);
+  assert.ok(ultra.renderScale>mobile.renderScale);
+  assert.ok(estimateRenderTargetBytes(1920,1080,{hdr:true,bloom:true})>
+    estimateRenderTargetBytes(1920,1080,{hdr:false,bloom:false}));
+});
