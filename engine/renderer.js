@@ -1,6 +1,6 @@
 import {
   extractFrustumPlanes, sphereIntersectsFrustum,
-  mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, clamp
+  mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, mat4Invert, clamp
 } from "./math.js";
 import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
@@ -79,6 +79,7 @@ export class EngineRenderer {
     this.view = new Float32Array(16);
     this.scene.cameraViewMatrix = this.view;
     this.projection = new Float32Array(16);
+    this.inverseProjection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
     this.frustumPlanes = Array.from({ length: 6 }, () => new Float32Array(4));
     this.visibleObjects = [];
@@ -328,6 +329,9 @@ export class EngineRenderer {
 
     const fov = Math.PI / 3.2;
     mat4Perspective(this.projection, fov, aspect, 0.08, 180);
+    if (!mat4Invert(this.inverseProjection, this.projection)) {
+      throw new Error("Camera projection matrix is singular; screen-space reflections cannot reconstruct view positions.");
+    }
     mat4Multiply(this.viewProjection, this.projection, this.view);
     extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
     this.cascadeData = buildDirectionalCascades(
@@ -381,7 +385,8 @@ export class EngineRenderer {
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
     this.backend.render(
       this.scene, this.viewProjection, this.cameraPosition, seconds,
-      this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings
+      this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings,
+      this.projection, this.inverseProjection, this.view
     );
     this.frameMs = performance.now() - start;
     this.frameCount++;
