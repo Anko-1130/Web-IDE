@@ -294,7 +294,7 @@ export class WebGPUBackend {
     return resource;
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection) {
+  render(scene, viewProjection, cameraPosition, timeSeconds, lightViewProjection, visibleObjects = scene.objects) {
     if (!this.device || !this.context || !this.depthTexture) return;
     this.drawCalls = 0;
     const encoder = this.device.createCommandEncoder();
@@ -349,7 +349,7 @@ export class WebGPUBackend {
         depthStoreOp: "store"
       }
     });
-    for (const object of scene.objects) {
+    for (const object of visibleObjects) {
       const resource = this.getResource(object.geometry);
       pass.setPipeline(this.pipelines[resource.topology] || this.pipelines["triangle-list"]);
       pass.setBindGroup(0, resource.bindGroup);
