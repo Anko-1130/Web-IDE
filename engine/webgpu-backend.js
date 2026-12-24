@@ -1,0 +1,250 @@
+import { mat4Model } from "./math.js";
+
+const WGSL = `
+struct SceneUniforms {
+  viewProjection: mat4x4<f32>,
+  model: mat4x4<f32>,
+  baseColor: vec4<f32>,
+  material: vec4<f32>,
+  lightDirection: vec4<f32>,
+  cameraPosition: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
+
+struct VertexInput {
+  @location(0) position: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+};
+
+struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) worldPosition: vec3<f32>,
+  @location(1) worldNormal: vec3<f32>,
+};
+
+@vertex
+fn vertexMain(input: VertexInput) -> VertexOutput {
+  var output: VertexOutput;
+  let world = uniforms.model * vec4<f32>(input.position, 1.0);
+  output.position = uniforms.viewProjection * world;
+  output.worldPosition = world.xyz;
+  output.worldNormal = normalize((uniforms.model * vec4<f32>(input.normal, 0.0)).xyz);
+  return output;
+}
+
+fn fresnelSchlick(cosine: f32, f0: vec3<f32>) -> vec3<f32> {
+  return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
+}
+fn distributionGGX(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {
+  let a = roughness * roughness;
+  let a2 = a * a;
+  let ndh = max(dot(n, h), 0.0);
+  let d = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / max(3.14159265 * d * d, 0.0001);
+}
+fn geometrySchlickGGX(ndv: f32, roughness: f32) -> f32 {
+  let r = roughness + 1.0;
+  let k = (r * r) / 8.0;
+  return ndv / max(ndv * (1.0 - k) + k, 0.0001);
+}
+fn geometrySmith(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {
+  return geometrySchlickGGX(max(dot(n, v), 0.0), roughness) *
+         geometrySchlickGGX(max(dot(n, l), 0.0), roughness);
+}
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  if (uniforms.material.w > 0.5) {
+    return vec4<f32>(uniforms.baseColor.rgb, uniforms.baseColor.a);
+  }
+  let n = normalize(input.worldNormal);
+  let v = normalize(uniforms.cameraPosition.xyz - input.worldPosition);
+  let l = normalize(-uniforms.lightDirection.xyz);
+  let h = normalize(v + l);
+  let metallic = clamp(uniforms.material.x, 0.0, 1.0);
+  let roughness = clamp(uniforms.material.y, 0.045, 1.0);
+  let ndl = max(dot(n, l), 0.0);
+  let ndv = max(dot(n, v), 0.001);
+  let f0 = mix(vec3<f32>(0.04), uniforms.baseColor.rgb, metallic);
+  let f = fresnelSchlick(max(dot(h, v), 0.0), f0);
+  let d = distributionGGX(n, h, roughness);
+  let g = geometrySmith(n, v, l, roughness);
+  let specular = (d * g * f) / max(4.0 * ndv * max(ndl, 0.001), 0.001);
+  let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+  let direct = (kd * uniforms.baseColor.rgb / 3.14159265 + specular) * ndl * 3.2;
+  let hemi = mix(0.18, 0.42, n.y * 0.5 + 0.5);
+  let ambient = uniforms.baseColor.rgb * hemi * (1.0 - metallic * 0.45);
+  let mapped = aces(direct + ambient);
+  let color = pow(mapped, vec3<f32>(1.0 / 2.2));
+  return vec4<f32>(color, uniforms.baseColor.a);
+}
+`;
+
+export class WebGPUBackend {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.kind = "WebGPU";
+    this.drawCalls = 0;
+    this.resources = new Map();
+    this.device = null;
+    this.context = null;
+    this.format = null;
+    this.depthTexture = null;
+    this.depthSize = [0, 0];
+    this.pipelines = null;
+    this.bindGroupLayout = null;
+  }
+
+  async initialize() {
+    if (!navigator.gpu) throw new Error("WebGPU is not available in this browser.");
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    if (!adapter) throw new Error("No compatible WebGPU adapter was found.");
+    this.device = await adapter.requestDevice();
+    this.device.lost.then(info => {
+      this.lostReason = info.message || info.reason || "WebGPU device lost";
+      window.dispatchEvent(new CustomEvent("engine-device-lost", { detail: this.lostReason }));
+    });
+    const context = this.canvas.getContext("webgpu");
+    if (!context) throw new Error("Unable to create a WebGPU canvas context.");
+    this.context = context;
+    this.format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device: this.device, format: this.format, alphaMode: "premultiplied" });
+
+    this.bindGroupLayout = this.device.createBindGroupLayout({
+      entries: [{
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: "uniform", minBindingSize: 192 }
+      }]
+    });
+    const module = this.device.createShaderModule({ code: WGSL });
+    const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
+    const makePipeline = topology => this.device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: {
+        module, entryPoint: "vertexMain",
+        buffers: [{
+          arrayStride: 24,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: "float32x3" },
+            { shaderLocation: 1, offset: 12, format: "float32x3" }
+          ]
+        }]
+      },
+      fragment: {
+        module, entryPoint: "fragmentMain",
+        targets: [{
+          format: this.format,
+          blend: {
+            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" }
+          }
+        }]
+      },
+      primitive: { topology, cullMode: topology === "triangle-list" ? "back" : "none" },
+      depthStencil: {
+        format: "depth24plus",
+        depthWriteEnabled: true,
+        depthCompare: "less-equal"
+      }
+    });
+    this.pipelines = {
+      "triangle-list": makePipeline("triangle-list"),
+      "line-list": makePipeline("line-list")
+    };
+    return this;
+  }
+
+  resize(width, height) {
+    if (!this.device) return;
+    this.canvas.width = Math.max(1, width);
+    this.canvas.height = Math.max(1, height);
+    if (this.depthTexture) this.depthTexture.destroy();
+    this.depthTexture = this.device.createTexture({
+      size: [this.canvas.width, this.canvas.height, 1],
+      format: "depth24plus",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    this.depthSize = [this.canvas.width, this.canvas.height];
+  }
+
+  getResource(geometry) {
+    let resource = this.resources.get(geometry);
+    if (resource) return resource;
+    const device = this.device;
+    const vertexBuffer = device.createBuffer({
+      size: geometry.vertices.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+    });
+    device.queue.writeBuffer(vertexBuffer, 0, geometry.vertices);
+    const uniformBuffer = device.createBuffer({
+      size: 256,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    });
+    const bindGroup = device.createBindGroup({
+      layout: this.bindGroupLayout,
+      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 192 } }]
+    });
+    resource = { vertexBuffer, uniformBuffer, bindGroup, count: geometry.count, topology: geometry.topology };
+    this.resources.set(geometry, resource);
+    return resource;
+  }
+
+  render(scene, viewProjection, cameraPosition, timeSeconds) {
+    if (!this.device || !this.context || !this.depthTexture) return;
+    this.drawCalls = 0;
+    const encoder = this.device.createCommandEncoder();
+    const view = this.context.getCurrentTexture().createView();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view,
+        clearValue: { r: scene.clearColor[0], g: scene.clearColor[1], b: scene.clearColor[2], a: 0 },
+        loadOp: "clear",
+        storeOp: "store"
+      }],
+      depthStencilAttachment: {
+        view: this.depthTexture.createView(),
+        depthClearValue: 1,
+        depthLoadOp: "clear",
+        depthStoreOp: "store"
+      }
+    });
+    for (const object of scene.objects) {
+      const resource = this.getResource(object.geometry);
+      const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
+      const model = mat4Model(new Float32Array(16), object.position, rotation, object.scale);
+      const uniforms = new Float32Array(48);
+      uniforms.set(viewProjection, 0);
+      uniforms.set(model, 16);
+      uniforms.set([object.color[0], object.color[1], object.color[2], object.opacity ?? 1], 32);
+      uniforms.set([object.metalness || 0, object.roughness ?? 0.72, 0, object.unlit ? 1 : 0], 36);
+      uniforms.set([scene.lightDirection[0], scene.lightDirection[1], scene.lightDirection[2], 0], 40);
+      uniforms.set([cameraPosition[0], cameraPosition[1], cameraPosition[2], 1], 44);
+      this.device.queue.writeBuffer(resource.uniformBuffer, 0, uniforms);
+      pass.setPipeline(this.pipelines[resource.topology] || this.pipelines["triangle-list"]);
+      pass.setBindGroup(0, resource.bindGroup);
+      pass.setVertexBuffer(0, resource.vertexBuffer);
+      pass.draw(resource.count);
+      this.drawCalls++;
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  dispose() {
+    for (const resource of this.resources.values()) {
+      resource.vertexBuffer.destroy();
+      resource.uniformBuffer.destroy();
+    }
+    this.resources.clear();
+    if (this.depthTexture) this.depthTexture.destroy();
+    if (this.device) this.device.destroy();
+    this.device = null;
+    this.context = null;
+  }
+}
