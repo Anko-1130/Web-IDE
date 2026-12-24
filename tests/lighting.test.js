@@ -14,7 +14,10 @@ test("local point and spot lights pack into the shared backend-neutral ABI", () 
   assert.deepEqual(Array.from(data.slice(4, 8)), [0.5, 0.25, 1, 12]);
   assert.deepEqual(Array.from(data.slice(16, 20)), [-1, 0, 2, 10]);
   assert.deepEqual(Array.from(data.slice(24, 28)), [0, -1, 0, 1]);
-  assert.deepEqual(Array.from(data.slice(28, 32)), [0.9, 0.7, 0, 0]);
+  const packedCone = Array.from(data.slice(28, 32));
+  assert.ok(Math.abs(packedCone[0] - 0.9) < 1e-6);
+  assert.ok(Math.abs(packedCone[1] - 0.7) < 1e-6);
+  assert.deepEqual(packedCone.slice(2), [0, 0]);
 });
 
 test("invalid local lights are rejected without leaking NaN or stale records", () => {
