@@ -788,6 +788,7 @@ export class WebGL2Backend {
       throw new TypeError("scene.waterSurfaceHeight must be a 256x256 Float32Array.");
     }
     const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
     gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,gl.FLOAT,data);
   }
