@@ -39,6 +39,9 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/traceSSR/);
   assert.match(webgl,/uLocalLights\[64\]/);
   assert.match(webgl,/sceneReflectionTexture/);
+  assert.match(renderer,/this\.projection, this\.inverseProjection, this\.view/);
+  assert.match(webgpu,/setBindGroup\(1,this\.emptyBindGroup\)/);
+  assert.match(webgpu,/setBindGroup\(2,this\.lightBindGroup\)/);
   assert.match(webgpu,/blendStart=splits\.y-\(splits\.y-splits\.x\)\*0\.06/);
   assert.match(webgl,/float blendStart = uCascadeSplits\.x \+ \(uCascadeSplits\.y-uCascadeSplits\.x\)\*0\.94/);
   assert.match(webgpu,/magFilter:"nearest",minFilter:"nearest",compare:"less-equal"/);
@@ -117,6 +120,19 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(renderer,/sceneVisibilityObserver/);
   assert.match(renderer,/this\.backend\.kind === "WebGPU"/);
   assert.doesNotMatch(renderer,/backendToggle/);
+});
+
+test("A-F graphics principles are normative and explicitly linked by the renderer documentation", async () => {
+  const [principles, readme] = await Promise.all([
+    readFile(new URL("../engine/GRAPHICS-ABSOLUTE-PRINCIPLES.md", import.meta.url), "utf8"),
+    readEngineFile("README.md")
+  ]);
+  for (const section of ["## A — Lighting system", "## B — Reflection system", "## C — Weather and water system", "## D — Atmosphere system", "## E — Post-processing and image formation", "## F — Material and shader system", "Required review checklist"]) {
+    assert.ok(principles.includes(section), "graphics principles missing " + section);
+  }
+  assert.match(principles,/No implicit quality degradation/);
+  assert.match(principles,/Optimize the implementation, not the image/);
+  assert.match(readme,/GRAPHICS-ABSOLUTE-PRINCIPLES\.md/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
