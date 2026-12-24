@@ -327,7 +327,8 @@ export class EngineRenderer {
       const scaleX = Math.abs(object.scale[0]);
       const scaleY = Math.abs(object.scale[1]);
       const scaleZ = Math.abs(object.scale[2]);
-      if (object._cullScaleX !== scaleX || object._cullScaleY !== scaleY || object._cullScaleZ !== scaleZ) {
+      if (object._cullGeometry !== object.geometry || object._cullScaleX !== scaleX || object._cullScaleY !== scaleY || object._cullScaleZ !== scaleZ) {
+        object._cullGeometry = object.geometry;
         object._cullScaleX = scaleX;
         object._cullScaleY = scaleY;
         object._cullScaleZ = scaleZ;
