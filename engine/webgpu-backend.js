@@ -217,12 +217,24 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
-  let roughness=mix(baseRoughness,max(0.045,baseRoughness*0.24),wetness);
-  let rippleCell=fract(input.worldPosition.xz*0.15)-vec2<f32>(0.5);
-  let rippleRadius=length(rippleCell);
-  let rippleWave=cos(rippleRadius*42.0-uniforms.weatherParams.x*3.7);
-  let rippleAmount=puddleMask*uniforms.surfaceParams.z*0.035*rippleWave;
-  n=normalize(n+vec3<f32>(rippleCell.x*rippleAmount,0.0,rippleCell.y*rippleAmount));
+  let waterFilm=clamp(wetness*(0.42+0.58*puddleMask),0.0,1.0);
+  let filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));
+  let roughness=mix(baseRoughness,filmRoughness,waterFilm);
+  // Three traveling wave fields with distinct directions and wavelengths.
+  // Analytic derivatives perturb the normal without finite-difference texture reads.
+  let ripplePosition=input.worldPosition.xz;
+  let rippleTime=uniforms.weatherParams.x;
+  let waveA=dot(ripplePosition,normalize(vec2<f32>(0.83,0.56)))*8.2-rippleTime*4.6;
+  let waveB=dot(ripplePosition,normalize(vec2<f32>(-0.42,0.91)))*13.7-rippleTime*6.1;
+  let waveC=dot(ripplePosition,normalize(vec2<f32>(0.97,-0.24)))*21.3-rippleTime*8.4;
+  let waveSlopeA=cos(waveA)*0.010;
+  let waveSlopeB=cos(waveB)*0.006;
+  let waveSlopeC=cos(waveC)*0.003;
+  let rippleStrength=puddleMask*uniforms.surfaceParams.z*waterFilm;
+  let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
+    normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
+    normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
+  n=normalize(n+vec3<f32>(rippleGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength));
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
   let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
