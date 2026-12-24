@@ -344,7 +344,7 @@ export class WebGPUBackend {
     shadowPass.setPipeline(this.shadowPipeline);
     for (const object of scene.objects) {
       if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
-      const resource = this.getResource(object.geometry);
+      const resource = this.getResource(object);
       shadowPass.setBindGroup(0, resource.shadowBindGroup);
       shadowPass.setVertexBuffer(0, resource.vertexBuffer);
       shadowPass.draw(resource.count);
@@ -366,7 +366,7 @@ export class WebGPUBackend {
       }
     });
     for (const object of visibleObjects) {
-      const resource = this.getResource(object.geometry);
+      const resource = this.getResource(object);
       pass.setPipeline(this.pipelines[resource.topology] || this.pipelines["triangle-list"]);
       pass.setBindGroup(0, resource.bindGroup);
       pass.setVertexBuffer(0, resource.vertexBuffer);
