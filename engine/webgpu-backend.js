@@ -202,6 +202,67 @@ fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
   return 1.0;
 }
 
+fn fogShadowVisibility(worldPosition:vec3<f32>,viewDepth:f32,l:vec3<f32>)->f32 {
+  let world=vec4<f32>(worldPosition,1.0);
+  let splits=uniforms.cascadeSplits.xyz;
+  let p0=uniforms.lightViewProjection0*world;
+  let p1=uniforms.lightViewProjection1*world;
+  let p2=uniforms.lightViewProjection2*world;
+  if(viewDepth<=splits.x){return sampleCascade(p0,0,l,l);}
+  if(viewDepth<=splits.y){
+    let current=sampleCascade(p1,1,l,l);
+    let blendStart=splits.y-(splits.y-splits.x)*0.06;
+    if(viewDepth>blendStart){
+      return mix(sampleCascade(p0,0,l,l),current,smoothstep(blendStart,splits.y,viewDepth));
+    }
+    return current;
+  }
+  if(viewDepth<=splits.z){
+    let current=sampleCascade(p2,2,l,l);
+    let blendStart=splits.z-(splits.z-splits.y)*0.06;
+    if(viewDepth>blendStart){
+      return mix(sampleCascade(p1,1,l,l),current,smoothstep(blendStart,splits.z,viewDepth));
+    }
+    return current;
+  }
+  return 1.0;
+}
+
+fn integrateVolumetricFog(surfaceColor:vec3<f32>,worldPosition:vec3<f32>,surfaceViewDepth:f32)->vec3<f32> {
+  let baseDensity=max(uniforms.environmentParams.x,0.0);
+  if(baseDensity<=0.000001){return surfaceColor;}
+  let ray=worldPosition-uniforms.cameraPosition.xyz;
+  let totalDistance=length(ray);
+  if(totalDistance<=0.0001){return surfaceColor;}
+  let viewDirection=ray/totalDistance;
+  let lightDirection=normalize(-uniforms.lightDirection.xyz);
+  let anisotropy=0.68;
+  let cosTheta=clamp(dot(lightDirection,viewDirection),-1.0,1.0);
+  let phaseDenominator=pow(max(1.0+anisotropy*anisotropy-2.0*anisotropy*cosTheta,0.001),1.5);
+  let phase=(1.0-anisotropy*anisotropy)/(12.5663706*phaseDenominator);
+  let stepLength=totalDistance/32.0;
+  var transmittance=1.0;
+  var inScattering=vec3<f32>(0.0);
+  for(var stepIndex:i32=0;stepIndex<32;stepIndex=stepIndex+1){
+    let fraction=(f32(stepIndex)+0.5)/32.0;
+    let samplePosition=uniforms.cameraPosition.xyz+viewDirection*(fraction*totalDistance);
+    let heightDensity=exp(clamp(-samplePosition.y*0.035,-5.0,5.0));
+    let density=baseDensity*heightDensity;
+    let opticalDepth=density*stepLength;
+    let segmentTransmittance=exp(-opticalDepth);
+    let sampleViewDepth=surfaceViewDepth*fraction;
+    let shadow=fogShadowVisibility(samplePosition,sampleViewDepth,lightDirection);
+    let ambient=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,
+      clamp(samplePosition.y*0.05+0.5,0.0,1.0))*max(uniforms.environmentParams.y,0.08);
+    let source=uniforms.fogColor.rgb*(ambient*0.35+
+      vec3<f32>(1.8)*phase*12.5663706*shadow);
+    inScattering+=transmittance*(1.0-segmentTransmittance)*source;
+    transmittance*=segmentTransmittance;
+    if(transmittance<0.002){break;}
+  }
+  return surfaceColor*transmittance+inScattering;
+}
+
 @fragment
 fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->SceneOutput {
   var baseColor=uniforms.baseColor;
@@ -212,7 +273,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   }
   if(uniforms.material.z>0.5){
     var unlit:SceneOutput;
-    unlit.color=vec4<f32>(baseColor.rgb,baseColor.a);
+    unlit.color=vec4<f32>(integrateVolumetricFog(baseColor.rgb,input.worldPosition,input.viewDepth),baseColor.a);
     unlit.normalData=vec4<f32>(0.0,0.0,1.0,-1.0);
     unlit.reflection=vec4<f32>(0.0);
     return unlit;
@@ -295,8 +356,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
   var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
-  let fog=1.0-exp(-length(uniforms.cameraPosition.xyz-input.worldPosition)*uniforms.environmentParams.x);
-  color=mix(color,uniforms.fogColor.rgb,clamp(fog,0.0,0.86));
+  color=integrateVolumetricFog(color,input.worldPosition,input.viewDepth);
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
   let reflectionNormal=normalize((uniforms.viewMatrix*vec4<f32>(n,0.0)).xyz);
