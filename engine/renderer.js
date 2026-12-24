@@ -120,15 +120,16 @@ export class EngineRenderer {
       preference === "webgpu" ? ["webgpu", "webgl2"] : ["webgpu", "webgl2"];
     let lastError = null;
     for (const target of attempts) {
+      let attemptedBackend = null;
       try {
         if (target === "webgpu") {
-          const backend = new WebGPUBackend(this.canvas);
-          await backend.initialize();
-          this.backend = backend;
+          attemptedBackend = new WebGPUBackend(this.canvas);
+          await attemptedBackend.initialize();
+          this.backend = attemptedBackend;
         } else {
-          const backend = new WebGL2Backend(this.canvas);
-          await backend.initialize();
-          this.backend = backend;
+          attemptedBackend = new WebGL2Backend(this.canvas);
+          await attemptedBackend.initialize();
+          this.backend = attemptedBackend;
         }
         this.onState({
           status: "ready",
@@ -143,6 +144,7 @@ export class EngineRenderer {
         return this.backend.kind;
       } catch (error) {
         lastError = error;
+        attemptedBackend?.dispose();
         if (target === "webgpu") {
           this.canvas = replaceCanvas(this.canvas);
           this.bindCanvasInput();
@@ -169,7 +171,10 @@ export class EngineRenderer {
     const ratio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
-    if (width === this.lastWidth && height === this.lastHeight) return;
+    if (width === this.lastWidth && height === this.lastHeight) {
+      if (!this.running && !document.hidden) this.startLoop();
+      return;
+    }
     this.lastWidth = width;
     this.lastHeight = height;
     this.backend.resize(width, height);
