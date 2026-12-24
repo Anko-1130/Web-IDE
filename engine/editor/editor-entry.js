@@ -227,7 +227,8 @@ if (input && highlight && lineNumbers) {
   async function saveNow() {
     if (!storageReady) return false;
     if (savePromise) {
-      await savePromise;
+      const pendingResult = await savePromise;
+      if (pendingResult === false) return false;
       if (model.dirty) return saveNow();
       return true;
     }
@@ -249,7 +250,8 @@ if (input && highlight && lineNumbers) {
         savePromise = null;
       });
 
-    await savePromise;
+    const saveResult = await savePromise;
+    if (saveResult === false) return false;
     if (model.dirty) return saveNow();
     updateStatus();
     return true;
