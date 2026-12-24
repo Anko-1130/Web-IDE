@@ -206,6 +206,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
+  assert.match(webgl,/precision highp int/);
   assert.match(webgl,/gl\.RGBA32F/);
   assert.match(webgl,/gl\.RG32UI/);
   assert.match(webgl,/gl\.R32UI/);
