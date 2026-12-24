@@ -7,6 +7,7 @@ import { RenderBatcher } from "../engine/batching.js";
 import { floatToHalf } from "../engine/half-float.js";
 import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/post-processing.js";
 import { TextureStreamManager } from "../engine/texture-streaming.js";
+import { WebGPUBackend } from "../engine/webgpu-backend.js";
 import { createDefaultScene } from "../engine/scene.js";
 
 function makeHdr(width, height, pixels, rle = false) {
@@ -104,6 +105,7 @@ test("opaque meshes batch by geometry and material while transparency stays sort
   const shared=result.colorBatches.find(batch=>batch.instanceCount===2);
   assert.ok(shared);
   assert.equal(shared.geometry,geometry);
+  assert.equal(shared.drawDistance,0,"opaque batches do not calculate transparent sort distance");
   assert.equal(result.shadowBatches.reduce((sum,batch)=>sum+batch.instanceCount,0),4);
   assert.equal(result.shadowBatches.length,1,"shadow casters with shared geometry batch regardless of material");
   assert.equal(shared.instanceData.length>=64,true);
@@ -119,14 +121,31 @@ test("half-float conversion returns standard binary16 representations", () => {
   assert.equal(floatToHalf(Infinity),0x7c00);
 });
 
-test("post-processing profiles scale effects and render targets predictably", () => {
-  const mobile=getPostProcessSettings("Mobile");
-  const ultra=getPostProcessSettings("Ultra");
-  assert.equal(mobile.dofIntensity,0);
-  assert.ok(ultra.ssaoIntensity>mobile.ssaoIntensity);
-  assert.ok(ultra.renderScale>mobile.renderScale);
+test("rendering settings remain visually invariant regardless of device profile input", () => {
+  const baseline=getPostProcessSettings();
+  for(const profile of ["Mobile","Balanced","High","Ultra","Auto",null]) {
+    assert.deepEqual(getPostProcessSettings(profile,0.55),baseline);
+  }
+  assert.equal(baseline.renderScale,1);
+  assert.ok(baseline.ssaoIntensity>0);
+  assert.ok(baseline.bloomIntensity>0);
+  assert.ok(baseline.dofIntensity>0);
   assert.ok(estimateRenderTargetBytes(1920,1080,{hdr:true,bloom:true})>
     estimateRenderTargetBytes(1920,1080,{hdr:false,bloom:false}));
+});
+
+test("WebGPU resource retirement waits for submitted queue work", async () => {
+  let complete;
+  let destroyed = false;
+  const queueDone = new Promise(resolve => { complete = resolve; });
+  const backend = Object.create(WebGPUBackend.prototype);
+  backend.device = { queue: { onSubmittedWorkDone: () => queueDone } };
+  backend.retireResource({ destroy() { destroyed = true; } });
+  assert.equal(destroyed, false, "resource must remain alive while queue work is pending");
+  complete();
+  await queueDone;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(destroyed, true, "resource is destroyed after queue completion");
 });
 
 test("texture streaming enforces a resident memory budget and detaches evicted GPU assets", async () => {
@@ -186,12 +205,10 @@ test("HDR parser rejects inputs beyond its decoded-memory budget before allocati
   assert.throws(()=>parseRadianceHDR(header.buffer),/safe decode budget/);
 });
 
-test("default scene includes real screen-space geometry LOD levels", () => {
+test("default scene keeps full authored geometry without runtime LOD variants", () => {
   const scene=createDefaultScene();
   const sphere=scene.objects.find(object=>object.name==="Pearl Sphere");
   assert.ok(sphere);
-  assert.equal(sphere.lodLevels.length,3);
-  assert.ok(sphere.lodLevels[0].geometry.count>sphere.lodLevels[1].geometry.count);
-  assert.ok(sphere.lodLevels[1].geometry.count>sphere.lodLevels[2].geometry.count);
-  assert.equal(sphere.geometry,sphere.lodLevels[0].geometry);
+  assert.equal(sphere.geometry.count,56*36*6);
+  assert.equal(sphere.lodLevels,undefined);
 });

@@ -6,7 +6,6 @@ import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
 import { WebGPUBackend } from "./webgpu-backend.js";
 import { RenderBatcher } from "./batching.js";
-import { selectGeometryLOD } from "./lod.js";
 import { buildDirectionalCascades } from "./shadow-cascades.js";
 import { getPostProcessSettings } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
@@ -39,10 +38,18 @@ export class EngineRenderer {
     this.scene.cameraTarget = new Float32Array([0, 0.85, 0]);
     this.preference = "auto";
     this.quality = "High";
-    this.maxPixelRatio = 1.6;
     this.renderScale = 1;
-    this.lowFpsSamples = 0;
-    this.stableFpsSamples = 0;
+    this.sceneView = document.getElementById("sceneView");
+    this.sceneVisible = this.isSceneVisible();
+    this.sceneVisibilityObserver = typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(entries => {
+          const entry = entries[entries.length - 1];
+          this.sceneVisible = Boolean(entry?.isIntersecting && entry.intersectionRatio > 0);
+          if (this.sceneVisible && !document.hidden) this.startLoop();
+          else this.stopLoop();
+        }, { threshold: 0 })
+      : null;
+    this.sceneVisibilityObserver?.observe(this.sceneView || this.canvas);
     this.frameId = 0;
     this.running = false;
     this.lastTime = 0;
@@ -60,6 +67,7 @@ export class EngineRenderer {
       distance: 10.8
     };
     this.view = new Float32Array(16);
+    this.scene.cameraViewMatrix = this.view;
     this.projection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
     this.frustumPlanes = Array.from({ length: 6 }, () => new Float32Array(4));
@@ -78,10 +86,17 @@ export class EngineRenderer {
       this.resizeObserver.observe(target);
     }
     this.visibilityHandler = () => {
-      if (document.hidden) this.stopLoop();
-      else this.startLoop();
+      if (document.hidden || !this.isSceneVisible()) this.stopLoop();
+      else { this.sceneVisible = true; this.startLoop(); }
     };
     document.addEventListener("visibilitychange", this.visibilityHandler);
+  }
+
+  isSceneVisible() {
+    if (document.hidden) return false;
+    const target = this.sceneView || this.canvas;
+    const rect = target?.getBoundingClientRect();
+    return Boolean(target && target.getClientRects().length && rect?.width > 0 && rect?.height > 0);
   }
 
   bindCanvasInput() {
@@ -173,13 +188,12 @@ export class EngineRenderer {
         }
         const resourceBackend = this.backend;
         this.textureManager = new TextureStreamManager({
-          maxBytes: (navigator.deviceMemory || 4) <= 4 ? 64 * 1024 * 1024 : 192 * 1024 * 1024,
+          maxBytes: 192 * 1024 * 1024,
           upload: asset => resourceBackend.uploadTexture?.(asset) ?? Promise.resolve(null),
           onEvict: id => resourceBackend.setMaterialTexture?.(id, null),
           onState: state => this.onState({ status: "asset", asset: state })
         });
-        const qualitySelect = document.getElementById("qualitySelect");
-        this.setQuality(qualitySelect?.value || "High");
+        this.setQuality();
         if (this.environmentIbl) {
           await this.backend.setEnvironmentIBL?.(this.environmentIbl);
         } else if (this.environmentUrl) {
@@ -223,7 +237,8 @@ export class EngineRenderer {
       this.stopLoop();
       return;
     }
-    const ratio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio) * (this.postSettings?.renderScale || 1);
+    if (!this.sceneVisible || !this.isSceneVisible()) { this.stopLoop(); return; }
+    const ratio = Math.max(1, window.devicePixelRatio || 1);
     const width = Math.max(1, Math.round(rect.width * ratio));
     const height = Math.max(1, Math.round(rect.height * ratio));
     if (width === this.lastWidth && height === this.lastHeight) {
@@ -241,27 +256,13 @@ export class EngineRenderer {
     this.backend?.setPostProcessSettings?.(this.postSettings);
   }
 
-  setQuality(name) {
-    const allowed = ["Auto", "Mobile", "Balanced", "High", "Ultra"];
-    this.quality = allowed.includes(name) ? name : "Auto";
-    const mobile = window.matchMedia("(max-width: 767px)").matches;
-    const lowMemory = (navigator.deviceMemory || 8) <= 4;
-    const profiles = {
-      Auto: mobile || lowMemory
-        ? { pixelRatio: 1.15, shadowResolution: 768 }
-        : { pixelRatio: 1.65, shadowResolution: 1280 },
-      Mobile: { pixelRatio: 1.0, shadowResolution: 512 },
-      Balanced: { pixelRatio: 1.25, shadowResolution: 768 },
-      High: { pixelRatio: 1.6, shadowResolution: 1024 },
-      Ultra: { pixelRatio: 2.0, shadowResolution: 1536 }
-    };
-    const profile = profiles[this.quality];
-    this.maxPixelRatio = profile.pixelRatio;
+  setQuality() {
+    // Compatibility entry point: visual quality is deliberately invariant.
+    this.quality = "Fixed";
     this.renderScale = 1;
-    this.updatePostSettings();
-    this.lowFpsSamples = 0;
-    this.stableFpsSamples = 0;
-    this.backend?.setShadowResolution(profile.shadowResolution);
+    this.postSettings = getPostProcessSettings();
+    this.backend?.setPostProcessSettings?.(this.postSettings);
+    this.backend?.setShadowResolution(1024);
     this.lastCameraState = null;
     this.lastWidth = 0;
     this.lastHeight = 0;
@@ -269,7 +270,7 @@ export class EngineRenderer {
     this.onState({
       status: this.backend ? "ready" : "loading",
       backend: this.backend?.kind,
-      message: this.quality + " quality · shadow map " + profile.shadowResolution + "px"
+      message: "Fixed rendering quality · native viewport resolution · 1024px shadow maps"
     });
   }
 
@@ -323,15 +324,19 @@ export class EngineRenderer {
   updateVisibleObjects() {
     this.visibleObjects.length = 0;
     for (const object of this.scene.objects) {
-      const localRadius = object.geometry.boundsRadius ?? 1.75;
-      const maxScale = Math.max(
-        Math.abs(object.scale[0]),
-        Math.abs(object.scale[1]),
-        Math.abs(object.scale[2])
-      );
-      const radius = localRadius * maxScale;
-      const lodGeometry = selectGeometryLOD(object, this.cameraPosition, this.canvas.height, Math.PI / 3.2);
-      object._resolvedGeometry = lodGeometry;
+      const scaleX = Math.abs(object.scale[0]);
+      const scaleY = Math.abs(object.scale[1]);
+      const scaleZ = Math.abs(object.scale[2]);
+      if (object._cullGeometry !== object.geometry || object._cullScaleX !== scaleX || object._cullScaleY !== scaleY || object._cullScaleZ !== scaleZ) {
+        object._cullGeometry = object.geometry;
+        object._cullScaleX = scaleX;
+        object._cullScaleY = scaleY;
+        object._cullScaleZ = scaleZ;
+        object._cullRadius = (object.geometry.boundsRadius ?? 1.75) * Math.max(scaleX, scaleY, scaleZ);
+      }
+      const radius = object._cullRadius;
+      // Preserve authored geometry at every distance; frustum culling is the
+      // only visibility optimization that may omit an object.
       if (sphereIntersectsFrustum(this.frustumPlanes, object.position, radius)) {
         this.visibleObjects.push(object);
       }
@@ -340,6 +345,7 @@ export class EngineRenderer {
 
   frame(now) {
     if (!this.running) return;
+    if (document.hidden || !this.sceneVisible || !this.isSceneVisible()) { this.stopLoop(); return; }
     if (!this.backend || this.canvas.clientWidth < 1 || this.canvas.clientHeight < 1) {
       this.stopLoop();
       return;
@@ -363,32 +369,6 @@ export class EngineRenderer {
       this.fps = this.frameCount * 1000 / elapsed;
       this.frameCount = 0;
       this.lastStatsAt = now;
-      if (this.quality === "Auto") {
-        if (this.fps < 48) {
-          this.lowFpsSamples++;
-          this.stableFpsSamples = 0;
-          if (this.lowFpsSamples >= 3 && this.renderScale > 0.68) {
-            this.renderScale = Math.max(0.68, this.renderScale - 0.1);
-            this.updatePostSettings();
-            this.lowFpsSamples = 0;
-            this.lastWidth = 0;
-            this.resize();
-          }
-        } else if (this.fps > 58) {
-          this.stableFpsSamples++;
-          this.lowFpsSamples = 0;
-          if (this.stableFpsSamples >= 10 && this.renderScale < 1) {
-            this.renderScale = Math.min(1, this.renderScale + 0.05);
-            this.updatePostSettings();
-            this.stableFpsSamples = 0;
-            this.lastWidth = 0;
-            this.resize();
-          }
-        } else {
-          this.lowFpsSamples = 0;
-          this.stableFpsSamples = 0;
-        }
-      }
       this.onState({
         status: "ready",
         backend: this.backend.kind,
@@ -396,8 +376,8 @@ export class EngineRenderer {
         frameMs: Number(this.frameMs.toFixed(2)),
         drawCalls: this.backend.drawCalls,
         resolution: this.canvas.width + "×" + this.canvas.height,
-        quality: this.quality,
-        renderScale: Number(this.renderScale.toFixed(2))
+        quality: "Fixed",
+        renderScale: 1
       });
     }
   }
@@ -457,7 +437,7 @@ export class EngineRenderer {
   }
 
   startLoop() {
-    if (this.running || document.hidden) return;
+    if (this.running || document.hidden || !this.sceneVisible || !this.isSceneVisible()) return;
     this.running = true;
     this.lastTime = 0;
     this.lastStatsAt = performance.now();
@@ -473,6 +453,7 @@ export class EngineRenderer {
   dispose() {
     this.stopLoop();
     if (this.resizeObserver) this.resizeObserver.disconnect();
+    this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
     this.environmentController?.abort();
     this.textureManager?.dispose();

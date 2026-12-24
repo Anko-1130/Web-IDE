@@ -68,11 +68,11 @@ export class RenderBatcher {
       if (!geometry || !geometry.vertices || !geometry.count) continue;
       const transparent = (object.opacity ?? 1) < 0.999;
       const keyBase = geometryId(geometry) + "|" + materialKey(object);
-      const distance = Math.hypot(
+      const distance = transparent ? Math.hypot(
         object.position[0] - cameraPosition[0],
         object.position[1] - cameraPosition[1],
         object.position[2] - cameraPosition[2]
-      );
+      ) : 0;
       const key = transparent ? keyBase + "|transparent|" + objectId(object) : keyBase;
       let record = this.records.get(key);
       if (!record) {

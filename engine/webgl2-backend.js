@@ -230,6 +230,8 @@ export class WebGL2Backend {
     this.drawCalls = 0;
     this.viewMatrixScratch = new Float32Array(16);
     this.cascadeMatrixScratch = new Float32Array(48);
+    this.cascadeSplitScratch = new Float32Array(3);
+    this.shadowResourceScratch = [];
     this.gl = null;
     this.program = null;
     this.uniforms = null;
@@ -516,6 +518,15 @@ export class WebGL2Backend {
     }));
     this.usedResources.clear();
     const shadowBatches = batches?.shadowBatches || [];
+    // Instance transforms are identical for all three cascades. Upload each
+    // shadow batch once, then reuse the same GPU stream for every cascade.
+    this.shadowResourceScratch.length = shadowBatches.length;
+    for (let index = 0; index < shadowBatches.length; index++) {
+      const batch = shadowBatches[index];
+      const resource = this.getResource(batch.geometry);
+      this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
+      this.shadowResourceScratch[index] = resource;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
     gl.viewport(0, 0, this.shadowSize * 3, this.shadowSize);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -523,9 +534,9 @@ export class WebGL2Backend {
     for (let cascade = 0; cascade < 3; cascade++) {
       gl.viewport(cascade * this.shadowSize, 0, this.shadowSize, this.shadowSize);
       gl.uniformMatrix4fv(this.shadowUniforms.lightViewProjection, false, cascades.matrices[cascade]);
-      for (const batch of shadowBatches) {
-        const resource = this.getResource(batch.geometry);
-        this.uploadInstances(resource, batch.instanceData.subarray(0, batch.instanceCount * 32));
+      for (let index = 0; index < shadowBatches.length; index++) {
+        const batch = shadowBatches[index];
+        const resource = this.shadowResourceScratch[index];
         gl.bindVertexArray(resource.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, resource.count, batch.instanceCount);
         this.drawCalls++;
@@ -541,13 +552,16 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uShadowMap, 0);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
-    const viewMatrix = this.viewMatrixScratch;
-    mat4LookAt(viewMatrix, cameraPosition, scene.cameraTarget || [0, 0.85, 0]);
+    const viewMatrix = scene.cameraViewMatrix || this.viewMatrixScratch;
+    if (!scene.cameraViewMatrix) mat4LookAt(viewMatrix, cameraPosition, scene.cameraTarget || [0, 0.85, 0]);
     gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, viewMatrix);
     const packedCascades = this.cascadeMatrixScratch;
     for (let cascade = 0; cascade < 3; cascade++) packedCascades.set(cascades.matrices[cascade], cascade * 16);
     gl.uniformMatrix4fv(this.uniforms["uLightViewProjection[0]"], false, packedCascades);
-    gl.uniform3fv(this.uniforms.uCascadeSplits, cascades.splits.subarray(1, 4));
+    this.cascadeSplitScratch[0] = cascades.splits[1];
+    this.cascadeSplitScratch[1] = cascades.splits[2];
+    this.cascadeSplitScratch[2] = cascades.splits[3];
+    gl.uniform3fv(this.uniforms.uCascadeSplits, this.cascadeSplitScratch);
     gl.uniform3fv(this.uniforms.uLightDirection, scene.lightDirection);
     gl.uniform3fv(this.uniforms.uCameraPosition, cameraPosition);
     gl.uniform3fv(this.uniforms.uEnvironmentTop, scene.environmentTop);
