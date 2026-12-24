@@ -286,6 +286,8 @@ export class WebGPUBackend {
     this.depthTexture = null;
     this.sceneColorTexture = null;
     this.shadowTexture = null;
+    this.retiredTextures = [];
+    this.retireScheduled = false;
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
@@ -315,8 +317,21 @@ export class WebGPUBackend {
     return this;
   }
 
+  retireTexture(texture) {
+    if(!texture) return;
+    this.retiredTextures.push(texture);
+    if(this.retireScheduled || !this.device) return;
+    this.retireScheduled=true;
+    const device=this.device;
+    device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>{
+      for(const retired of this.retiredTextures) retired.destroy();
+      this.retiredTextures.length=0;
+      this.retireScheduled=false;
+    });
+  }
+
   createShadowTexture() {
-    if (this.shadowTexture) this.shadowTexture.destroy();
+    if (this.shadowTexture) this.retireTexture(this.shadowTexture);
     this.shadowTexture = this.device.createTexture({
       size:{width:this.shadowSize,height:this.shadowSize,depthOrArrayLayers:3},
       format:"depth32float",
@@ -407,8 +422,8 @@ export class WebGPUBackend {
     this.prefilterMaxMip=ibl.prefiltered.length-1;
     this.environmentReady=1;
     for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
-    oldIrradiance?.destroy();
-    oldPrefilter?.destroy();
+    this.retireTexture(oldIrradiance);
+    this.retireTexture(oldPrefilter);
   }
 
   async createLayoutsAndPipelines() {
@@ -485,7 +500,7 @@ export class WebGPUBackend {
     this.shadowDummyLayout=this.mainBindGroupLayout;
   }
 
-  async setShadowResolution(size) {
+  setShadowResolution(size) {
     if(!this.device||size===this.shadowSize) return;
     this.shadowSize=size;
     this.createShadowTexture();
@@ -493,8 +508,8 @@ export class WebGPUBackend {
   }
 
   createPostTargets() {
-    if(this.sceneColorTexture) this.sceneColorTexture.destroy();
-    if(this.depthTexture) this.depthTexture.destroy();
+    if(this.sceneColorTexture) this.retireTexture(this.sceneColorTexture);
+    if(this.depthTexture) this.retireTexture(this.depthTexture);
     this.sceneColorTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
       format:"rgba16float",
@@ -818,6 +833,8 @@ export class WebGPUBackend {
     this.depthTexture?.destroy();
     this.sceneColorTexture?.destroy();
     this.shadowTexture?.destroy();
+    for(const texture of this.retiredTextures) texture.destroy();
+    this.retiredTextures.length=0;
     this.irradianceTexture?.destroy();
     this.prefilterTexture?.destroy();
     this.whiteTexture?.destroy();
