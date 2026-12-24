@@ -239,11 +239,19 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
 `;
 
 const POST_WGSL = `
-struct PostUniforms { params: vec4<f32>, lens: vec4<f32>, depth: vec4<f32> };
+struct PostUniforms {
+  inverseProjection: mat4x4<f32>,
+  projection: mat4x4<f32>,
+  params: vec4<f32>,
+  lens: vec4<f32>,
+  depth: vec4<f32>
+};
 @group(0) @binding(0) var sceneTexture: texture_2d<f32>;
 @group(0) @binding(1) var depthTexture: texture_depth_2d;
 @group(0) @binding(2) var postSampler: sampler;
 @group(0) @binding(3) var<uniform> settings: PostUniforms;
+@group(0) @binding(4) var normalTexture: texture_2d<f32>;
+@group(0) @binding(5) var reflectionTexture: texture_2d<f32>;
 struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
 @vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
   var out:FullscreenOutput;
@@ -258,22 +266,104 @@ fn linearDepth(depth:f32)->f32{
   let z=depth*2.0-1.0;
   return (2.0*settings.lens.x*settings.lens.y)/(settings.lens.y+settings.lens.x-z*(settings.lens.y-settings.lens.x));
 }
+fn reconstructViewPosition(uv:vec2<f32>,depth:f32)->vec3<f32>{
+  let ndc=vec3<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,depth*2.0-1.0);
+  let view=settings.inverseProjection*vec4<f32>(ndc,1.0);
+  return view.xyz/max(abs(view.w),0.00001)*sign(view.w);
+}
+fn decodeOctahedral(encoded:vec2<f32>)->vec3<f32>{
+  let f=encoded*2.0-vec2<f32>(1.0);
+  var n=vec3<f32>(f,1.0-abs(f.x)-abs(f.y));
+  if(n.z<0.0){n=vec3<f32>((vec2<f32>(1.0)-abs(n.yx))*sign(n.xy),n.z);}
+  return normalize(n);
+}
 fn aces(x:vec3<f32>)->vec3<f32>{
   return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),vec3<f32>(0.0),vec3<f32>(1.0));
 }
+fn depthAt(uv:vec2<f32>,dimensions:vec2<u32>)->f32{
+  let coord=clamp(vec2<i32>(uv*vec2<f32>(dimensions)),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
+  return textureLoad(depthTexture,coord,0);
+}
+fn colorAt(uv:vec2<f32>)->vec3<f32>{
+  return textureSample(sceneTexture,postSampler,clamp(uv,vec2<f32>(0.001),vec2<f32>(0.999))).rgb;
+}
+fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f32,dimensions:vec2<u32>)->vec4<f32>{
+  if(direction.z>=-0.015||roughness>=0.88){return vec4<f32>(0.0);}
+  var previousT=0.08;
+  var hitT=0.0;
+  var hitUv=sourceUv;
+  var hit=false;
+  for(var i:u32=0u;i<32u;i=i+1u){
+    let stepValue=f32(i+1u);
+    let rayT=0.12+stepValue*0.22+stepValue*stepValue*0.018;
+    let rayPosition=origin+direction*rayT;
+    let clip=settings.projection*vec4<f32>(rayPosition,1.0);
+    if(clip.w<=0.0001){break;}
+    let ndc=clip.xy/clip.w;
+    let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+    if(any(uv<=vec2<f32>(0.002))||any(uv>=vec2<f32>(0.998))){break;}
+    let sampledDepth=depthAt(uv,dimensions);
+    if(sampledDepth<0.999999){
+      let scenePosition=reconstructViewPosition(uv,sampledDepth);
+      let rayDepth=-rayPosition.z;
+      let surfaceDepth=-scenePosition.z;
+      let thickness=max(0.08,rayDepth*0.012);
+      if(rayDepth>=surfaceDepth&&rayDepth-surfaceDepth<=thickness&&rayT>0.25){
+        var low=previousT;
+        var high=rayT;
+        for(var refine:u32=0u;refine<5u;refine=refine+1u){
+          let middle=(low+high)*0.5;
+          let middlePosition=origin+direction*middle;
+          let middleClip=settings.projection*vec4<f32>(middlePosition,1.0);
+          let middleNdc=middleClip.xy/middleClip.w;
+          let middleUv=vec2<f32>(middleNdc.x*0.5+0.5,0.5-middleNdc.y*0.5);
+          let middleDepth=depthAt(middleUv,dimensions);
+          let sampledPosition=reconstructViewPosition(middleUv,middleDepth);
+          if(middleDepth<0.999999&&-middlePosition.z>=-sampledPosition.z){high=middle;}else{low=middle;}
+        }
+        let refinedPosition=origin+direction*high;
+        let refinedClip=settings.projection*vec4<f32>(refinedPosition,1.0);
+        let refinedNdc=refinedClip.xy/refinedClip.w;
+        hitUv=vec2<f32>(refinedNdc.x*0.5+0.5,0.5-refinedNdc.y*0.5);
+        hitT=high;
+        hit=true;
+        break;
+      }
+    }
+    previousT=rayT;
+  }
+  if(!hit){return vec4<f32>(0.0);}
+  let edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
+  let confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
+  return vec4<f32>(colorAt(hitUv),confidence);
+}
 @fragment fn fullscreenFragment(input:FullscreenOutput)->@location(0) vec4<f32>{
-  let dimensions=vec2<f32>(textureDimensions(sceneTexture));
-  let texel=1.0/dimensions;
+  let dimensions=textureDimensions(sceneTexture);
+  let dimensionsF=vec2<f32>(dimensions);
+  let texel=1.0/dimensionsF;
   var color=textureSample(sceneTexture,postSampler,input.uv).rgb;
-  let centerDepth=linearDepth(textureLoad(depthTexture,vec2<i32>(input.position.xy),0));
+  let rawDepth=depthAt(input.uv,dimensions);
+  let centerDepth=linearDepth(rawDepth);
+  let normalData=textureLoad(normalTexture,vec2<i32>(input.position.xy),0);
+  let roughness=normalData.z;
+  let metallic=normalData.w;
+  if(metallic>=0.0&&roughness<0.88&&rawDepth<0.999999){
+    let viewPosition=reconstructViewPosition(input.uv,rawDepth);
+    let viewNormal=decodeOctahedral(normalData.xy);
+    let reflection=traceSSR(input.uv,viewPosition+viewNormal*0.035,reflect(normalize(viewPosition),viewNormal),roughness,dimensions);
+    if(reflection.a>0.0){
+      let environmentSpecular=textureSample(reflectionTexture,postSampler,input.uv).rgb;
+      let screenSpecular=reflection.rgb*mix(vec3<f32>(0.04),vec3<f32>(1.0),clamp(metallic,0.0,1.0));
+      color+=(screenSpecular-environmentSpecular)*reflection.a;
+    }
+  }
   var occlusion=0.0;
   let offsets=array<vec2<f32>,8>(
     vec2<f32>(1.0,0.0),vec2<f32>(-1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,-1.0),
     vec2<f32>(0.707,0.707),vec2<f32>(-0.707,0.707),vec2<f32>(0.707,-0.707),vec2<f32>(-0.707,-0.707)
   );
   for(var i:u32=0u;i<8u;i=i+1u){
-    let uv=clamp(input.uv+offsets[i]*texel*2.0,vec2<f32>(0.001),vec2<f32>(0.999));
-    let sampleDepth=linearDepth(textureLoad(depthTexture,vec2<i32>(uv*dimensions),0));
+    let sampleDepth=linearDepth(depthAt(clamp(input.uv+offsets[i]*texel*2.0,vec2<f32>(0.001),vec2<f32>(0.999)),dimensions));
     let delta=centerDepth-sampleDepth;
     occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
   }
@@ -284,23 +374,22 @@ fn aces(x:vec3<f32>)->vec3<f32>{
     vec2<f32>(1.0,1.0),vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,-1.0)
   );
   for(var i:u32=0u;i<8u;i=i+1u){
-    let sampleColor=textureSample(sceneTexture,postSampler,clamp(input.uv+bloomOffsets[i]*texel*settings.lens.z,vec2<f32>(0.001),vec2<f32>(0.999))).rgb;
-    let luminance=dot(sampleColor,vec3<f32>(0.2126,0.7152,0.0722));
-    bloom+=sampleColor*smoothstep(settings.params.w,settings.params.w+0.25,luminance);
+    let sampleValue=textureSample(sceneTexture,postSampler,clamp(input.uv+bloomOffsets[i]*texel*settings.lens.z,vec2<f32>(0.001),vec2<f32>(0.999))).rgb;
+    let luminance=dot(sampleValue,vec3<f32>(0.2126,0.7152,0.0722));
+    bloom+=sampleValue*smoothstep(settings.params.w,settings.params.w+0.25,luminance);
   }
   bloom*=settings.params.y/8.0;
   let focusDelta=abs(centerDepth-settings.lens.w);
   let blurAmount=clamp((focusDelta-settings.depth.x)/max(settings.depth.x,0.001),0.0,1.0)*settings.params.z;
-  let blur=(
-    textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(2.0,0.0)).rgb+
+  let blur=(textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(2.0,0.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(2.0,0.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(0.0,2.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(0.0,2.0)).rgb)*0.25;
   color=mix(color,blur,blurAmount);
   color=aces(color*ao+bloom);
-  color=pow(color,vec3<f32>(1.0/2.2));
-  return vec4<f32>(color,1.0);
+  return vec4<f32>(pow(color,vec3<f32>(1.0/2.2)),1.0);
 }
+
 `;
 
 const MIPMAP_WGSL = `
