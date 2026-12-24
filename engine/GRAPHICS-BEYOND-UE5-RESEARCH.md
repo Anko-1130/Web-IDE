@@ -1,0 +1,85 @@
+# Rendering Quality Frontier: UE5.9 Review and Web-Native Approach
+
+**Purpose:** define a measurable graphics-quality target for Lighting/GI/IBL/Clustered Lighting, Reflections, Weather/Water, and Atmosphere. This is about image formation and physical rendering capability, not FPS or lower GPU cost.
+
+## 1. UE5.9 capability review (Epic official documentation)
+
+Reviewed Epic documentation:
+- Lumen Technical Details: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine
+- Lumen Performance Guide: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
+- MegaLights: https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine
+- Reflection architecture: https://dev.epicgames.com/documentation/unreal-engine/introduction-to-rendering-in-unreal-engine-for-unity-developers
+- Planar Reflections: https://dev.epicgames.com/documentation/unreal-engine/planar-reflections-in-unreal-engine
+- Reflection Captures: https://dev.epicgames.com/documentation/unreal-engine/reflections-captures-in-unreal-engine
+- Water System: https://dev.epicgames.com/documentation/unreal-engine/water-system-in-unreal-engine
+- Volumetric Fog: https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine
+- Physically Based Materials: https://dev.epicgames.com/documentation/unreal-engine/physically-based-materials-in-unreal-engine
+
+### Lighting, GI and IBL
+
+UE5.9 Lumen combines screen traces with either software tracing against signed distance fields or hardware ray tracing against triangles. Hardware tracing can evaluate hit lighting for more accurate reflections; software tracing has representation limits for some geometry, materials and deformation workflows. Lumen does not support forward shading and is not a universal path across all rendering profiles.
+
+MegaLights is stochastic direct lighting: it importance-samples relevant lights with a fixed per-pixel ray budget. It supports large numbers of area lights and volumetric participation, but the finite sampling budget means quality depends on lighting complexity and sample/denoising behavior.
+
+Reflection Captures provide approximate local environment data. Epic documents parallax/projection errors, static-capture limitations for dynamic objects and resolution limits. IBL is a stable environment term, not a substitute for visibility-aware dynamic transport.
+
+### Reflections
+
+UE5.9 composes SSR, Planar Reflections, Reflection Captures and Lumen according to the active rendering method. SSR is view-dependent and cannot recover off-screen surfaces. Planar Reflections render the scene again from the reflected viewpoint, giving accurate planar results at substantial cost. Reflection Captures approximate geometry and can leak across differing lighting regions.
+
+### Weather and water
+
+The Water System supplies spline-driven river/lake/ocean surfaces, meshing workflows, materials and gameplay integration such as ripples and wakes. This is a capable water authoring system; it is not by itself a claim that every surface is solved by a fully coupled fluid simulation. Weather must be evaluated as a coupled surface/volume problem, not as isolated rain sprites.
+
+### Atmosphere
+
+Volumetric Fog evaluates participating-media density and lighting in a camera-frustum-aligned voxel volume. It supports local volume materials and multiple light classes. Epic documents temporal reprojection artifacts such as trails from fast-changing lights and undersampling when view distance grows without sufficient depth slices.
+
+## 2. Our target: reference-oriented rendering, not feature-name parity
+
+A feature is not graphically superior merely because it exists or runs faster. The target is to reduce visible error against a converged reference image and reproduce phenomena captured by that reference, including multiple-bounce transport, visibility, off-screen reflection content and coupled water/atmosphere interactions.
+
+### A. Lighting / GI / IBL / Clustered Lighting
+
+1. **Radiometric HDR contract:** scene-linear radiance, documented light units, explicit exposure, multiple-scattering energy handling and no early clamp. Preserve semantics in WGSL and GLSL ES 3.00.
+2. **Multiple-scattering microfacet BRDF:** GGX with height-correlated masking-shadowing, Fresnel and energy compensation for inter-reflection within rough microfacets. Extend with anisotropy, clear coat and area-light integration while preserving energy conservation.
+3. **Lossless clustered assignment:** logarithmic-Z clusters with conservative projected light bounds, CSR offset/index lists and no per-cluster truncation. WebGPU consumes storage buffers; WebGL2 consumes equivalent float textures/texelFetch. Spot-cone and BRDF evaluation belongs in the shading stage.
+4. **Area emitters:** integrate finite emitter shape and radiance over visible solid angle using LTC or stochastic integration with a converged/reference mode.
+5. **Dynamic indirect light:** scene acceleration structure and multiple-bounce radiance transport. Long-term target: spatiotemporal reservoir sampling plus a world-space radiance cache/probe hierarchy, visibility-aware updates and explicit cache invalidation for moving geometry/lights. Provide a high-sample reference mode to measure bias and denoising error.
+6. **IBL:** spherical-harmonic diffuse irradiance plus solid-angle-correct specular prefiltering, BRDF integration, roughness-aware multi-scattering energy compensation and local probes with box/parallax correction. Keep environment IBL as fallback for rays with no valid hit.
+
+### B. Reflections
+
+1. **Hierarchical stochastic SSR:** traverse a min/max depth hierarchy, refine ray hits, sample a roughness-aware cone and temporally accumulate with disocclusion rejection. SSR is not a complete visibility source.
+2. **World-space ray fallback:** trace a BVH for off-screen and occluded content. Primary, GI and reflection rays must use the same geometry/material representation.
+3. **Planar captures:** reflected-camera rendering with oblique clip planes, correct winding, independent capture scheduling and HDR pre-tone-map composition. This is a specialized accurate path for planes, not a universal reflection system.
+4. **Reflection probes:** parallax-corrected local OBB and global environment probes, with radiance/visibility metadata, overlap weighting, temporal updates and stable transitions. Blend SSR, world-space hits, planar results, probes and IBL by confidence and physical validity.
+
+### C. Weather / water
+
+1. **Coupled rain-to-surface transport:** precipitation flux updates wetness and a shallow-water film/height field; flow follows gravity, surface slope and permeability; evaporation/drainage conserve the expected water budget.
+2. **Multi-scale waves:** long-wave spectral ocean components plus short-wave stochastic ripples; displacement and analytic derivatives feed normals, reflections and foam consistently.
+3. **Impact response:** raindrop impacts inject impulses into the surface field and generate splash crowns, secondary droplets and capillary waves. Do not model every interaction as a decorative billboard.
+4. **Optical water:** Fresnel, Beer-Lambert absorption, wavelength-dependent scattering, thin-film interference where applicable, depth-aware refraction, caustic transport and film-driven roughness variation.
+5. **Droplets:** approximate adhesion, gravity, coalescence and airflow on vehicle glass/body surfaces; use the same droplets for refraction, lensing, normals and motion.
+
+### D. Atmosphere
+
+1. **Participating media:** explicit extinction, single/multiple scattering, Rayleigh/Mie/Henyey-Greenstein phase functions and HDR radiance integration.
+2. **Shadowed volumetrics:** inject direct and indirect lighting into a 3D froxel field, include volumetric shadow visibility and integrate transmittance front-to-back per pixel.
+3. **Temporal stability:** motion/depth reprojection with history validation; disocclusion, density changes and fast lights reject stale history instead of producing trails.
+4. **Local media:** compose height fog, local density volumes, mist and smoke in one coefficient field, avoiding inconsistent independent fog layers.
+
+## 3. Quality acceptance and comparison protocol
+
+- Compare identical camera paths, geometry, materials, textures, lights, weather state, output resolution, color space, tone mapper and exposure.
+- Compare against a converged offline path-traced reference where possible; report linear-HDR RMSE/relative luminance error, perceptual color error after display transform and blinded expert image review.
+- Include indoor multi-bounce, dense emissive night city, glossy metallic vehicles, wet asphalt with off-screen emitters, planar water, moving lights in fog, camera cuts/disocclusion and high-frequency rain/water impacts.
+- Do not count FPS, GPU milliseconds, memory, upscaling, lower resolution, denoising aggressiveness or dynamic quality reduction as a graphics-quality win.
+- A claim that this engine visually exceeds UE5 requires same-condition output captures and a documented comparison. Repository unit tests and shader-contract tests verify implementation correctness, not final perceptual superiority.
+
+## 4. Implemented foundation in this increment
+
+The clustered-light builder adds deterministic logarithmic-Z lists, conservative near-plane handling and no per-cluster cap. Its tests verify retention beyond 16 lights, stable ordering, conservative coverage, invalid-input rejection and argument boundaries.
+
+**Not complete yet:** GPU consumption by the WebGPU and WebGL2 shaders, multiple-bounce GI, hierarchical SSR, planar captures, reflection probes, coupled fluid simulation and volumetric integration remain in progress until connected to both renderers and validated.
