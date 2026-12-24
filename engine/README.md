@@ -20,7 +20,7 @@ The renderer is an independent browser-native implementation. It does not import
 - Cosine-weighted diffuse irradiance convolution and Hammersley/GGX importance-sampled specular prefilter mips.
 - Import of HDR environment files directly from the Scene toolbar.
 - Three cascaded directional shadow maps with stable light-space texel snapping, PCF filtering and split blending.
-- Shared point/spot light packing and PBR direct-light evaluation in WebGL2 GLSL and WebGPU WGSL. The current first-stage shader list carries up to 16 valid local lights; scenes exceeding this current capacity must not be treated as fully lit. Clustered/tiled light lists are a required scale-up milestone.
+- Shared point/spot light packing and PBR direct-light evaluation in WebGL2 GLSL and WebGPU WGSL. The current first-stage shader list carries up to 16 valid local lights. Overflow is explicitly reported to the developer console; excess authored lights are not rendered until clustered/tiled light lists replace this bootstrap path. This is a documented current limitation, not a final lighting design.
 - Opaque screen-space reflections from depth and octahedral view-normal MRTs, blended over existing HDR environment specular when ray confidence is high. SSR is screen-bounded by definition and cannot replace planar/local probes or IBL.
 - GPU instancing and material batching for opaque objects; sorted transparent instances.
 - Position/normal/UV vertex streams, inverse-transpose normal transforms, streamed base-color textures and mip chains.
