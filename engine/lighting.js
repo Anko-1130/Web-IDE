@@ -42,6 +42,7 @@ export function packLocalLights(lights, output = new Float32Array(MAX_LOCAL_LIGH
         color.some(channel => channel < 0)) continue;
 
     let direction = readVec3(light.direction, [0, -1, 0]);
+    if (!direction) continue;
     const directionLength = Math.hypot(...direction);
     if (light.type === "spot" && directionLength < 1e-6) continue;
     direction = direction.map(value => value / (directionLength || 1));
