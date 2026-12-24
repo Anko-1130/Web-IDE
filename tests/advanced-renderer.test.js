@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRadianceHDR, prefilterRadianceHDR } from "../engine/hdr-environment.js";
+import { parseRadianceHDR, parseRadianceHDRAsync, prefilterRadianceHDR } from "../engine/hdr-environment.js";
 import { buildDirectionalCascades } from "../engine/shadow-cascades.js";
 import { selectGeometryLOD } from "../engine/lod.js";
 import { RenderBatcher } from "../engine/batching.js";
@@ -165,4 +165,19 @@ test("queued texture requests reject immediately when the manager is disposed", 
   const pending = manager.request("queued", "never-fetched.png");
   manager.dispose();
   await assert.rejects(pending, error => error.name === "AbortError");
+});
+
+test("asynchronous HDR parsing matches the synchronous decoder and honors cancellation", async () => {
+  const buffer=makeHdr(2,1,[128,64,32,129,64,32,16,128]);
+  const sync=parseRadianceHDR(buffer);
+  const asyncResult=await parseRadianceHDRAsync(buffer,{yieldRows:1});
+  assert.deepEqual(Array.from(asyncResult.data),Array.from(sync.data));
+  const controller=new AbortController();
+  controller.abort();
+  await assert.rejects(parseRadianceHDRAsync(buffer,{signal:controller.signal}),error=>error.name==="AbortError");
+});
+
+test("HDR parser rejects inputs beyond its decoded-memory budget before allocation", () => {
+  const header=new TextEncoder().encode("#?RADIANCE\\nFORMAT=32-bit_rle_rgbe\\n\\n-Y 4096 +X 4096\\n");
+  assert.throws(()=>parseRadianceHDR(header.buffer),/safe decode budget/);
 });
