@@ -180,7 +180,7 @@ test("engine modules contain no Three.js runtime import", async () => {
   const names = [
     "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js","clustered-lighting.js",
     "webgl2-backend.js","webgpu-backend.js","entry.js",
-    "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js"
+    "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js","water-surface.js"
   ];
   const sources=await Promise.all(names.map(readEngineFile));
   for(const source of sources){
@@ -240,4 +240,33 @@ test("both native renderers integrate height-dependent volumetric scattering wit
   assert.match(webgl,/stepIndex<32/);
   assert.match(webgl,/inScattering\+=transmittance/);
   assert.match(webgl,/integrateVolumetricFog\(baseColor\.rgb,vWorldPosition,vViewDepth\)/);
+});
+
+
+test("rain-driven shallow-water field is connected to both native material shaders", async () => {
+  const [renderer,webgpu,webgl,water] = await Promise.all([
+    readEngineFile("renderer.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("water-surface.js")
+  ]);
+  assert.match(renderer,/new WaterSurfaceSimulation/);
+  assert.match(renderer,/this\.waterSurface\.update\(deltaSeconds/);
+  assert.match(renderer,/scene\.waterSurfaceHeight=this\.waterSurface\.height/);
+  assert.match(webgpu,/@group\(0\) @binding\(8\) var waterHeightField: texture_2d<f32>/);
+  assert.match(webgpu,/format:"r32float"/);
+  assert.match(webgpu,/sampleType:"unfilterable-float"/);
+  assert.match(webgpu,/textureLoad\(waterHeightField/);
+  assert.match(webgpu,/waterRight-waterLeft/);
+  assert.match(webgpu,/uploadWaterHeightField\(scene\)/);
+  assert.match(webgl,/uniform sampler2D uWaterHeightField/);
+  assert.match(webgl,/gl\.R32F/);
+  assert.match(webgl,/gl\.RED,gl\.FLOAT/);
+  assert.match(webgl,/texture\(uWaterHeightField,waterUv/);
+  assert.match(webgl,/gl\.TEXTURE7/);
+  assert.match(webgl,/uploadWaterHeightField\(scene\)/);
+  assert.match(water,/class WaterSurfaceSimulation/);
+  assert.match(water,/CFL stability bound/);
+  assert.match(water,/injectRainImpacts/);
+  assert.match(water,/getHeightAt/);
 });
