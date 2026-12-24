@@ -152,31 +152,37 @@ export function sphereIntersectsFrustum(planes, center, radius) {
   return true;
 }
 
-export function mat4NormalModel(out = new Float32Array(16), rotationY = 0, scale = [1, 1, 1]) {
-  const cosine = Math.cos(rotationY);
-  const sine = Math.sin(rotationY);
+export function mat4NormalModel(out = new Float32Array(16), rotationY = 0, scale = [1, 1, 1], rotationZ = 0) {
+  const cy = Math.cos(rotationY), sy = Math.sin(rotationY);
+  const cz = Math.cos(rotationZ), sz = Math.sin(rotationZ);
   const inverseX = 1 / (Math.abs(scale[0]) > 1e-6 ? scale[0] : 1e-6);
   const inverseY = 1 / (Math.abs(scale[1]) > 1e-6 ? scale[1] : 1e-6);
   const inverseZ = 1 / (Math.abs(scale[2]) > 1e-6 ? scale[2] : 1e-6);
   out.fill(0);
-  out[0] = cosine * inverseX;
-  out[2] = -sine * inverseX;
-  out[5] = inverseY;
-  out[8] = sine * inverseZ;
-  out[10] = cosine * inverseZ;
+  out[0] = cy * cz * inverseX;
+  out[1] = sz * inverseX;
+  out[2] = -sy * cz * inverseX;
+  out[4] = -cy * sz * inverseY;
+  out[5] = cz * inverseY;
+  out[6] = sy * sz * inverseY;
+  out[8] = sy * inverseZ;
+  out[10] = cy * inverseZ;
   out[15] = 1;
   return out;
 }
 
-export function mat4Model(out, position, rotationY = 0, scale = [1, 1, 1]) {
-  const c = Math.cos(rotationY);
-  const s = Math.sin(rotationY);
+export function mat4Model(out, position, rotationY = 0, scale = [1, 1, 1], rotationZ = 0) {
+  const cy = Math.cos(rotationY), sy = Math.sin(rotationY);
+  const cz = Math.cos(rotationZ), sz = Math.sin(rotationZ);
   out.fill(0);
-  out[0] = c * scale[0];
-  out[2] = -s * scale[0];
-  out[5] = scale[1];
-  out[8] = s * scale[2];
-  out[10] = c * scale[2];
+  out[0] = cy * cz * scale[0];
+  out[1] = sz * scale[0];
+  out[2] = -sy * cz * scale[0];
+  out[4] = -cy * sz * scale[1];
+  out[5] = cz * scale[1];
+  out[6] = sy * sz * scale[1];
+  out[8] = sy * scale[2];
+  out[10] = cy * scale[2];
   out[12] = position[0];
   out[13] = position[1];
   out[14] = position[2];
