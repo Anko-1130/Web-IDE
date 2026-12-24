@@ -214,8 +214,8 @@ fn fragmentMain(input:VertexOutput)->SceneOutput {
   let baseRoughness=clamp(uniforms.material.y,0.045,1.0);
   let groundMask=smoothstep(0.88,0.995,abs(n.y));
   let puddleField=puddleNoise(input.worldPosition.xz*0.22);
-  let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*uniforms.weatherParams.y;
-  let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.y+puddleMask,0.0,1.0);
+  let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
+  let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
   let roughness=mix(baseRoughness,max(0.045,baseRoughness*0.24),wetness);
   let rippleCell=fract(input.worldPosition.xz*0.15)-vec2<f32>(0.5);
@@ -871,7 +871,7 @@ export class WebGPUBackend {
     data.set([emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0],120);
     data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,0],124);
     const weather=scene.weather||{};
-    data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.windX||0,weather.windZ||0],128);
+    data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0],128);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
