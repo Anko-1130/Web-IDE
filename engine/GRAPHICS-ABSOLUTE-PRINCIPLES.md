@@ -195,6 +195,10 @@ The purpose of these systems is to make dense, detailed environments feasible wi
 5. Each feature must have a traceable status in implementation planning: **Not started**, **In progress**, **Implemented — not GPU-validated**, or **GPU-validated**. Never mark a feature complete from source-code presence or CPU-only tests alone.
 6. A future PR that implements any inventory item must link to this canonical section, identify affected dependencies, update its status evidence, and add tests for invalid input, resource lifetime, resize, context/device loss, and cross-backend behavior as applicable.
 
+## Current implementation evidence
+
+The current branch's feature status is tracked separately in [GRAPHICS-IMPLEMENTATION-STATUS.md](./GRAPHICS-IMPLEMENTATION-STATUS.md). That ledger identifies ten newly implemented weather, wet-surface, particle-rendering, and emissive capabilities as **Implemented — not GPU-validated**. It also explicitly distinguishes CPU particle simulation from GPU particle rendering; this does not complete the separate **GPU Particle System** compute/transform-feedback requirement.
+
 ## Required review checklist for every renderer PR
 
 - [ ] A–F requirements remain intact; any unimplemented requirement is tracked explicitly rather than implied complete.
