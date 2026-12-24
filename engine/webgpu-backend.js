@@ -1,8 +1,10 @@
 import { floatToHalf } from "./half-float.js";
+import { MAX_LOCAL_LIGHTS, LOCAL_LIGHT_FLOATS_PER_LIGHT, packLocalLights } from "./lighting.js";
 
 const WGSL = `
 struct SceneUniforms {
   viewProjection: mat4x4<f32>,
+  viewMatrix: mat4x4<f32>,
   baseColor: vec4<f32>,
   material: vec4<f32>,
   lightDirection: vec4<f32>,
@@ -18,6 +20,7 @@ struct SceneUniforms {
   environmentParams: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
+struct LightUniforms { meta: vec4<f32>, data: array<vec4<f32>,64> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
 @group(0) @binding(1) var shadowTexture: texture_depth_2d_array;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
@@ -27,6 +30,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(6) var baseColorMap: texture_2d<f32>;
 @group(0) @binding(7) var baseColorSampler: sampler;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
+@group(2) @binding(0) var<uniform> lighting: LightUniforms;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -50,6 +54,12 @@ struct VertexOutput {
   @location(4) lightPosition2: vec4<f32>,
   @location(5) viewDepth: f32,
   @location(6) uv: vec2<f32>,
+  @location(7) viewNormal: vec3<f32>,
+};
+struct SceneOutput {
+  @location(0) color: vec4<f32>,
+  @location(1) normalData: vec4<f32>,
+  @location(2) reflection: vec4<f32>,
 };
 
 fn modelMatrix(input: VertexInput) -> mat4x4<f32> {
@@ -68,6 +78,7 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
   output.position=vec4<f32>(cameraClip.xy,(cameraClip.z+cameraClip.w)*0.5,cameraClip.w);
   output.worldPosition = world.xyz;
   output.worldNormal = normalize((normalMatrix(input) * vec4<f32>(input.normal,0.0)).xyz);
+  output.viewNormal = normalize((uniforms.viewMatrix * vec4<f32>(output.worldNormal,0.0)).xyz);
   output.lightPosition0 = uniforms.lightViewProjection0 * world;
   output.lightPosition1 = uniforms.lightViewProjection1 * world;
   output.lightPosition2 = uniforms.lightViewProjection2 * world;
@@ -99,6 +110,25 @@ fn geometrySchlickGGX(ndv:f32,roughness:f32)->f32 {
 }
 fn geometrySmith(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,roughness:f32)->f32 {
   return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness);
+}
+fn encodeOctahedral(value:vec3<f32>)->vec2<f32>{
+  let n=value/max(abs(value.x)+abs(value.y)+abs(value.z),0.00001);
+  var p=n.xy;
+  if(n.z<0.0){p=(vec2<f32>(1.0)-abs(p.yx))*sign(p.xy);}
+  return p*0.5+vec2<f32>(0.5);
+}
+fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,metallic:f32,roughness:f32,radiance:vec3<f32>)->vec3<f32>{
+  let ndl=max(dot(n,l),0.0);
+  if(ndl<=0.0){return vec3<f32>(0.0);}
+  let ndv=max(dot(n,v),0.001);
+  let h=normalize(v+l);
+  let f0=mix(vec3<f32>(0.04),baseColor,metallic);
+  let f=fresnelSchlick(max(dot(h,v),0.0),f0);
+  let d=distributionGGX(n,h,roughness);
+  let g=geometrySmith(n,v,l,roughness);
+  let specular=(d*g*f)/max(4.0*ndv*ndl,0.001);
+  let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
+  return (kd*baseColor/3.14159265+specular)*radiance*ndl;
 }
 fn sampleCascade(lightPosition:vec4<f32>,layer:i32,n:vec3<f32>,l:vec3<f32>)->f32 {
   let ndc=lightPosition.xyz/lightPosition.w;
@@ -144,39 +174,67 @@ fn shadowVisibility(input:VertexOutput,n:vec3<f32>,l:vec3<f32>)->f32 {
 }
 
 @fragment
-fn fragmentMain(input:VertexOutput)->@location(0) vec4<f32> {
+fn fragmentMain(input:VertexOutput)->SceneOutput {
   var baseColor=uniforms.baseColor;
-  if(uniforms.material.w>0.5){let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);baseColor.rgb*=mapSample.rgb;baseColor.a*=mapSample.a;}
-  if(uniforms.material.z>0.5){return vec4<f32>(baseColor.rgb,baseColor.a);}
+  if(uniforms.material.w>0.5){
+    let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);
+    baseColor.rgb*=mapSample.rgb;
+    baseColor.a*=mapSample.a;
+  }
+  if(uniforms.material.z>0.5){
+    var unlit:SceneOutput;
+    unlit.color=vec4<f32>(baseColor.rgb,baseColor.a);
+    unlit.normalData=vec4<f32>(0.0,0.0,1.0,-1.0);
+    unlit.reflection=vec4<f32>(0.0);
+    return unlit;
+  }
   let n=normalize(input.worldNormal);
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
-  let h=normalize(v+l);
   let metallic=clamp(uniforms.material.x,0.0,1.0);
   let roughness=clamp(uniforms.material.y,0.045,1.0);
-  let ndl=max(dot(n,l),0.0);
-  let ndv=max(dot(n,v),0.001);
-  let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
-  let f=fresnelSchlick(max(dot(h,v),0.0),f0);
-  let d=distributionGGX(n,h,roughness);
-  let g=geometrySmith(n,v,l,roughness);
-  let specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);
-  let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
-  let direct=(kd*baseColor.rgb/3.14159265+specular)*ndl*3.2*shadowVisibility(input,n,l);
+  let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
+  var localDirect=vec3<f32>(0.0);
+  for(var lightIndex:i32=0;lightIndex<16;lightIndex=lightIndex+1){
+    if(f32(lightIndex)>=lighting.meta.x){break;}
+    let base=u32(lightIndex*4);
+    let positionRadius=lighting.data[base];
+    let colorIntensity=lighting.data[base+1u];
+    let directionType=lighting.data[base+2u];
+    let cone=lighting.data[base+3u].xy;
+    let toLight=positionRadius.xyz-input.worldPosition;
+    let distanceSquared=max(dot(toLight,toLight),0.0001);
+    let distanceToLight=sqrt(distanceSquared);
+    if(distanceToLight>=positionRadius.w){continue;}
+    let localL=toLight/distanceToLight;
+    let rangeRatio=distanceToLight/positionRadius.w;
+    let rangeWindow=pow(clamp(1.0-pow(rangeRatio,4.0),0.0,1.0),2.0);
+    let attenuation=rangeWindow/max(distanceSquared,0.01);
+    var spotFactor=1.0;
+    if(directionType.w>0.5){
+      spotFactor=smoothstep(cone.y,cone.x,dot(-localL,normalize(directionType.xyz)));
+    }
+    localDirect+=evaluatePbrDirect(n,v,localL,baseColor.rgb,metallic,roughness,colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor);
+  }
   let diffuseEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(n.y*0.5+0.5,0.0,1.0));
   var ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
-  let environmentFresnel=fresnelSchlick(ndv,f0);
+  let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
+  let environmentFresnel=fresnelSchlick(max(dot(n,v),0.001),f0);
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*(1.0-metallic);
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
-  var color=direct+ambient+specularEnvironment;
+  var color=direct+localDirect+ambient+specularEnvironment;
   let fog=1.0-exp(-length(uniforms.cameraPosition.xyz-input.worldPosition)*uniforms.environmentParams.x);
   color=mix(color,uniforms.fogColor.rgb,clamp(fog,0.0,0.86));
-  return vec4<f32>(color,uniforms.baseColor.a);
+  var output:SceneOutput;
+  output.color=vec4<f32>(color,baseColor.a);
+  output.normalData=vec4<f32>(encodeOctahedral(input.viewNormal),roughness,select(metallic,-1.0,baseColor.a<0.999));
+  output.reflection=vec4<f32>(specularEnvironment,1.0);
+  return output;
 }
 `;
 
