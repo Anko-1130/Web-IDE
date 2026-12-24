@@ -75,7 +75,7 @@ test("language service finds references and safely renames lexical identifiers",
 });
 
 test("language service emits LSP-shaped diagnostics", () => {
-  const result = toLspDiagnostics(analyzeSource("}"));
+  const result = toLspDiagnostics(analyzeSource("}").diagnostics);
   assert.equal(result[0].severity, 1);
   assert.equal(result[0].range.start.line, 0);
   assert.equal(result[0].source, "web-ide");
