@@ -138,3 +138,25 @@ test("analysis reports accurate one-based positions", () => {
     { line: 2, column: 1 }
   );
 });
+
+
+test("language service supplies engine completion and hover metadata", () => {
+  const service = new EditorLanguageService();
+  const source = "const value = Vec";
+  const completions = service.getCompletions(source, source.length);
+  assert.ok(completions.items.some(item => item.label === "Vector3"));
+  assert.equal(completions.start, source.length - 3);
+
+  const hoverSource = "Input.getVector()";
+  const hover = service.getHover(hoverSource, 2);
+  assert.match(hover.contents, /Input state/);
+});
+
+test("language service resolves a same-document class declaration", () => {
+  const service = new EditorLanguageService();
+  const source = "class Player {}\nconst actor = new Player();";
+  const usageOffset = source.lastIndexOf("Player");
+  const definition = service.getDefinition(source, usageOffset);
+  assert.equal(definition.name, "Player");
+  assert.equal(source.slice(definition.start, definition.end), "Player");
+});
