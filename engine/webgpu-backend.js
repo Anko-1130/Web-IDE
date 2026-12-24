@@ -769,7 +769,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:416}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:480}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -864,12 +864,7 @@ export class WebGPUBackend {
       {width,height}
     );
     if(mipLevelCount>1){
-      if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
-    const packedLights=packLocalLights(scene.lights,this.localLightScratch);
-    this.lightUniformScratch.set([packedLights.count,0,0,0],0);
-    this.lightUniformScratch.set(packedLights.data,4);
-    this.device.queue.writeBuffer(this.lightUniformBuffer,0,this.lightUniformScratch);
-    const encoder=this.device.createCommandEncoder();
+      const encoder=this.device.createCommandEncoder();
       for(let mip=1;mip<mipLevelCount;mip++){
         const sourceView=texture.createView({baseMipLevel:mip-1,mipLevelCount:1});
         const targetView=texture.createView({baseMipLevel:mip,mipLevelCount:1});
@@ -903,6 +898,11 @@ export class WebGPUBackend {
     if(postSettings) this.postSettings=postSettings;
     const colorBatches=batches?.colorBatches||[];
     const shadowBatches=batches?.shadowBatches||[];
+    if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
+    const packedLights=packLocalLights(scene.lights,this.localLightScratch);
+    this.lightUniformScratch.set([packedLights.count,0,0,0],0);
+    this.lightUniformScratch.set(packedLights.data,4);
+    this.device.queue.writeBuffer(this.lightUniformBuffer,0,this.lightUniformScratch);
     const encoder=this.device.createCommandEncoder();
 
     for(const batch of colorBatches){
@@ -1015,9 +1015,9 @@ export class WebGPUBackend {
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
-      this.depthTexture,this.sceneColorTexture,this.shadowTexture,
+      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
-      this.postUniformBuffer
+      this.postUniformBuffer,this.lightUniformBuffer
     );
     this.batchResources.clear();
     this.geometryResources.clear();
