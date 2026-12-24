@@ -7,6 +7,7 @@ import { RenderBatcher } from "../engine/batching.js";
 import { floatToHalf } from "../engine/half-float.js";
 import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/post-processing.js";
 import { TextureStreamManager } from "../engine/texture-streaming.js";
+import { createDefaultScene } from "../engine/scene.js";
 
 function makeHdr(width, height, pixels, rle = false) {
   const header = new TextEncoder().encode(
@@ -104,7 +105,10 @@ test("opaque meshes batch by geometry and material while transparency stays sort
   assert.ok(shared);
   assert.equal(shared.geometry,geometry);
   assert.equal(result.shadowBatches.reduce((sum,batch)=>sum+batch.instanceCount,0),4);
+  assert.equal(result.shadowBatches.length,1,"shadow casters with shared geometry batch regardless of material");
   assert.equal(shared.instanceData.length>=64,true);
+  const sameResult=batcher.build(objects,2,[0,0,10],objects);
+  assert.equal(sameResult,result,"batch result containers are reused across frames");
 });
 
 test("half-float conversion returns standard binary16 representations", () => {
@@ -180,4 +184,14 @@ test("asynchronous HDR parsing matches the synchronous decoder and honors cancel
 test("HDR parser rejects inputs beyond its decoded-memory budget before allocation", () => {
   const header=new TextEncoder().encode(["#?RADIANCE","FORMAT=32-bit_rle_rgbe","","-Y 4096 +X 4096",""].join(String.fromCharCode(10)));
   assert.throws(()=>parseRadianceHDR(header.buffer),/safe decode budget/);
+});
+
+test("default scene includes real screen-space geometry LOD levels", () => {
+  const scene=createDefaultScene();
+  const sphere=scene.objects.find(object=>object.name==="Pearl Sphere");
+  assert.ok(sphere);
+  assert.equal(sphere.lodLevels.length,3);
+  assert.ok(sphere.lodLevels[0].geometry.count>sphere.lodLevels[1].geometry.count);
+  assert.ok(sphere.lodLevels[1].geometry.count>sphere.lodLevels[2].geometry.count);
+  assert.equal(sphere.geometry,sphere.lodLevels[0].geometry);
 });
