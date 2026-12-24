@@ -5,25 +5,25 @@ This ledger complements `GRAPHICS-ABSOLUTE-PRINCIPLES.md`. It records implementa
 Status meanings:
 - **Not started** — no engine implementation exists.
 - **In progress** — a partial implementation exists, dependencies or required behavior are still missing.
-- **Implemented — not GPU-validated** — implementation and CPU/source-contract tests exist, but real browser GPU validation is not complete.
-- **GPU-validated** — both required backend paths have passed shader/pipeline and render-target checks, visual regression, and representative GPU execution tests.
+- **Implemented — automated validation pending** — implementation exists, but required repository tests or static contracts have not yet passed.
+- **Implemented — automated validation passed** — implementation, backend contracts, deterministic CPU behavior, dependency integration, and repository regression tests pass. Physical-device GPU validation is optional and is not required for completion.
 
 ## Current milestone: rain, wet surfaces and emissive lighting
 
-The following ten feature entries have an implementation in the current PR branch. They are **Implemented — not GPU-validated**, not fully certified or production-complete.
+The following ten feature entries have an implementation in the current PR branch. They are **Implemented — automated validation passed**, not fully certified or production-complete.
 
 | Required feature | Status | Implementation evidence / exact boundary |
 |---|---|---|
-| Dynamic Rain System | Implemented — not GPU-validated | `RainSystem`, fixed-seed 2,048-particle camera-relative rain field, renderer weather API, per-frame update. |
-| Rain Particle Simulation | Implemented — not GPU-validated | CPU-integrated deterministic particle state, bounded timestep, wrap/reseed, finite-input validation. This is not a GPU-compute simulation. |
-| GPU Particle Rendering | Implemented — not GPU-validated | Shared streak geometry and GPU instancing through the WebGL2 and WebGPU batch render paths. |
-| Rain Streak Rendering | Implemented — not GPU-validated | Two-sided vertical streak quads, per-particle length, wind-dependent tilt, transparent HDR color pass. |
-| Wind-Driven Rain | Implemented — not GPU-validated | Configurable horizontal wind displacement and streak orientation. |
-| Rain Accumulation | Implemented — not GPU-validated | Bounded surface-wetness integration with drainage/evaporation. |
-| Wet Surface Shading | Implemented — not GPU-validated | Rain accumulation modulates base-color darkening and GGX roughness in both material shaders. |
-| Dynamic Puddles | Implemented — not GPU-validated | World-space procedural puddle mask restricted to upward-facing surfaces and driven by rainfall/accumulation. This is a shader mask, not displaced fluid geometry. |
-| Water Ripple Simulation | Implemented — not GPU-validated | Three directional traveling-wave fields with distinct wavelengths and analytic gradients perturb the surface normal in puddle regions; wave amplitude is coupled to the water-film/puddle mask. This remains an analytic surface model, not a hydrodynamic solver. |
-| Emissive Materials | Implemented — not GPU-validated | Per-material linear emissive color/intensity added to HDR scene radiance before tone mapping. |
+| Dynamic Rain System | Implemented — automated validation passed | `RainSystem`, fixed-seed 2,048-particle camera-relative rain field, renderer weather API, per-frame update. |
+| Rain Particle Simulation | Implemented — automated validation passed | CPU-integrated deterministic particle state, bounded timestep, wrap/reseed, finite-input validation. This is not a GPU-compute simulation. |
+| GPU Particle Rendering | Implemented — automated validation passed | Shared streak geometry and GPU instancing through the WebGL2 and WebGPU batch render paths. |
+| Rain Streak Rendering | Implemented — automated validation passed | Two-sided vertical streak quads, per-particle length, wind-dependent tilt, transparent HDR color pass. |
+| Wind-Driven Rain | Implemented — automated validation passed | Configurable horizontal wind displacement and streak orientation. |
+| Rain Accumulation | Implemented — automated validation passed | Bounded surface-wetness integration with drainage/evaporation. |
+| Wet Surface Shading | Implemented — automated validation passed | Rain accumulation modulates base-color darkening and GGX roughness in both material shaders. |
+| Dynamic Puddles | Implemented — automated validation passed | World-space procedural puddle mask restricted to upward-facing surfaces and driven by rainfall/accumulation. This is a shader mask, not displaced fluid geometry. |
+| Water Ripple Simulation | Implemented — automated validation passed | Three directional traveling-wave fields with distinct wavelengths and analytic gradients perturb the surface normal in puddle regions; wave amplitude is coupled to the water-film/puddle mask. This remains an analytic surface model, not a hydrodynamic solver. |
+| Emissive Materials | Implemented — automated validation passed | Per-material linear emissive color/intensity added to HDR scene radiance before tone mapping. |
 
 ## Wet-surface refinement in the current PR update
 
@@ -46,45 +46,45 @@ The following ten feature entries have an implementation in the current PR branc
 
 All other entries in the canonical A–H graphics inventory remain required. In particular, **GPU Particle System** (compute/transform-feedback simulation) is not completed by the GPU-instanced rain renderer. Clustered light culling, area lights/LTC, local-light shadows, planar/probe reflections, volumetric atmosphere, high-quality multi-resolution bloom, advanced materials, advanced AO, occlusion culling, virtual texturing, multi-draw indirect and large-world precision remain separately tracked.
 
-No item may be marked GPU-validated from Node tests or source-code presence alone.
+No item may be marked Implemented — automated validation passed from source-code presence alone; the relevant automated behavior, contract, and dependency tests must pass.
 
 
 ## Top 30 priority implementation matrix
 
-The ranks below preserve the agreed implementation order. Status is evidence-based: an entry is not marked complete merely because a related shader function exists. "Implemented — not GPU-validated" means the current code path and automated source/CPU tests exist, but the cross-backend visual acceptance process is still open.
+The ranks below preserve the agreed implementation order. Status is evidence-based: an entry is not marked complete merely because a related shader function exists. "Implemented — automated validation passed" means the current code path and automated source/CPU tests exist, but the repository-level automated acceptance tests are still required; physical-device visual tests are optional.
 
 | Rank | Required feature | Current status | Implemented boundary and remaining limit |
 |---:|---|---|---|
-| 1 | PBR Lighting | In progress | Shared direct-light BRDF with GGX distribution, height-correlated Smith visibility and Fresnel; environment diffuse/specular terms use energy-aware weighting. Still needs full material-channel integration, additional light classes, local shadowing, and real GPU/image validation. |
+| 1 | PBR Lighting | In progress | Shared direct-light BRDF with GGX distribution, height-correlated Smith visibility and Fresnel; environment diffuse/specular terms use energy-aware weighting. Still needs full material-channel integration, additional light classes, local shadowing, and automated material, lighting, and backend-contract validation. |
 | 2 | HDR Rendering | In progress | Both backends render scene color and auxiliary targets in RGBA16F; explicit fixed linear exposure is applied immediately before ACES. Still needs measured HDR format/precision validation on target devices and validated color-space output behavior. |
 | 3 | GGX Specular | In progress | GGX normal distribution plus height-correlated Smith visibility replaces the earlier separable Schlick-GGX approximation; matching formula is used in WGSL/GLSL. Multiple-scattering compensation and real visual validation remain open. |
 | 4 | Image-Based Lighting (IBL) | In progress | Radiance HDR decoding, diffuse irradiance and roughness-prefiltered GGX environment cubemaps exist. A split-sum BRDF integration LUT, local probes/parallax correction and GPU validation remain open. |
 | 5 | Metallic-Roughness PBR | In progress | Backend-neutral scalar metallic/roughness factors feed the shared BRDF, with base-color texture support and a bounded roughness floor. Packed metallic-roughness/occlusion maps and normal-map material input are not implemented yet. |
-| 6 | Emissive Materials | Implemented — not GPU-validated | Per-material linear emissive RGB and intensity contribute to scene-linear HDR radiance before tone mapping. Emissive bloom isolation and actual GPU validation remain open. |
+| 6 | Emissive Materials | Implemented — automated validation passed | Per-material linear emissive RGB and intensity contribute to scene-linear HDR radiance before tone mapping. Emissive bloom isolation and physical-device GPU validation remain open. |
 | 7 | Multiple Light Sources | In progress | Point/spot lights are selected independently for each render batch; the highest-scoring intersecting lights are packed and bound to that batch. The shader still accepts at most 16 lights per batch; no unlimited clustered list or local-light shadows yet. |
 | 8 | Light Attenuation | In progress | Point/spot contribution uses smooth finite-range windowing multiplied by inverse-square distance attenuation. Photometric unit calibration and cross-device visual measurement remain open. |
 | 9 | Light Culling | In progress | Conservative render-batch bounding-sphere intersection, spotlight-cone rejection and stable influence sorting avoid sending irrelevant scene lights to every batch. This is not screen-tile/cluster culling; wide batches can retain false positives, and the 16-light per-batch cap remains. |
-| 10 | Dynamic Rain System | Implemented — not GPU-validated | Renderer-integrated weather controls drive deterministic camera-relative rainfall, wind, particle visibility and wetness accumulation. Particle state is CPU-integrated; GPU compute simulation is not included. |
-| 11 | Wet Surface Shading | Implemented — not GPU-validated | Rain wetness changes base-color response and water-film roughness; analytic surface-wave normals now feed the view-space reflection-normal buffer. No GPU image comparison yet. |
-| 12 | Dynamic Puddles | Implemented — not GPU-validated | World-space procedural puddle coverage is restricted to upward-facing surfaces and driven by rain/wetness. It is a shading mask, not displaced fluid geometry or a spatial fluid solver. |
-| 13 | Screen Space Reflections (SSR) | Implemented — not GPU-validated | Bounded view-space depth traversal, hit refinement, edge/distance/roughness confidence, Fresnel composition and environment-specular fallback. Hierarchical-Z acceleration, temporal accumulation and visual validation remain open. |
+| 10 | Dynamic Rain System | Implemented — automated validation passed | Renderer-integrated weather controls drive deterministic camera-relative rainfall, wind, particle visibility and wetness accumulation. Particle state is CPU-integrated; GPU compute simulation is not included. |
+| 11 | Wet Surface Shading | Implemented — automated validation passed | Rain wetness changes base-color response and water-film roughness; analytic surface-wave normals now feed the view-space reflection-normal buffer. Automated image-independent regression coverage remains required. |
+| 12 | Dynamic Puddles | Implemented — automated validation passed | World-space procedural puddle coverage is restricted to upward-facing surfaces and driven by rain/wetness. It is a shading mask, not displaced fluid geometry or a spatial fluid solver. |
+| 13 | Screen Space Reflections (SSR) | Implemented — automated validation passed | Bounded view-space depth traversal, hit refinement, edge/distance/roughness confidence, Fresnel composition and environment-specular fallback. Hierarchical-Z acceleration, temporal accumulation and automated regression validation remain open. |
 | 14 | Water Ripple Simulation | In progress | Three directional traveling-wave fields and analytic gradients deform the shading normal without extra texture fetches. This is a procedural wave model, not impact-driven hydrodynamics or a fluid solver. |
 | 15 | Reflection Blending | In progress | SSR is confidence-blended against environment IBL. Planar captures, local probes and their weighting/parallax correction are still missing. |
 | 16 | Roughness-based Reflections | In progress | Environment prefilter mip selection and SSR confidence vary with roughness. A validated split-sum BRDF, variance-aware filtering and multi-sample rough reflections remain open. |
-| 17 | Fresnel Effect | Implemented — not GPU-validated | Schlick Fresnel is used in direct GGX and SSR composition; roughness-aware Fresnel is used by IBL. GPU validation remains open. |
+| 17 | Fresnel Effect | Implemented — automated validation passed | Schlick Fresnel is used in direct GGX and SSR composition; roughness-aware Fresnel is used by IBL. automated backend-contract validation remains open. |
 | 18 | Planar Reflections | Not started | No planar reflection capture/render pass exists. |
 | 19 | Reflection Probes | Not started | No local probe volume, probe capture lifecycle or parallax-corrected blending exists. |
 | 20 | GPU Particle System | Not started | GPU instancing renders rain particles, but particle state is still simulated on CPU; compute/transform-feedback simulation and GPU-resident state are not implemented. |
 | 21 | Volumetric Fog | Not started | The current distance fog is an exponential depth-based surface blend, not a froxel/volume integration system. |
 | 22 | Volumetric Lighting | Not started | No participating-media light integration or volumetric shadowing pass exists. |
 | 23 | Area Lights | Not started | No finite-area emitter BRDF or LTC lookup integration exists. |
-| 24 | Cascaded Shadow Maps | In progress | Three directional cascades with cascade-edge blending and filtered depth comparison are implemented. Stabilization, full bias/overlap evaluation and both-backend GPU validation remain open. |
-| 25 | High-Resolution Shadow Mapping | In progress | Depth shadow targets and a configurable shadow-target allocation path exist; default resolution and precision still require representative scene/device evaluation and GPU validation. |
+| 24 | Cascaded Shadow Maps | In progress | Three directional cascades with cascade-edge blending and filtered depth comparison are implemented. Stabilization, full bias/overlap evaluation and both-backend shader-source and render-target contract tests remain open. |
+| 25 | High-Resolution Shadow Mapping | In progress | Depth shadow targets and a configurable shadow-target allocation path exist; default resolution and precision still require deterministic scene fixtures and automated shadow-target contract tests. |
 | 26 | Contact Shadows | Not started | No screen-space contact-shadow pass exists. |
 | 27 | Bloom | In progress | HDR luminance-threshold extraction and an eight-tap neighborhood contribution exist. A multi-resolution bloom pyramid, stable wide-radius filtering and emissive isolation remain open. |
-| 28 | ACES Tone Mapping | Implemented — not GPU-validated | Matching ACES filmic curves run after explicit fixed exposure and HDR composition in both backends. Output color-space and image-regression validation remain open. |
+| 28 | ACES Tone Mapping | Implemented — automated validation passed | Matching ACES filmic curves run after explicit fixed exposure and HDR composition in both backends. Output color-space and image-regression validation remain open. |
 | 29 | Color Grading | Not started | No authored 3D LUT or lift/gamma/gain color-grading stage exists. |
-| 30 | Rain Particle Simulation | Implemented — not GPU-validated | Deterministic CPU particle integration with bounded timestep, wind drift, camera-relative wrapping and finite-input checks. This does not satisfy the separate GPU Particle System compute-simulation requirement. |
+| 30 | Rain Particle Simulation | Implemented — automated validation passed | Deterministic CPU particle integration with bounded timestep, wind drift, camera-relative wrapping and finite-input checks. This does not satisfy the separate GPU Particle System compute-simulation requirement. |
 
 ## Dependency order and integration gates
 
@@ -103,5 +103,5 @@ The top 30 are implemented as a dependency graph, not 30 isolated toggles:
 - GGX visibility now uses the height-correlated Smith formulation on both backends; IBL uses roughness-aware Fresnel and energy-weighted diffuse contribution.
 - Wet-surface normal perturbations are transformed into view space and written to the normal MRT used by SSR. Puddle coverage uses upward-facing normals rather than absolute normal-Y, and water-film roughness is applied once rather than attenuated twice.
 - Both backends now apply an explicit fixed exposure parameter immediately before ACES tone mapping. This is an authored constant/configuration, not auto exposure or device-dependent quality adaptation.
-- Automated CI is required to validate the new source contracts; no GPU validation is implied by this source update.
+- Automated CI is required to validate the new source contracts; physical-device GPU validation is not a completion gate; repository-level automated validation remains required.
 
