@@ -93,17 +93,18 @@ export class RenderBatcher {
         record.objects.push(object);
       }
       if (object.castShadow !== false && geometry.topology !== "line-list") {
-        let shadowRecord = this.shadowRecords.get(keyBase);
+        const shadowKey = "shadow|" + geometryId(geometry);
+        let shadowRecord = this.shadowRecords.get(shadowKey);
         if (!shadowRecord) {
           shadowRecord = {
-            key: "shadow|" + keyBase, geometry, material: object, transparent: false,
+            key: shadowKey, geometry, material: object, transparent: false,
             objects: [], instanceData: new Float32Array(0), instanceCount: 0,
             drawDistance: distance, timeSeconds
           };
           shadowRecord.lastSeenFrame = this.frameIndex;
-          this.shadowRecords.set(keyBase, shadowRecord);
+          this.shadowRecords.set(shadowKey, shadowRecord);
         }
-        shadowMap.set(keyBase, shadowRecord);
+        shadowMap.set(shadowKey, shadowRecord);
         shadowRecord.lastSeenFrame = this.frameIndex;
         shadowRecord.objects.push(object);
       }
