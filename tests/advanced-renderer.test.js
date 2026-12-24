@@ -6,6 +6,7 @@ import { selectGeometryLOD } from "../engine/lod.js";
 import { RenderBatcher } from "../engine/batching.js";
 import { floatToHalf } from "../engine/half-float.js";
 import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/post-processing.js";
+import { TextureStreamManager } from "../engine/texture-streaming.js";
 
 function makeHdr(width, height, pixels, rle = false) {
   const header = new TextEncoder().encode(
@@ -122,4 +123,46 @@ test("post-processing profiles scale effects and render targets predictably", ()
   assert.ok(ultra.renderScale>mobile.renderScale);
   assert.ok(estimateRenderTargetBytes(1920,1080,{hdr:true,bloom:true})>
     estimateRenderTargetBytes(1920,1080,{hdr:false,bloom:false}));
+});
+
+test("texture streaming enforces a resident memory budget and detaches evicted GPU assets", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBitmap = globalThis.createImageBitmap;
+  const disposed = [];
+  const detached = [];
+  globalThis.fetch = async () => ({ ok: true, blob: async () => ({ size: 16 }) });
+  globalThis.createImageBitmap = async () => ({ width: 2, height: 2, close() {} });
+  const manager = new TextureStreamManager({
+    maxConcurrent: 1,
+    maxBytes: 60,
+    upload: async entry => ({
+      id: entry.id,
+      dispose() { disposed.push(entry.id); }
+    }),
+    onEvict: id => detached.push(id)
+  });
+  try {
+    await manager.request("first", "first.png");
+    await manager.request("second", "second.png");
+    assert.equal(manager.usedBytes, 38);
+    assert.deepEqual(detached, ["first"]);
+    assert.deepEqual(disposed, ["first"]);
+    manager.dispose();
+    assert.equal(manager.usedBytes, 0);
+    assert.deepEqual(detached, ["first", "second"]);
+    assert.deepEqual(disposed, ["first", "second"]);
+  } finally {
+    manager.dispose();
+    if (previousFetch) globalThis.fetch = previousFetch;
+    else delete globalThis.fetch;
+    if (previousBitmap) globalThis.createImageBitmap = previousBitmap;
+    else delete globalThis.createImageBitmap;
+  }
+});
+
+test("queued texture requests reject immediately when the manager is disposed", async () => {
+  const manager = new TextureStreamManager({ maxConcurrent: 0 });
+  const pending = manager.request("queued", "never-fetched.png");
+  manager.dispose();
+  await assert.rejects(pending, error => error.name === "AbortError");
 });
