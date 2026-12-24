@@ -31,10 +31,12 @@ struct VertexOutput {
 fn vertexMain(input: VertexInput) -> VertexOutput {
   var output: VertexOutput;
   let world = uniforms.model * vec4<f32>(input.position, 1.0);
-  output.position = uniforms.viewProjection * world;
+  let cameraClip = uniforms.viewProjection * world;
+  output.position = vec4<f32>(cameraClip.xy, (cameraClip.z + cameraClip.w) * 0.5, cameraClip.w);
   output.worldPosition = world.xyz;
   output.worldNormal = normalize((uniforms.model * vec4<f32>(input.normal, 0.0)).xyz);
-  output.lightPosition = uniforms.lightViewProjection * world;
+  let lightClip = uniforms.lightViewProjection * world;
+  output.lightPosition = vec4<f32>(lightClip.xy, (lightClip.z + lightClip.w) * 0.5, lightClip.w);
   return output;
 }
 
@@ -65,7 +67,7 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
 fn shadowVisibility(input: VertexOutput, n: vec3<f32>, l: vec3<f32>) -> f32 {
   let ndc = input.lightPosition.xyz / input.lightPosition.w;
   let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  let depth = ndc.z * 0.5 + 0.5;
+  let depth = ndc.z;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || depth > 1.0) { return 1.0; }
   let texel = 1.0 / vec2<f32>(textureDimensions(shadowTexture));
   let bias = max(0.0015 * (1.0 - dot(n, l)), 0.00035);
@@ -149,6 +151,13 @@ export class WebGPUBackend {
       addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge",
       magFilter: "nearest", minFilter: "nearest", compare: "less-equal"
     });
+    this.shadowBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [{
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX,
+        buffer: { type: "uniform", minBindingSize: 256 }
+      }]
+    });
     this.bindGroupLayout = this.device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform", minBindingSize: 256 } },
@@ -158,6 +167,7 @@ export class WebGPUBackend {
     });
     const module = this.device.createShaderModule({ code: WGSL });
     const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
+    const shadowPipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.shadowBindGroupLayout] });
     const makePipeline = topology => this.device.createRenderPipeline({
       layout: pipelineLayout,
       vertex: {
@@ -192,7 +202,7 @@ export class WebGPUBackend {
       "line-list": makePipeline("line-list")
     };
     this.shadowPipeline = this.device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: shadowPipelineLayout,
       vertex: {
         module, entryPoint: "shadowVertexMain",
         buffers: [{
@@ -243,7 +253,11 @@ export class WebGPUBackend {
         { binding: 2, resource: this.shadowSampler }
       ]
     });
-    resource = { vertexBuffer, uniformBuffer, bindGroup, count: geometry.count, topology: geometry.topology };
+    const shadowBindGroup = device.createBindGroup({
+      layout: this.shadowBindGroupLayout,
+      entries: [{ binding: 0, resource: { buffer: uniformBuffer, offset: 0, size: 256 } }]
+    });
+    resource = { vertexBuffer, uniformBuffer, bindGroup, shadowBindGroup, count: geometry.count, topology: geometry.topology };
     this.resources.set(geometry, resource);
     return resource;
   }
@@ -294,7 +308,7 @@ export class WebGPUBackend {
     for (const object of scene.objects) {
       if (object.geometry.topology === "line-list" || object.castShadow === false) continue;
       const resource = this.getResource(object.geometry);
-      shadowPass.setBindGroup(0, resource.bindGroup);
+      shadowPass.setBindGroup(0, resource.shadowBindGroup);
       shadowPass.setVertexBuffer(0, resource.vertexBuffer);
       shadowPass.draw(resource.count);
       this.drawCalls++;
