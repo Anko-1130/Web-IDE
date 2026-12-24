@@ -14,6 +14,11 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   ]);
   assert.match(webgl,/getContext\("webgl2"/);
   assert.match(webgpu,/getContext\("webgpu"/);
+  assert.match(renderer,/const attempts = options\.excludeWebGPU \? \["webgl2"\]/);
+  assert.match(renderer,/options\.excludeWebGL2 \? \["webgpu"\]/);
+  assert.match(renderer,/engine-device-lost/);
+  assert.match(renderer,/webglcontextlost/);
+  assert.doesNotMatch(renderer,/preference === "webgpu"/);
   assert.match(webgl,/distributionGGX/);
   assert.match(webgpu,/distributionGGX/);
   assert.match(webgl,/uPrefilterMap/);
@@ -27,6 +32,7 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/gl\.vertexAttribDivisor/);
   assert.match(webgpu,/stepMode:"instance"/);
   assert.match(webgpu,/textureSampleCompare/);
+  assert.match(webgpu,/magFilter:"nearest",minFilter:"nearest",compare:"less-equal"/);
   assert.match(webgpu,/retireTexture\(texture\)/);
   assert.match(webgpu,/retireResource\(resource\)/);
   assert.match(webgpu,/postUniformScratch/);
@@ -71,7 +77,9 @@ test("HDR post-process pipeline includes SSAO, bloom, depth of field and tone ma
     assert.ok(webgl.toLowerCase().includes(feature.toLowerCase()),"WebGL2 missing "+feature);
     assert.ok(webgpu.toLowerCase().includes(feature.toLowerCase()),"WebGPU missing "+feature);
   }
-  assert.match(webgl,/RGBA16F/);
+  assert.match(webgl,/EXT_color_buffer_float/);
+  assert.match(webgl,/postColorFormat = gl\.RGBA16F/);
+  assert.doesNotMatch(webgl,/postColorFormat = gl\.getExtension\("EXT_color_buffer_float"\) \? gl\.RGBA16F : gl\.RGBA8/);
   assert.match(webgpu,/format:"rgba16float"/);
   assert.match(post,/renderScale: 1/);
   assert.match(post,/FIXED_SETTINGS/);
@@ -98,6 +106,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.doesNotMatch(renderer,/selectGeometryLOD/);
   assert.match(renderer,/sphereIntersectsFrustum/);
   assert.match(renderer,/sceneVisibilityObserver/);
+  assert.match(renderer,/this\.backend\.kind === "WebGPU"/);
 });
 
 test("engine modules contain no Three.js runtime import", async () => {
