@@ -5,6 +5,7 @@ const VERTEX_SHADER = [
 "precision highp float;",
 "layout(location=0) in vec3 aPosition;",
 "layout(location=1) in vec3 aNormal;",
+"layout(location=2) in vec2 aUv;",
 "uniform mat4 uViewProjection;",
 "uniform mat4 uViewMatrix;",
 "uniform mat4 uLightViewProjection[3];",
@@ -18,6 +19,7 @@ const VERTEX_SHADER = [
 "layout(location=9) in vec4 aNormal3;",
 "out vec3 vWorldPosition;",
 "out vec3 vWorldNormal;",
+"out vec2 vUv;",
 "out vec4 vLightPosition0;",
 "out vec4 vLightPosition1;",
 "out vec4 vLightPosition2;",
@@ -28,6 +30,7 @@ const VERTEX_SHADER = [
 "  vec4 world = model * vec4(aPosition, 1.0);",
 "  vWorldPosition = world.xyz;",
 "  vWorldNormal = normalize((normalMatrix * vec4(aNormal, 0.0)).xyz);",
+"  vUv = aUv;",
 "  vLightPosition0 = uLightViewProjection[0] * world;",
 "  vLightPosition1 = uLightViewProjection[1] * world;",
 "  vLightPosition2 = uLightViewProjection[2] * world;",
@@ -41,6 +44,7 @@ const FRAGMENT_SHADER = [
 "precision highp float;",
 "in vec3 vWorldPosition;",
 "in vec3 vWorldNormal;",
+"in vec2 vUv;",
 "in vec4 vLightPosition0;",
 "in vec4 vLightPosition1;",
 "in vec4 vLightPosition2;",
@@ -60,6 +64,8 @@ const FRAGMENT_SHADER = [
 "uniform samplerCube uPrefilterMap;",
 "uniform float uEnvironmentReady;",
 "uniform float uPrefilterMaxMip;",
+"uniform sampler2D uBaseColorMap;",
+"uniform float uHasBaseColorMap;",
 "out vec4 outColor;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
@@ -88,29 +94,31 @@ const FRAGMENT_SHADER = [
 "  return 1.0;",
 "}",
 "void main() {",
-"  if (uMaterial.w > 0.5) { outColor=vec4(uBaseColor.rgb,uBaseColor.a); return; }",
+"  vec4 baseColor=uBaseColor;",
+"  if(uHasBaseColorMap>0.5) baseColor.rgb*=texture(uBaseColorMap,vUv).rgb;",
+"  if (uMaterial.w > 0.5) { outColor=vec4(baseColor.rgb,baseColor.a); return; }",
 "  vec3 n=normalize(vWorldNormal); vec3 v=normalize(uCameraPosition-vWorldPosition);",
 "  vec3 l=normalize(-uLightDirection); vec3 h=normalize(v+l);",
 "  float metallic=clamp(uMaterial.x,0.0,1.0); float roughness=clamp(uMaterial.y,0.045,1.0);",
 "  float ndl=max(dot(n,l),0.0); float ndv=max(dot(n,v),0.001);",
-"  vec3 f0=mix(vec3(0.04),uBaseColor.rgb,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0);",
+"  vec3 f0=mix(vec3(0.04),baseColor.rgb,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0);",
 "  float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness);",
 "  vec3 specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);",
-"  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*uBaseColor.rgb/PI+specular)*ndl*3.2; direct *= shadowVisibility(n,l);",
+"  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*baseColor.rgb/PI+specular)*ndl*3.2; direct *= shadowVisibility(n,l);",
 "  vec3 diffuseEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(n.y*0.5+0.5,0.0,1.0));",
-"  vec3 ambient=uBaseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);",
+"  vec3 ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);",
 "  vec3 reflected=reflect(-v,n);",
 "  vec3 specularEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(reflected.y*0.5+0.5,0.0,1.0));",
 "  vec3 environmentFresnel=fresnelSchlick(ndv,f0);",
 "  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uEnvironmentParams.y;",
 "  if (uEnvironmentReady > 0.5) {",
-"    ambient=texture(uIrradianceMap,n).rgb*uBaseColor.rgb*(1.0-metallic);",
+"    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*(1.0-metallic);",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
 "  }",
 "  vec3 color=direct+ambient+specularEnvironment;",
 "  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
 "  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
-"  outColor=vec4(color,uBaseColor.a);",
+"  outColor=vec4(color,baseColor.a);",
 "}"
 ].join("\n");
 
@@ -208,6 +216,8 @@ export class WebGL2Backend {
     this.uniforms = null;
     this.irradianceTexture = null;
     this.prefilterTexture = null;
+    this.materialTextures = new Map();
+    this.whiteTexture = null;
     this.environmentReady = false;
     this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, focusDistance: 12, focusRange: 5.5 };
   }
@@ -237,10 +247,17 @@ export class WebGL2Backend {
       "uViewProjection", "uViewMatrix", "uBaseColor", "uMaterial",
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
-      "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip"
+      "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
+      "uBaseColorMap", "uHasBaseColorMap"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
+    gl.uniform1i(this.uniforms.uBaseColorMap,3);
+    this.whiteTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.whiteTexture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     this.postProgram = gl.createProgram();
     const postVertex = compileShader(gl, gl.VERTEX_SHADER, POST_VERTEX);
     const postFragment = compileShader(gl, gl.FRAGMENT_SHADER, POST_FRAGMENT);
@@ -345,6 +362,13 @@ export class WebGL2Backend {
     this.environmentReady=true;
   }
 
+  setMaterialTexture(id, resource) {
+    if(!id||!resource) return;
+    const previous=this.materialTextures.get(id);
+    if(previous&&previous!==resource) previous.dispose?.();
+    this.materialTextures.set(id,resource);
+  }
+
   async uploadTexture(asset) {
     const gl=this.gl;
     if(!gl||!asset.bitmap) throw new Error("Texture bitmap is unavailable.");
@@ -408,12 +432,14 @@ export class WebGL2Backend {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2,2,gl.FLOAT,false,32,24);
     gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
     for (let column = 0; column < 8; column++) {
-      const location = column + 2;
+      const location = column + 3;
       gl.enableVertexAttribArray(location);
       gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 128, column * 16);
       gl.vertexAttribDivisor(location, 1);
@@ -504,6 +530,11 @@ export class WebGL2Backend {
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
+      const textureId=material.baseColorMap?.id||material.baseColorMap;
+      const textureResource=textureId?this.materialTextures.get(textureId):null;
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D,textureResource?.texture||this.whiteTexture);
+      gl.uniform1f(this.uniforms.uHasBaseColorMap,textureResource?1:0);
       if (batch.transparent) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -558,6 +589,9 @@ export class WebGL2Backend {
     if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
     if(this.postProgram) this.gl.deleteProgram(this.postProgram);
     if(this.postVao) this.gl.deleteVertexArray(this.postVao);
+    if(this.whiteTexture) this.gl.deleteTexture(this.whiteTexture);
+    for(const resource of this.materialTextures.values()) resource.dispose?.();
+    this.materialTextures.clear();
     if (this.shadowFramebuffer) this.gl.deleteFramebuffer(this.shadowFramebuffer);
     if (this.shadowProgram) this.gl.deleteProgram(this.shadowProgram);
     if (this.program) this.gl.deleteProgram(this.program);
