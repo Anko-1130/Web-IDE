@@ -112,6 +112,22 @@ export function sphereIntersectsFrustum(planes, center, radius) {
   return true;
 }
 
+export function mat4NormalModel(out = new Float32Array(16), rotationY = 0, scale = [1, 1, 1]) {
+  const cosine = Math.cos(rotationY);
+  const sine = Math.sin(rotationY);
+  const inverseX = 1 / (Math.abs(scale[0]) > 1e-6 ? scale[0] : 1e-6);
+  const inverseY = 1 / (Math.abs(scale[1]) > 1e-6 ? scale[1] : 1e-6);
+  const inverseZ = 1 / (Math.abs(scale[2]) > 1e-6 ? scale[2] : 1e-6);
+  out.fill(0);
+  out[0] = cosine * inverseX;
+  out[2] = -sine * inverseX;
+  out[5] = inverseY;
+  out[8] = sine * inverseZ;
+  out[10] = cosine * inverseZ;
+  out[15] = 1;
+  return out;
+}
+
 export function mat4Model(out, position, rotationY = 0, scale = [1, 1, 1]) {
   const c = Math.cos(rotationY);
   const s = Math.sin(rotationY);
