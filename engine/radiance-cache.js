@@ -195,7 +195,8 @@ export class WorldRadianceCache {
     return cell?cell.outgoing.slice():[0,0,0];
   }
 
-  sampleIrradiance(position,normal) {
+  sampleIrradiance(position,normal,visibilityTest) {
+    if(typeof visibilityTest!=="function") throw new TypeError("sampleIrradiance requires a visibilityTest callback.");
     const world=vec3(position,"irradiance query position");
     const surfaceNormal=normalize(vec3(normal,"irradiance query normal"));
     const coordinate=cellOf(world,this.cellSize);
@@ -211,7 +212,9 @@ export class WorldRadianceCache {
           const direction=delta.map(value=>value/Math.sqrt(distanceSquared));
           const receiverCosine=Math.max(0,dot(surfaceNormal,direction));
           const emitterCosine=Math.max(0,dot(emitter.normal,direction.map(value=>-value)));
-          const transfer=receiverCosine*emitterCosine*this.cellSize*this.cellSize/(PI*distanceSquared);
+          const visibility=visibilityTest(world,emitter.position,null,emitter);
+          if(!finite(visibility)||visibility<0||visibility>1) throw new RangeError("sampleIrradiance visibilityTest must return a value in [0, 1].");
+          const transfer=visibility*receiverCosine*emitterCosine*this.cellSize*this.cellSize/(PI*distanceSquared);
           for(let channel=0;channel<3;channel++) result[channel]+=emitter.outgoing[channel]*transfer;
         }
       }
@@ -266,6 +269,9 @@ export class WorldRadianceCache {
       data[offset+1]=cell.indirectIrradiance[1];
       data[offset+2]=cell.indirectIrradiance[2];
       data[offset+3]=cell.confidence;
+      if(data[offset]>65504||data[offset+1]>65504||data[offset+2]>65504){
+        throw new RangeError("Radiance cache irradiance exceeds the RGBA16F transport range.");
+      }
     }
     return data;
   }
