@@ -36,6 +36,8 @@ struct SceneUniforms {
   planarViewProjection: mat4x4<f32>,
   capturePlane: vec4<f32>,
   planarParams: vec4<f32>,
+  radianceCacheParams: vec4<f32>,
+  radianceCacheOrigin: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -51,6 +53,8 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(10) var planarReflectionTexture: texture_2d<f32>;
 @group(0) @binding(11) var planarReflectionSampler: sampler;
 @group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
+@group(0) @binding(13) var radianceCacheTexture: texture_3d<f32>;
+@group(0) @binding(14) var radianceCacheSampler: sampler;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -587,6 +591,14 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   if(uniforms.environmentParams.z>0.5){
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight;
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
+  }
+  if(uniforms.radianceCacheOrigin.w>0.5){
+    let cacheDimensions=uniforms.radianceCacheParams.yzw;
+    let cacheUv=(input.worldPosition-uniforms.radianceCacheOrigin.xyz)/(cacheDimensions*uniforms.radianceCacheParams.x);
+    if(all(cacheUv>=vec3<f32>(0.0))&&all(cacheUv<=vec3<f32>(1.0))){
+      let cache=textureSampleLevel(radianceCacheTexture,radianceCacheSampler,cacheUv,0.0);
+      ambient+=baseColor.rgb*diffuseEnvironmentWeight*cache.rgb*(cache.a/3.14159265);
+    }
   }
   let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,baseColor.rgb,metallic,roughness);
   let boxProjection=boxProjectReflectionDirection(input.worldPosition,reflected);
@@ -1175,6 +1187,7 @@ export class WebGPUBackend {
     this.createFallbackEnvironment();
     this.createLtcTextures();
     this.createWaterFieldTexture();
+    this.createRadianceCacheResources();
     await this.createLayoutsAndPipelines();
     this.createMipmapPipeline();
     await this.createPostPipeline();
@@ -1253,6 +1266,47 @@ export class WebGPUBackend {
       pass.dispatchWorkgroups(Math.ceil(width/8),Math.ceil(height/8));
       pass.end();
     }
+  }
+
+  createRadianceCacheResources() {
+    const size=32;
+    this.radianceCacheTexture=this.device.createTexture({
+      size:{width:size,height:size,depthOrArrayLayers:size},dimension:"3d",format:"rgba16float",
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
+    });
+    this.radianceCacheView=this.radianceCacheTexture.createView({dimension:"3d"});
+    this.radianceCacheSampler=this.device.createSampler({
+      magFilter:"linear",minFilter:"linear",addressModeU:"clamp-to-edge",
+      addressModeV:"clamp-to-edge",addressModeW:"clamp-to-edge"
+    });
+    this.radianceCacheVersion=-1;
+    const zero=new Uint16Array(size*size*size*4);
+    this.device.queue.writeTexture({texture:this.radianceCacheTexture},zero,
+      {bytesPerRow:size*8,rowsPerImage:size},{width:size,height:size,depthOrArrayLayers:size});
+  }
+
+  uploadRadianceCache(scene) {
+    const volume=scene.radianceCacheVolume;
+    const version=scene.radianceCacheVersion??0;
+    if(version===this.radianceCacheVersion) return;
+    if(volume!=null){
+      const expected=32*32*32*4;
+      if(!(volume instanceof Float32Array)||volume.length!==expected) {
+        throw new TypeError("Radiance cache volume must be a 32x32x32 RGBA Float32Array.");
+      }
+      for(let index=0;index<expected;index++) if(!Number.isFinite(volume[index])) {
+        throw new TypeError("Radiance cache volume must contain only finite values.");
+      }
+      const half=new Uint16Array(expected);
+      for(let index=0;index<expected;index++) half[index]=floatToHalf(volume[index]);
+      this.device.queue.writeTexture({texture:this.radianceCacheTexture},half,
+        {bytesPerRow:32*8,rowsPerImage:32},{width:32,height:32,depthOrArrayLayers:32});
+    }else{
+      const zero=new Uint16Array(32*32*32*4);
+      this.device.queue.writeTexture({texture:this.radianceCacheTexture},zero,
+        {bytesPerRow:32*8,rowsPerImage:32},{width:32,height:32,depthOrArrayLayers:32});
+    }
+    this.radianceCacheVersion=version;
   }
 
   createWaterFieldTexture() {
@@ -1516,7 +1570,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:720}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:752}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -1528,7 +1582,9 @@ export class WebGPUBackend {
       {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
       {binding:10,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:11,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:12,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d-array"}}
+      {binding:12,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d-array"}},
+      {binding:13,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"3d"}},
+      {binding:14,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
@@ -1914,7 +1970,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:720}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:752}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -1926,13 +1982,15 @@ export class WebGPUBackend {
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarCaptureView||this.planarFallbackView},
         {binding:11,resource:this.environmentSampler},
-        {binding:12,resource:this.reflectionProbeArrayView}
+        {binding:12,resource:this.reflectionProbeArrayView},
+        {binding:13,resource:this.radianceCacheView},
+        {binding:14,resource:this.radianceCacheSampler}
       ]
     });
     resource.captureBindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:720}},
+        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:752}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -1961,7 +2019,7 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:720,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:752,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const captureUniformBuffer=this.device.createBuffer({size:720,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
@@ -1971,7 +2029,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(180),captureUniformScratch:new Float32Array(180)
+        uniformScratch:new Float32Array(188),captureUniformScratch:new Float32Array(188)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -2031,6 +2089,10 @@ export class WebGPUBackend {
     if(planarCamera){data.set(planarCamera.viewProjection,156);data.set(planarCamera.plane,172);}else{data.fill(0,156,176);}
     const planarWeight=!capture&&scene.planarReflection?.enabled?scene.planarReflection.weight*Math.max(0,Math.min(1,material.planarReflectionWeight??0)):0;
     data.set([capture?1:0,planarWeight,0,0],176);
+    const cacheOrigin=scene.radianceCacheOrigin||[0,0,0];
+    const cacheEnabled=scene.radianceCacheVolume instanceof Float32Array;
+    data.set([scene.radianceCacheCellSize||1,32,32,32],180);
+    data.set([cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,cacheEnabled?1:0],184);
     this.device.queue.writeBuffer(buffer,0,data);
   }
 
@@ -2151,6 +2213,7 @@ export class WebGPUBackend {
     this.updateReflectionProbes(scene);
     this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
     this.uploadWaterHeightField(scene);
+    this.uploadRadianceCache(scene);
     const encoder=this.device.createCommandEncoder();
 
     for(const batch of colorBatches){
@@ -2326,7 +2389,7 @@ export class WebGPUBackend {
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),...(this.froxelTextures||[]),this.froxelUniformBuffer,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
-      this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer,
+      this.waterFieldTexture,this.waterFoamTexture,this.radianceCacheTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer,
       this.areaLightBuffer,this.reflectionProbeBuffer,this.ltcMatrix?.texture,this.ltcAmplitude?.texture,this.reflectionProbeArrayTexture,this.reflectionProbeFallbackTexture
     );
     this.batchResources.clear();
