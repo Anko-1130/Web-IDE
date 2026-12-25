@@ -150,7 +150,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:768/);
   assert.match(webgpu,/size:768/);
-  assert.match(webgpu,/new Float32Array\(180\)/);
+  assert.match(webgpu,/new Float32Array\(192\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -390,7 +390,7 @@ test("box-projected reflection probe metadata is connected to both material shad
   assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
   assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/offset:0,size:768/);
-  assert.match(webgpu,/new Float32Array\(180\)/);
+  assert.match(webgpu,/new Float32Array\(192\)/);
   assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMin/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMax/);
@@ -413,7 +413,7 @@ test("WebGPU planar reflection capture has an isolated render target and capture
   assert.match(webgpu,/planarReflectionTexture: texture_2d<f32>/);
   assert.match(webgpu,/planarReflectionSampler: sampler/);
   assert.match(webgpu,/captureUniformBuffer=this\.device\.createBuffer\(\{size:768/);
-  assert.match(webgpu,/captureUniformScratch:new Float32Array\(180\)/);
+  assert.match(webgpu,/captureUniformScratch:new Float32Array\(192\)/);
   assert.match(webgpu,/resource\.captureBindGroup=this\.device\.createBindGroup/);
   assert.match(webgpu,/\{binding:10,resource:this\.planarFallbackView\}/);
   assert.match(webgpu,/capturePipelines=/);
