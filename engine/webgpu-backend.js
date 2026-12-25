@@ -55,9 +55,9 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
 @group(2) @binding(2) var<storage,read> clusterLightIndices: array<u32>;
 @group(3) @binding(0) var<storage,read> areaLightData: array<vec4<f32>>;
-@group(4) @binding(0) var ltcMatrixTexture: texture_2d<f32>;
-@group(4) @binding(1) var ltcAmplitudeTexture: texture_2d<f32>;
-@group(4) @binding(2) var ltcSampler: sampler;
+@group(3) @binding(1) var ltcMatrixTexture: texture_2d<f32>;
+@group(3) @binding(2) var ltcAmplitudeTexture: texture_2d<f32>;
+@group(3) @binding(3) var ltcSampler: sampler;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -1133,7 +1133,10 @@ export class WebGPUBackend {
   }
 
   createAreaLightBindGroup() {
-    return this.device.createBindGroup({layout:this.areaLightBindGroupLayout,entries:[{binding:0,resource:{buffer:this.areaLightBuffer,offset:0,size:this.areaLightBuffer.size}}]});
+    return this.device.createBindGroup({layout:this.areaLightBindGroupLayout,entries:[
+      {binding:0,resource:{buffer:this.areaLightBuffer,offset:0,size:this.areaLightBuffer.size}},
+      {binding:1,resource:this.ltcMatrix.view},{binding:2,resource:this.ltcAmplitude.view},{binding:3,resource:this.ltcSampler}
+    ]});
   }
 
   updateAreaLights(scene) {
@@ -1192,19 +1195,14 @@ export class WebGPUBackend {
     this.clusterIndexBuffer=this.device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.clusterBindGroup=this.createClusterBindGroup();
     this.areaLightBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}}
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.areaLightBuffer=this.device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.areaLightScratch=new Float32Array(4);
     this.areaLightBindGroup=this.createAreaLightBindGroup();
-    this.ltcBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
-    ]});
-    this.ltcBindGroup=this.device.createBindGroup({layout:this.ltcBindGroupLayout,entries:[
-      {binding:0,resource:this.ltcMatrix.view},{binding:1,resource:this.ltcAmplitude.view},{binding:2,resource:this.ltcSampler}
-    ]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -1222,7 +1220,7 @@ export class WebGPUBackend {
     const info=await module.getCompilationInfo();
     const errors=info.messages.filter(message=>message.type==="error");
     if(errors.length) throw new Error("WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
-    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout,this.emptyBindGroupLayout,this.lightBindGroupLayout,this.areaLightBindGroupLayout,this.ltcBindGroupLayout]});
+    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout,this.emptyBindGroupLayout,this.lightBindGroupLayout,this.areaLightBindGroupLayout]});
     const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.emptyBindGroupLayout,this.shadowBindGroupLayout]});
     const geometryBuffer=[{
       arrayStride:32,stepMode:"vertex",
@@ -1725,7 +1723,6 @@ export class WebGPUBackend {
         capturePass.setBindGroup(1,this.emptyBindGroup);
         capturePass.setBindGroup(2,this.clusterBindGroup);
         capturePass.setBindGroup(3,this.areaLightBindGroup);
-        capturePass.setBindGroup(4,this.ltcBindGroup);
         capturePass.setVertexBuffer(0,geometry.buffer);
         capturePass.setVertexBuffer(1,resource.instanceBuffer);
         capturePass.draw(geometry.count,batch.instanceCount);
@@ -1758,7 +1755,6 @@ export class WebGPUBackend {
       scenePass.setBindGroup(1,this.emptyBindGroup);
       scenePass.setBindGroup(2,this.clusterBindGroup);
       scenePass.setBindGroup(3,this.areaLightBindGroup);
-      scenePass.setBindGroup(4,this.ltcBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
       scenePass.draw(geometry.count,batch.instanceCount);
