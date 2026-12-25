@@ -105,3 +105,14 @@ test("GPU irradiance volume exports the accumulated indirect contribution from e
   assert.ok(volume[0]>first[0],"later bounces must contribute to the exported irradiance field");
 });
 
+
+test("radiance irradiance export refuses to silently omit out-of-volume cells",()=>{
+  const cache=new WorldRadianceCache({cellSize:1,maxCells:8,neighborRadius:1,maxBounces:1});
+  cache.accumulateSurfaceSamples([
+    {position:[0.5,0.5,0.5],normal:[0,1,0],emissive:[1,1,1]},
+    {position:[40.5,0.5,0.5],normal:[0,1,0],emissive:[1,1,1]}
+  ]);
+  cache.update({bounceCount:1});
+  assert.throws(()=>cache.exportIrradianceVolume({origin:[0,0,0],width:32,height:32,depth:32}),/outside the exported volume/);
+});
+
