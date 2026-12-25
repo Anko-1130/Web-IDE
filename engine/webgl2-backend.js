@@ -665,7 +665,6 @@ export class WebGL2Backend {
     gl.uniform1i(this.postUniforms.uHiZTexture,5);
     gl.uniform1i(this.postUniforms.uHistoryTexture,6);
     gl.uniform1i(this.postUniforms.uHistoryDepthTexture,7);
-    gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
