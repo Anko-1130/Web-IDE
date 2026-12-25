@@ -86,6 +86,11 @@ const FRAGMENT_SHADER = [
 "uniform vec4 uReflectionProbePosition;",
 "uniform vec4 uReflectionProbeBoundsMin;",
 "uniform vec4 uReflectionProbeBoundsMax;",
+"uniform sampler2D uPlanarReflectionTexture;",
+"uniform mat4 uPlanarViewProjection;",
+"uniform vec4 uCapturePlane;",
+"uniform float uPlanarCaptureMode;",
+"uniform float uPlanarReflectionWeight;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
@@ -211,6 +216,7 @@ const FRAGMENT_SHADER = [
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
 "  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
+"  if(uPlanarCaptureMode>0.5 && dot(vec4(vWorldPosition,1.0),uCapturePlane)<-0.001) discard;",
 "  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }
 "  vec3 n=normalize(vWorldNormal);",
 "  float metallic=clamp(uMaterial.x,0.0,1.0);",
@@ -293,6 +299,16 @@ const FRAGMENT_SHADER = [
 "      vec3 localProbeRadiance=textureLod(uPrefilterMap,normalize(boxProjection.xyz),roughness*uPrefilterMaxMip).rgb;",
 "      float localProbeWeight=clamp(boxProjection.w*uSurface.w,0.0,1.0);",
 "      specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uEnvironmentParams.y,localProbeWeight);",
+"    }",
+"  }",
+"  vec4 planarClip=uPlanarViewProjection*vec4(vWorldPosition,1.0);",
+"  if(uPlanarCaptureMode<0.5 && uPlanarReflectionWeight>0.0 && planarClip.w>0.0001){",
+"    vec2 planarUv=vec2(planarClip.x/planarClip.w*0.5+0.5,0.5-planarClip.y/planarClip.w*0.5);",
+"    if(all(greaterThan(planarUv,vec2(0.001)))&&all(lessThan(planarUv,vec2(0.999)))){",
+"      vec3 planarRadiance=texture(uPlanarReflectionTexture,planarUv).rgb;",
+"      float planarEdge=min(min(planarUv.x,1.0-planarUv.x),min(planarUv.y,1.0-planarUv.y));",
+"      float planarConfidence=smoothstep(0.0,0.035,planarEdge);",
+"      specularEnvironment=mix(specularEnvironment,planarRadiance,clamp(uPlanarReflectionWeight*planarConfidence,0.0,1.0));",
 "    }",
 "  }",
 "  vec3 color=direct+localDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
@@ -604,7 +620,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -615,6 +631,7 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
     gl.uniform1i(this.uniforms.uWaterHeightField,7);
     gl.uniform1i(this.uniforms.uWaterFoamField,8);
+    gl.uniform1i(this.uniforms.uPlanarReflectionTexture,9);
     const createClusterTexture = () => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -643,9 +660,9 @@ export class WebGL2Backend {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
     this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
-    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<9 ||
-       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<9) {
-      throw new Error("WebGL2 requires at least nine fragment texture units for clustered lighting and water fields.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<10 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<10) {
+      throw new Error("WebGL2 requires at least ten fragment texture units for clustered lighting, water and planar reflections.");
     }
     const createFallbackCube = color => {
       const texture=gl.createTexture();
@@ -733,7 +750,15 @@ export class WebGL2Backend {
     if (this.sceneReflectionTexture) gl.deleteTexture(this.sceneReflectionTexture);
     if (this.sceneOpticsTexture) gl.deleteTexture(this.sceneOpticsTexture);
     if (this.sceneDepthTexture) gl.deleteTexture(this.sceneDepthTexture);
+    if(this.planarFramebuffer) gl.deleteFramebuffer(this.planarFramebuffer);
+    if(this.planarReflectionTexture) gl.deleteTexture(this.planarReflectionTexture);
     this.sceneOpticsTexture=null;
+    this.planarFramebuffer=gl.createFramebuffer();
+    this.planarReflectionTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.planarReflectionTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
     this.postFramebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.postFramebuffer);
     this.sceneColorTexture = gl.createTexture();
@@ -772,6 +797,16 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindTexture(gl.TEXTURE_2D,null);
     if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 HDR framebuffer is incomplete: "+status);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.planarReflectionTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.sceneNormalTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.sceneReflectionTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT3,gl.TEXTURE_2D,this.sceneOpticsTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,this.sceneDepthTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    const planarStatus=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(planarStatus!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 planar reflection framebuffer is incomplete: "+planarStatus);
     this.createHiZTargets();
     this.createTemporalTargets();
   }
