@@ -1154,6 +1154,101 @@ export class WebGL2Backend {
     return clustered;
   }
 
+  renderPlanarReflectionCapture(scene,colorBatches,viewProjection,viewMatrix,cameraPosition,projection,cascades) {
+    const gl=this.gl;
+    const planar=scene.planarReflection;
+    const camera=scene.planarReflectionCamera;
+    if(!planar?.enabled||!camera) return false;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.cullFace(gl.FRONT);
+    gl.useProgram(this.program);
+    gl.uniformMatrix4fv(this.uniforms.uViewProjection,false,camera.viewProjection);
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix,false,camera.view);
+    gl.uniform3fv(this.uniforms.uCameraPosition,camera.position);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,camera.viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,camera.plane);
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,1);
+    gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D,this.whiteTexture);
+
+    this.updateClusteredLighting(scene,camera.view,projection);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+
+    const weather=scene.weather||{};
+    for(const batch of colorBatches){
+      if(batch.transparent) continue;
+      const resource=this.getResource(batch.geometry);
+      this.uploadInstances(resource,batch.instanceData.subarray(0,batch.instanceCount*32));
+      const material=batch.material;
+      const color=material.color||[1,1,1];
+      gl.uniform4f(this.uniforms.uBaseColor,color[0],color[1],color[2],material.opacity??1);
+      gl.uniform4f(this.uniforms.uMaterial,material.metalness||0,material.roughness??0.72,0,material.unlit?1:0);
+      const emissive=material.emissiveColor||[0,0,0];
+      gl.uniform4f(this.uniforms.uEmissive,emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0);
+      gl.uniform4f(this.uniforms.uSurface,material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,
+        Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
+      const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
+      gl.uniform4f(this.uniforms.uWaterOptics,
+        Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),
+        Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      const probe=scene.reflectionProbe;
+      gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
+      gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
+      gl.uniform4f(this.uniforms.uWeather,weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0);
+      const textureId=material.baseColorMap?.id||material.baseColorMap;
+      const textureResource=textureId?this.materialTextures.get(textureId):null;
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D,textureResource?.texture||this.whiteTexture);
+      gl.uniform1f(this.uniforms.uHasBaseColorMap,textureResource?1:0);
+      gl.bindVertexArray(resource.vao);
+      gl.drawArraysInstanced(resource.topology==="line-list"?gl.LINES:gl.TRIANGLES,0,resource.count,batch.instanceCount);
+      this.drawCalls++;
+    }
+    gl.bindVertexArray(null);
+    gl.cullFace(gl.BACK);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.postFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(this.uniforms.uViewProjection,false,viewProjection);
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix,false,viewMatrix);
+    gl.uniform3fv(this.uniforms.uCameraPosition,cameraPosition);
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,camera.viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,camera.plane);
+
+    this.updateClusteredLighting(scene,viewMatrix,projection);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D,this.planarReflectionTexture);
+    return true;
+  }
+
   render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null, projection = null, inverseProjection = null, viewMatrix = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
@@ -1243,6 +1338,10 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_CUBE_MAP,this.prefilterTexture);
     gl.uniform1f(this.uniforms.uEnvironmentReady,this.environmentReady?1:0);
     gl.uniform1f(this.uniforms.uPrefilterMaxMip,this.prefilterMaxMip||0);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,scene.planarReflectionCamera?.viewProjection||viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,scene.planarReflectionCamera?.plane||new Float32Array([0,1,0,0]));
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
+    this.renderPlanarReflectionCapture(scene,colorBatches,viewProjection,cameraViewMatrix,cameraPosition,projection,cascades);
 
     for (const batch of colorBatches) {
       const resource = this.getResource(batch.geometry);
@@ -1254,6 +1353,7 @@ export class WebGL2Backend {
       const emissive = material.emissiveColor || [0,0,0];
       gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
       gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
+      gl.uniform1f(this.uniforms.uPlanarReflectionWeight,scene.planarReflection?.enabled?Math.max(0,Math.min(1,material.planarReflectionWeight??0))*scene.planarReflection.weight:0);
       const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
       gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
       const probe=scene.reflectionProbe;
@@ -1385,6 +1485,8 @@ export class WebGL2Backend {
     if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
     if(this.sceneOpticsTexture) this.gl.deleteTexture(this.sceneOpticsTexture);
+    if(this.planarFramebuffer) this.gl.deleteFramebuffer(this.planarFramebuffer);
+    if(this.planarReflectionTexture) this.gl.deleteTexture(this.planarReflectionTexture);
     if(this.temporalColorTexture) this.gl.deleteTexture(this.temporalColorTexture);
     for(const texture of this.historyColorTextures||[]) this.gl.deleteTexture(texture);
     for(const texture of this.historyDepthTextures||[]) this.gl.deleteTexture(texture);
