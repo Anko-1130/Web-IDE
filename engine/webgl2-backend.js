@@ -1,6 +1,7 @@
 import { mat4LookAt, mat4Invert } from "./math.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
 import { getLTCTables,LTC_TABLE_SIZE } from "./ltc-tables.js";
+import { floatToHalf } from "./half-float.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -96,6 +97,10 @@ const FRAGMENT_SHADER = [
 "uniform sampler2D uLtcAmplitude;",
 "uniform sampler2D uAreaLightData;",
 "uniform int uAreaLightCount;",
+"uniform sampler2DArray uReflectionProbeArray;",
+"uniform sampler2D uReflectionProbeData;",
+"uniform int uReflectionProbeCount;",
+"uniform float uReflectionProbeMaxMip;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
@@ -202,6 +207,49 @@ const FRAGMENT_SHADER = [
 "  float edgeDistance=min(min(min(worldPosition.x-boxMin.x,boxMax.x-worldPosition.x),min(worldPosition.y-boxMin.y,boxMax.y-worldPosition.y)),min(worldPosition.z-boxMin.z,boxMax.z-worldPosition.z));",
 "  float fade=smoothstep(0.0,max(uReflectionProbeBoundsMax.w,0.0001),edgeDistance);",
 "  return vec4(corrected,fade*uReflectionProbePosition.w);",
+"}",
+"vec4 boxProjectForProbe(vec3 worldPosition,vec3 reflectionDirection,vec3 probePosition,vec3 boundsMin,vec3 boundsMax,float fadeDistance) {",
+"  if(any(lessThan(worldPosition,boundsMin))||any(greaterThan(worldPosition,boundsMax))) return vec4(reflectionDirection,0.0);",
+"  vec3 direction=normalize(reflectionDirection);",
+"  vec3 safeDirection=vec3(abs(direction.x)>1e-6?direction.x:1e-6,abs(direction.y)>1e-6?direction.y:1e-6,abs(direction.z)>1e-6?direction.z:1e-6);",
+"  vec3 tMin=(boundsMin-worldPosition)/safeDirection,tMax=(boundsMax-worldPosition)/safeDirection;",
+"  float exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));",
+"  if(exitDistance<=0.0||exitDistance>1e20) return vec4(reflectionDirection,0.0);",
+"  vec3 hit=worldPosition+direction*exitDistance;",
+"  vec3 corrected=normalize(hit-probePosition);",
+"  float edgeDistance=min(min(min(worldPosition.x-boundsMin.x,boundsMax.x-worldPosition.x),min(worldPosition.y-boundsMin.y,boundsMax.y-worldPosition.y)),min(worldPosition.z-boundsMin.z,boundsMax.z-worldPosition.z));",
+"  return vec4(corrected,smoothstep(0.0,max(fadeDistance,0.0001),edgeDistance));",
+"}",
+"vec3 directionToCubeUv(vec3 direction) {",
+"  vec3 absolute=abs(direction);vec2 uv;float face;",
+"  if(absolute.x>=absolute.y&&absolute.x>=absolute.z) {",
+"    if(direction.x>=0.0){uv=vec2(-direction.z,-direction.y)/absolute.x;face=0.0;}",
+"    else{uv=vec2(direction.z,-direction.y)/absolute.x;face=1.0;}",
+"  } else if(absolute.y>=absolute.x&&absolute.y>=absolute.z) {",
+"    if(direction.y>=0.0){uv=vec2(direction.x,direction.z)/absolute.y;face=2.0;}",
+"    else{uv=vec2(direction.x,-direction.z)/absolute.y;face=3.0;}",
+"  } else {",
+"    if(direction.z>=0.0){uv=vec2(direction.x,-direction.y)/absolute.z;face=4.0;}",
+"    else{uv=vec2(-direction.x,-direction.y)/absolute.z;face=5.0;}",
+"  }",
+"  return vec3(uv*0.5+0.5,face);",
+"}",
+"vec4 evaluateReflectionProbes(vec3 worldPosition,vec3 reflectionDirection,float roughness) {",
+"  vec3 weightedRadiance=vec3(0.0);float totalWeight=0.0;",
+"  for(int probeIndex=0;probeIndex<uReflectionProbeCount;probeIndex++) {",
+"    vec4 positionIntensity=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3),0);",
+"    vec4 boundsMinFade=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+1),0);",
+"    vec3 boundsMax=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+2),0).xyz;",
+"    vec4 projected=boxProjectForProbe(worldPosition,reflectionDirection,positionIntensity.xyz,boundsMinFade.xyz,boundsMax,boundsMinFade.w);",
+"    if(projected.w<=0.0) continue;",
+"    vec3 cube=directionToCubeUv(projected.xyz);",
+"    float layer=float(probeIndex*6+int(cube.z+0.5));",
+"    vec3 radiance=textureLod(uReflectionProbeArray,vec3(cube.xy,layer),roughness*uReflectionProbeMaxMip).rgb;",
+"    weightedRadiance+=radiance*projected.w*positionIntensity.w;",
+"    totalWeight+=projected.w;",
+"  }",
+"  if(totalWeight<=1e-5) return vec4(0.0);",
+"  return vec4(weightedRadiance/totalWeight,clamp(totalWeight,0.0,1.0));",
 "}",
 "float waterHeightAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterHeightField,wrapped,0).r; }",
 "float waterFoamAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterFoamField,wrapped,0).r; }",
@@ -388,6 +436,8 @@ const FRAGMENT_SHADER = [
 "      specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uEnvironmentParams.y,localProbeWeight);",
 "    }",
 "  }",
+"  vec4 multiProbe=evaluateReflectionProbes(vWorldPosition,reflected,roughness);",
+"  if(multiProbe.a>0.0) specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uEnvironmentParams.y,multiProbe.a);",
 "  vec4 planarClip=uPlanarViewProjection*vec4(vWorldPosition,1.0);",
 "  if(uPlanarCaptureMode<0.5 && uPlanarReflectionWeight>0.0 && planarClip.w>0.0001){",
 "    vec2 planarUv=vec2(planarClip.x/planarClip.w*0.5+0.5,0.5-planarClip.y/planarClip.w*0.5);",
@@ -680,6 +730,13 @@ export class WebGL2Backend {
     this.areaLightTexture=null;
     this.areaLightTextureHeight=0;
     this.areaLightDataScratch=null;
+    this.reflectionProbeArrayTexture=null;
+    this.reflectionProbeArrayHeight=0;
+    this.reflectionProbeDataTexture=null;
+    this.reflectionProbeDataScratch=null;
+    this.reflectionProbeVersion=-1;
+    this.reflectionProbeCount=0;
+    this.reflectionProbeMaxMip=0;
   }
 
   async initialize() {
@@ -712,7 +769,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -727,6 +784,8 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uLtcMatrix,10);
     gl.uniform1i(this.uniforms.uLtcAmplitude,11);
     gl.uniform1i(this.uniforms.uAreaLightData,12);
+    gl.uniform1i(this.uniforms.uReflectionProbeArray,13);
+    gl.uniform1i(this.uniforms.uReflectionProbeData,14);
     const createClusterTexture = () => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -755,11 +814,13 @@ export class WebGL2Backend {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
     this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
-    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<13 ||
-       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<13) {
-      throw new Error("WebGL2 requires at least thirteen fragment texture units for clustered lighting, water, planar reflections and LTC area lights.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<15 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<15) {
+      throw new Error("WebGL2 requires at least fifteen fragment texture units for clustered lighting, water, LTC and reflection probes.");
     }
+    if(gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)<6) throw new Error("WebGL2 requires at least six 2D-array texture layers for reflection probes.");
     this.createLTCTables();
+    this.createReflectionProbeResources();
     const createFallbackCube = color => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
