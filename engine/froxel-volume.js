@@ -62,6 +62,21 @@ export function henyeyGreenstein(cosTheta,anisotropy) {
   return (1-g*g)/(4*Math.PI*Math.pow(denominator,1.5));
 }
 
+export function multipleScatteringPhase(cosTheta,anisotropy,scatteringAlbedo) {
+  if(!finite(cosTheta)||!finite(anisotropy)||!finite(scatteringAlbedo)) {
+    throw new TypeError("Multiple-scattering phase inputs must be finite.");
+  }
+  const g=clamp(anisotropy,-0.95,0.95);
+  const albedo=clamp(scatteringAlbedo,0,0.95);
+  // Repeated HG scattering broadens the angular lobe approximately as g^n.
+  // The remaining energy after three explicit orders is isotropized.
+  const first=(1-albedo)*henyeyGreenstein(cosTheta,g);
+  const second=(1-albedo)*albedo*henyeyGreenstein(cosTheta,g*g);
+  const third=(1-albedo)*albedo*albedo*henyeyGreenstein(cosTheta,g*g*g);
+  const residual=albedo*albedo*albedo/(4*Math.PI);
+  return first+second+third+residual;
+}
+
 export function evaluateVolumetricLocalLight(light,worldPosition,viewDirection,{anisotropy=0.68,visibility=1}={}) {
   if(!light||!Array.isArray(light.position)||!Array.isArray(light.color)) throw new TypeError("Volumetric local light requires position and color.");
   const dx=light.position[0]-worldPosition[0],dy=light.position[1]-worldPosition[1],dz=light.position[2]-worldPosition[2];
