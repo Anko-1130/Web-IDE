@@ -353,7 +353,10 @@ test("temporal SSR reprojects reflection history and rejects disoccluded samples
   assert.match(webgpu,/depthAgreement=1\.0-smoothstep/);
   assert.match(webgpu,/historyWeight=clamp\(history\.a\*depthAgreement/);
   assert.match(webgpu,/historyColorTextures=Array\.from\(\{length:2\}/);
-  assert.match(webgpu,/historyDepthTextures=Array\.from\(\{length:2\}/);\n  assert.match(webgpu,/minBindingSize:320/);\n  assert.match(webgpu,/new Float32Array\(80\)/);\n  assert.match(webgpu,/targets:\[\s*\{format:this\.format\},\{format:"rgba16float"\},\{format:"r32float"\}/);
+  assert.match(webgpu,/historyDepthTextures=Array\\.from\\(\\{length:2\\}/);
+  assert.match(webgpu,/minBindingSize:320/);
+  assert.match(webgpu,/new Float32Array\\(80\\)/);
+  assert.match(webgpu,/targets:\\[\\s*\\{format:this\\.format\\},\\{format:"rgba16float"\\},\\{format:"r32float"\\}/);
   assert.match(webgpu,/historyReadIndex=writeIndex/);
   assert.match(webgpu,/previousViewProjection\.set\(viewProjection\)/);
   assert.match(webgl,/uniform sampler2D uHistoryTexture/);
