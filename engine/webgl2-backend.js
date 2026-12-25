@@ -238,6 +238,7 @@ const FRAGMENT_SHADER = [
 "  vec3 weightedRadiance=vec3(0.0);float totalWeight=0.0;",
 "  for(int probeIndex=0;probeIndex<uReflectionProbeCount;probeIndex++) {",
 "    vec4 positionIntensity=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3),0);",
+"    if(positionIntensity.w<=0.0) continue;",
 "    vec4 boundsMinFade=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+1),0);",
 "    vec3 boundsMax=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+2),0).xyz;",
 "    vec4 projected=boxProjectForProbe(worldPosition,reflectionDirection,positionIntensity.xyz,boundsMinFade.xyz,boundsMax,boundsMinFade.w);",
