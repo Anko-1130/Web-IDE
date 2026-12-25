@@ -89,7 +89,7 @@ export class WorldRadianceCache {
       next.set(key,{
         key,coordinate:aggregate.coordinate,position,normal,albedo,emissive,directIrradiance,
         visibility:aggregate.visibility*inverse,confidence:clamp(aggregate.weight,0,1),
-        outgoing:old?.outgoing?.slice()??[0,0,0],indirectIrradiance:[0,0,0]
+        outgoing:old?.outgoing?.slice()??[0,0,0],indirectIrradiance:old?.indirectIrradiance?.slice()??[0,0,0]
       });
     }
     this.cells=next;
@@ -170,7 +170,11 @@ export class WorldRadianceCache {
       const current=previous.get(cell.key)||[0,0,0];
       const old=this.cells.get(cell.key)?.outgoing||[0,0,0];
       cell.outgoing=current.map((value,channel)=>value*(1-temporalWeight)+old[channel]*temporalWeight);
-      cell.indirectIrradiance=cumulativeIndirect.get(cell.key)||[0,0,0];
+      const currentIndirect=cumulativeIndirect.get(cell.key)||[0,0,0];
+      const oldIndirect=this.cells.get(cell.key)?.indirectIrradiance||[0,0,0];
+      cell.indirectIrradiance=currentIndirect.map((value,channel)=>
+        value*(1-temporalWeight)+oldIndirect[channel]*temporalWeight
+      );
     }
     this.lastBounceCount=bounceCount;
     this.version++;
