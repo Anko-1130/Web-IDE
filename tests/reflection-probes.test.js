@@ -69,3 +69,14 @@ test("reflection probe arrays reject incompatible and malformed cubemap resource
   nonFinite[0].faces[0][0]=NaN;
   assert.throws(()=>validateReflectionProbes([{...probe,prefiltered:nonFinite}]),/finite/);
 });
+
+
+test("reflection probe validation rejects atlas memory exhaustion before reading cubemap pixels",()=>{
+  const baseSize=8192;
+  const mipCount=Math.floor(Math.log2(baseSize))+1;
+  const prefiltered=Array.from({length:mipCount},(_,mip)=>({
+    size:Math.max(1,baseSize>>mip),
+    faces:Array.from({length:6},()=>new Float32Array(0))
+  }));
+  assert.throws(()=>validateReflectionProbes([{...probe,prefiltered}]),/256 MiB memory budget/);
+});
