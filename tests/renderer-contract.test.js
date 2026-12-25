@@ -338,3 +338,32 @@ test("both backends build a padded min-depth Hi-Z pyramid and consume it in SSR"
   assert.match(webgl,/const height=Math\.max\(1,this\.hiZHeight>>level\)/);
   assert.match(webgl,/gl\.R32F/);
 });
+
+
+test("temporal SSR reprojects reflection history and rejects disoccluded samples in both backends", async () => {
+  const [webgpu,webgl] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/previousViewProjection: mat4x4<f32>/);
+  assert.match(webgpu,/inverseView: mat4x4<f32>/);
+  assert.match(webgpu,/historyTexture: texture_2d<f32>/);
+  assert.match(webgpu,/historyDepthTexture: texture_2d<f32>/);
+  assert.match(webgpu,/previousClip=settings\.previousViewProjection\*worldPosition/);
+  assert.match(webgpu,/depthAgreement=1\.0-smoothstep/);
+  assert.match(webgpu,/historyWeight=clamp\(history\.a\*depthAgreement/);
+  assert.match(webgpu,/historyColorTextures=Array\.from\(\{length:2\}/);
+  assert.match(webgpu,/historyDepthTextures=Array\.from\(\{length:2\}/);
+  assert.match(webgpu,/historyReadIndex=writeIndex/);
+  assert.match(webgpu,/previousViewProjection\.set\(viewProjection\)/);
+  assert.match(webgl,/uniform sampler2D uHistoryTexture/);
+  assert.match(webgl,/uniform sampler2D uHistoryDepthTexture/);
+  assert.match(webgl,/uniform mat4 uInverseViewMatrix/);
+  assert.match(webgl,/uniform mat4 uPreviousViewProjectionMatrix/);
+  assert.match(webgl,/depthAgreement=1\.0-smoothstep/);
+  assert.match(webgl,/historyWeight=clamp\(history\.a\*depthAgreement/);
+  assert.match(webgl,/historyFramebuffers=Array\.from\(\{length:2\}/);
+  assert.match(webgl,/gl\.blitFramebuffer\(/);
+  assert.match(webgl,/this\.historyValid=false/);
+  assert.match(webgl,/this\.previousViewProjection\.set\(viewProjection\)/);
+});
