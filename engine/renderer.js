@@ -14,6 +14,7 @@ import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
 import { validateReflectionProbe } from "./reflection-probes.js";
+import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -28,6 +29,7 @@ export class EngineRenderer {
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
     this.scene.reflectionProbe = null;
+    this.scene.planarReflection = null;
     this.rainSystem = new RainSystem(createRainStreakGeometry());
     this.waterSurface = new WaterSurfaceSimulation();
     this.scene.waterSurfaceHeight = this.waterSurface.height;
@@ -368,6 +370,14 @@ export class EngineRenderer {
       throw new Error("Camera projection matrix is singular; screen-space reflections cannot reconstruct view positions.");
     }
     mat4Multiply(this.viewProjection, this.projection, this.view);
+    if(this.scene.planarReflection?.enabled){
+      const planar=this.scene.planarReflection;
+      this.scene.planarReflectionCamera=createPlanarReflectionCamera(
+        this.view,this.projection,planar.plane
+      );
+    }else{
+      this.scene.planarReflectionCamera=null;
+    }
     extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
     this.cascadeData = buildDirectionalCascades(
       this.camera, aspect, light,
@@ -499,6 +509,20 @@ export class EngineRenderer {
   setReflectionProbe(probe = null) {
     this.scene.reflectionProbe = probe == null ? null : validateReflectionProbe(probe);
     return this.scene.reflectionProbe;
+  }
+
+  setPlanarReflection(settings = null) {
+    if(settings==null){
+      this.scene.planarReflection=null;
+      this.scene.planarReflectionCamera=null;
+      return null;
+    }
+    const plane=normalizePlanarReflectionPlane(settings.plane||[0,1,0,0]);
+    const weight=settings.weight??1;
+    if(!Number.isFinite(weight)||weight<0||weight>1) throw new RangeError("Planar reflection weight must be in [0, 1].");
+    this.scene.planarReflection={enabled:settings.enabled!==false,plane,weight};
+    this.scene.planarReflectionCamera=null;
+    return this.scene.planarReflection;
   }
 
   setWeather(settings = {}) {
