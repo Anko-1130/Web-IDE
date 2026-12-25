@@ -16,6 +16,7 @@ import { WaterSurfaceSimulation } from "./water-surface.js";
 import { validateReflectionProbe,validateReflectionProbes } from "./reflection-probes.js";
 import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
+import { WorldRadianceCache } from "./radiance-cache.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -33,6 +34,19 @@ export class EngineRenderer {
     this.scene.planarReflection = null;
     this.rainSystem = new RainSystem(createRainStreakGeometry());
     this.waterSurface = new WaterSurfaceSimulation();
+    this.radianceCache = new WorldRadianceCache({
+      cellSize:1,maxCells:8192,neighborRadius:1,maxBounces:4,temporalWeight:0.55
+    });
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheBounceCount=4;
+    this.radianceCacheUpdateInterval=0.25;
+    this.radianceCacheAccumulator=0;
+    this.radianceCacheOrigin=[-16,-16,-16];
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheOrigin=this.radianceCacheOrigin;
+    this.scene.radianceCacheCellSize=1;
+    this.scene.radianceCacheVersion=0;
     this.scene.waterSurfaceHeight = this.waterSurface.height;
     this.scene.waterSurfaceFoam = this.waterSurface.foam;
     this.waterSplashGeometry=createWaterSplashGeometry();
@@ -477,6 +491,7 @@ export class EngineRenderer {
       windZ:this.rainSystem.windZ
     },rainImpacts);
     this.updateWaterSplashEffects(deltaSeconds);
+    this.updateRadianceCache(deltaSeconds);
     this.scene.waterSurfaceHeight = this.waterSurface.height;
     this.scene.waterSurfaceFoam = this.waterSurface.foam;
     this.scene.weather.timeSeconds = this.rainSystem.elapsed;
@@ -509,6 +524,55 @@ export class EngineRenderer {
         renderScale: 1
       });
     }
+  }
+
+
+  setRadianceCacheSamples(samples,{visibilityTest=null,bounceCount=4,updateInterval=0.25,origin=[-16,-16,-16]}={}) {
+    if(!Array.isArray(samples)) throw new TypeError("Radiance cache samples must be an array.");
+    if(visibilityTest!==null&&typeof visibilityTest!=="function") throw new TypeError("Radiance cache visibilityTest must be a function or null.");
+    if(!Number.isInteger(bounceCount)||bounceCount<1||bounceCount>4) throw new RangeError("Radiance cache bounceCount must be in [1, 4].");
+    if(!Number.isFinite(updateInterval)||updateInterval<0.05||updateInterval>5) throw new RangeError("Radiance cache updateInterval must be in [0.05, 5] seconds.");
+    if(!origin||origin.length<3||![origin[0],origin[1],origin[2]].every(Number.isFinite)) throw new TypeError("Radiance cache origin must contain three finite coordinates.");
+    this.radianceCacheSamples=samples.slice();
+    this.radianceCacheVisibilityTest=visibilityTest;
+    this.radianceCacheBounceCount=bounceCount;
+    this.radianceCacheUpdateInterval=updateInterval;
+    this.radianceCacheOrigin=[origin[0],origin[1],origin[2]];
+    this.radianceCacheAccumulator=0;
+    return this.refreshRadianceCache();
+  }
+
+  refreshRadianceCache() {
+    if(!this.radianceCacheSamples) return 0;
+    const count=this.radianceCache.accumulateSurfaceSamples(this.radianceCacheSamples);
+    this.radianceCache.update({
+      bounceCount:this.radianceCacheBounceCount,
+      visibilityTest:this.radianceCacheVisibilityTest
+    });
+    this.scene.radianceCacheVolume=this.radianceCache.exportIrradianceVolume({
+      origin:this.radianceCacheOrigin,width:32,height:32,depth:32
+    });
+    this.scene.radianceCacheOrigin=this.radianceCacheOrigin;
+    this.scene.radianceCacheCellSize=this.radianceCache.cellSize;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+    return count;
+  }
+
+  updateRadianceCache(deltaSeconds) {
+    if(!this.radianceCacheSamples) return;
+    this.radianceCacheAccumulator+=Math.max(0,Math.min(0.1,deltaSeconds));
+    if(this.radianceCacheAccumulator<this.radianceCacheUpdateInterval) return;
+    this.radianceCacheAccumulator%=this.radianceCacheUpdateInterval;
+    this.refreshRadianceCache();
+  }
+
+  clearRadianceCache() {
+    this.radianceCache.clear();
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheAccumulator=0;
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
   }
 
   setAreaLights(areaLights = []) {
