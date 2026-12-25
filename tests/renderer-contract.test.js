@@ -321,12 +321,16 @@ test("both backends build a padded min-depth Hi-Z pyramid and consume it in SSR"
   assert.match(webgpu,/encodeHiZPyramid\(encoder\)/);
   assert.match(webgpu,/textureNumLevels\(hiZTexture\)/);
   assert.match(webgpu,/textureLoad\(hiZTexture,coord,u32\(mip\)\)/);
+  assert.match(webgpu,/hizScale: vec4<f32>/);
+  assert.match(webgpu,/paddedMipDimensions\*settings\.hizScale\.xy/);
   assert.match(webgpu,/hiZWidth=2\*\*Math\.ceil\(Math\.log2\(this\.canvas\.width\)\)/);
   assert.match(webgl,/const HIZ_FRAGMENT/);
   assert.match(webgl,/createHiZTargets\(\)/);
   assert.match(webgl,/generateHiZPyramid\(\)/);
   assert.match(webgl,/uniform sampler2D uHiZTexture/);
   assert.match(webgl,/uHiZMaxMip/);
+  assert.match(webgl,/uniform vec2 uHiZScale/);
+  assert.match(webgl,/vec2\(paddedMipSize\)\*uHiZScale/);
   assert.match(webgl,/texelFetch\(uHiZTexture,coordinate,mip\)/);
   assert.match(webgl,/textureLod\(uSourceTexture/);
   assert.match(webgl,/hiZWidth=2\*\*Math\.ceil\(Math\.log2\(this\.canvas\.width\)\)/);
