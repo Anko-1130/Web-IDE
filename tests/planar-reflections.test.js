@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mat4Identity,mat4LookAt,mat4Perspective} from "../engine/math.js";
+import {mat4LookAt,mat4Perspective} from "../engine/math.js";
 import {
   normalizePlanarReflectionPlane,reflectPointAcrossPlane,reflectDirectionAcrossPlane,
   createPlanarReflectionCamera
