@@ -1142,10 +1142,11 @@ export class WebGPUBackend {
   updateAreaLights(scene) {
     const lights=Array.isArray(scene.areaLights)?scene.areaLights:[];
     const requiredBytes=16+lights.length*80;
-    const limit=this.device.limits.maxStorageBufferBindingSize;
-    if(requiredBytes>limit) throw new RangeError("Area-light storage exceeds maxStorageBufferBindingSize; no area lights were silently dropped.");
+    const bindingLimit=Math.min(this.device.limits.maxStorageBufferBindingSize,this.device.limits.maxBufferSize);
+    if(requiredBytes>bindingLimit) throw new RangeError("Area-light storage exceeds WebGPU buffer limits; no area lights were silently dropped.");
     if(requiredBytes>this.areaLightBuffer.size){
-      const nextSize=2**Math.ceil(Math.log2(requiredBytes));
+      const nextSize=Math.min(bindingLimit,2**Math.ceil(Math.log2(requiredBytes)));
+      if(nextSize<requiredBytes) throw new RangeError("Area-light storage cannot be allocated within WebGPU buffer limits.");
       const old=this.areaLightBuffer;
       this.areaLightBuffer=this.device.createBuffer({size:nextSize,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
       this.areaLightBindGroup=this.createAreaLightBindGroup();
@@ -1163,7 +1164,7 @@ export class WebGPUBackend {
       this.areaLightScratch.set([light.color[0],light.color[1],light.color[2],0],base+12);
       this.areaLightScratch.set([light.twoSided?1:0,0,0,0],base+16);
     }
-    this.device.queue.writeBuffer(this.areaLightBuffer,0,this.areaLightScratch,0,floatCount);
+    this.device.queue.writeBuffer(this.areaLightBuffer,0,this.areaLightScratch,0,floatCount*4);
   }
 
   async createLayoutsAndPipelines() {
