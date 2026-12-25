@@ -51,6 +51,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(10) var planarReflectionTexture: texture_2d<f32>;
 @group(0) @binding(11) var planarReflectionSampler: sampler;
 @group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
+@group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -59,6 +60,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(3) @binding(1) var ltcMatrixTexture: texture_2d<f32>;
 @group(3) @binding(2) var ltcAmplitudeTexture: texture_2d<f32>;
 @group(3) @binding(3) var ltcSampler: sampler;
+@group(3) @binding(4) var<storage,read> reflectionProbeData: array<vec4<f32>>;
 @group(3) @binding(4) var<storage,read> reflectionProbeData: array<vec4<f32>>;
 
 struct VertexInput {
@@ -1120,6 +1122,13 @@ export class WebGPUBackend {
     this.planarFallbackTexture=this.device.createTexture({size:{width:1,height:1},format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     this.device.queue.writeTexture({texture:this.planarFallbackTexture},new Uint8Array([0,0,0,255]),{bytesPerRow:4,rowsPerImage:1},{width:1,height:1,depthOrArrayLayers:1});
     this.planarFallbackView=this.planarFallbackTexture.createView();
+    this.reflectionProbeFallbackTexture=this.device.createTexture({size:{width:1,height:1,depthOrArrayLayers:6},format:"rgba16float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    for(let face=0;face<6;face++) this.device.queue.writeTexture({texture:this.reflectionProbeFallbackTexture,origin:{x:0,y:0,z:face}},new Uint16Array([0,0,0,floatToHalf(1)]),{bytesPerRow:8,rowsPerImage:1},{width:1,height:1,depthOrArrayLayers:1});
+    this.reflectionProbeFallbackView=this.reflectionProbeFallbackTexture.createView({dimension:"2d-array"});
+    this.reflectionProbeArrayTexture=null;
+    this.reflectionProbeArrayView=this.reflectionProbeFallbackView;
+    this.reflectionProbeVersion=-1;
+    this.reflectionProbeMipCount=1;
   }
 
   uploadCubeMap(levels) {
@@ -1150,6 +1159,65 @@ export class WebGPUBackend {
       }
     }
     return texture;
+  }
+
+  uploadReflectionProbeArray(probes) {
+    if(!probes.length) return null;
+    const levels=probes[0].prefiltered;
+    const baseSize=levels[0].size;
+    const layerCount=probes.length*6;
+    const maxLayers=this.device.limits.maxTextureArrayLayers;
+    if(layerCount>maxLayers) throw new RangeError("Reflection probe atlas exceeds maxTextureArrayLayers; no probes were silently dropped.");
+    if(baseSize>this.device.limits.maxTextureDimension2D) throw new RangeError("Reflection probe cubemap exceeds maxTextureDimension2D.");
+    const texture=this.device.createTexture({size:{width:baseSize,height:baseSize,depthOrArrayLayers:layerCount},mipLevelCount:levels.length,format:"rgba16float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    for(let mip=0;mip<levels.length;mip++){
+      const size=levels[mip].size;
+      const bytesPerRow=align(size*8,256);
+      for(let probeIndex=0;probeIndex<probes.length;probeIndex++){
+        for(let face=0;face<6;face++){
+          const source=floatToHalfArray(probes[probeIndex].prefiltered[mip].faces[face]);
+          const padded=new Uint16Array((bytesPerRow/2)*size);
+          for(let row=0;row<size;row++) padded.set(source.subarray(row*size*4,(row+1)*size*4),row*(bytesPerRow/2));
+          this.device.queue.writeTexture({texture,mipLevel:mip,origin:{x:0,y:0,z:probeIndex*6+face}},padded,{bytesPerRow,rowsPerImage:size},{width:size,height:size,depthOrArrayLayers:1});
+        }
+      }
+    }
+    return texture;
+  }
+
+  updateReflectionProbes(scene) {
+    const version=scene.reflectionProbeVersion??0;
+    if(version===this.reflectionProbeVersion) return;
+    const probes=Array.isArray(scene.reflectionProbes)?scene.reflectionProbes:[];
+    const requiredBytes=16+probes.length*48;
+    const limit=Math.min(this.device.limits.maxStorageBufferBindingSize,this.device.limits.maxBufferSize);
+    if(requiredBytes>limit) throw new RangeError("Reflection probe metadata exceeds WebGPU storage-buffer limits; no probes were silently dropped.");
+    if(requiredBytes>this.reflectionProbeBuffer.size){
+      const size=Math.min(limit,2**Math.ceil(Math.log2(requiredBytes)));
+      if(size<requiredBytes) throw new RangeError("Reflection probe metadata cannot be allocated within WebGPU buffer limits.");
+      const old=this.reflectionProbeBuffer;
+      this.reflectionProbeBuffer=this.device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+      this.retireResource(old);
+    }
+    const oldTexture=this.reflectionProbeArrayTexture;
+    const nextTexture=this.uploadReflectionProbeArray(probes);
+    this.reflectionProbeArrayTexture=nextTexture;
+    this.reflectionProbeArrayView=nextTexture?nextTexture.createView({dimension:"2d-array"}):this.reflectionProbeFallbackView;
+    this.reflectionProbeMipCount=probes.length?probes[0].prefiltered.length:1;
+    const values=new Float32Array(4+probes.length*12);
+    values[0]=probes.length;
+    values[1]=this.reflectionProbeMipCount;
+    for(let index=0;index<probes.length;index++){
+      const probe=probes[index],base=4+index*12;
+      values.set([...probe.position,probe.intensity],base);
+      values.set([...probe.boundsMin,probe.fadeDistance],base+4);
+      values.set([...probe.boundsMax,0],base+8);
+    }
+    this.device.queue.writeBuffer(this.reflectionProbeBuffer,0,values,0,values.byteLength);
+    this.reflectionProbeVersion=version;
+    for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
+    this.areaLightBindGroup=this.createAreaLightBindGroup();
+    if(oldTexture) this.retireTexture(oldTexture);
   }
 
   async setEnvironmentIBL(ibl) {
@@ -1186,7 +1254,8 @@ export class WebGPUBackend {
   createAreaLightBindGroup() {
     return this.device.createBindGroup({layout:this.areaLightBindGroupLayout,entries:[
       {binding:0,resource:{buffer:this.areaLightBuffer,offset:0,size:this.areaLightBuffer.size}},
-      {binding:1,resource:this.ltcMatrix.view},{binding:2,resource:this.ltcAmplitude.view},{binding:3,resource:this.ltcSampler}
+      {binding:1,resource:this.ltcMatrix.view},{binding:2,resource:this.ltcAmplitude.view},{binding:3,resource:this.ltcSampler},
+      {binding:4,resource:{buffer:this.reflectionProbeBuffer,offset:0,size:this.reflectionProbeBuffer.size}}
     ]});
   }
 
@@ -1232,7 +1301,8 @@ export class WebGPUBackend {
       {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
       {binding:10,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:11,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
+      {binding:11,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
+      {binding:12,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d-array"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
@@ -1250,9 +1320,11 @@ export class WebGPUBackend {
       {binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:3,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
+      {binding:4,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}}
     ]});
     this.areaLightBuffer=this.device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.reflectionProbeBuffer=this.device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.areaLightScratch=new Float32Array(4);
     this.areaLightBindGroup=this.createAreaLightBindGroup();
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
@@ -1486,7 +1558,8 @@ export class WebGPUBackend {
         {binding:8,resource:this.waterFieldView},
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarCaptureView||this.planarFallbackView},
-        {binding:11,resource:this.environmentSampler}
+        {binding:11,resource:this.environmentSampler},
+        {binding:12,resource:this.reflectionProbeArrayView}
       ]
     });
     resource.captureBindGroup=this.device.createBindGroup({
@@ -1503,7 +1576,8 @@ export class WebGPUBackend {
         {binding:8,resource:this.waterFieldView},
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarFallbackView},
-        {binding:11,resource:this.environmentSampler}
+        {binding:11,resource:this.environmentSampler},
+        {binding:12,resource:this.reflectionProbeFallbackView}
       ]
     });
   }
@@ -1707,6 +1781,7 @@ export class WebGPUBackend {
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
     this.updateAreaLights(scene);
+    this.updateReflectionProbes(scene);
     this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
     this.uploadWaterHeightField(scene);
     const encoder=this.device.createCommandEncoder();
@@ -1884,7 +1959,7 @@ export class WebGPUBackend {
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
       this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer,
-      this.areaLightBuffer,this.ltcMatrix?.texture,this.ltcAmplitude?.texture
+      this.areaLightBuffer,this.reflectionProbeBuffer,this.ltcMatrix?.texture,this.ltcAmplitude?.texture,this.reflectionProbeArrayTexture,this.reflectionProbeFallbackTexture
     );
     this.batchResources.clear();
     this.geometryResources.clear();
