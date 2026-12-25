@@ -353,7 +353,7 @@ test("temporal SSR reprojects reflection history and rejects disoccluded samples
   assert.match(webgpu,/depthAgreement=1\.0-smoothstep/);
   assert.match(webgpu,/historyWeight=clamp\(history\.a\*depthAgreement/);
   assert.match(webgpu,/historyColorTextures=Array\.from\(\{length:2\}/);
-  assert.match(webgpu,/historyDepthTextures=Array\.from\(\{length:2\}/);
+  assert.match(webgpu,/historyDepthTextures=Array\.from\(\{length:2\}/);\n  assert.match(webgpu,/minBindingSize:320/);\n  assert.match(webgpu,/new Float32Array\(80\)/);\n  assert.match(webgpu,/targets:\[\s*\{format:this\.format\},\{format:"rgba16float"\},\{format:"r32float"\}/);
   assert.match(webgpu,/historyReadIndex=writeIndex/);
   assert.match(webgpu,/previousViewProjection\.set\(viewProjection\)/);
   assert.match(webgl,/uniform sampler2D uHistoryTexture/);
@@ -362,7 +362,7 @@ test("temporal SSR reprojects reflection history and rejects disoccluded samples
   assert.match(webgl,/uniform mat4 uPreviousViewProjectionMatrix/);
   assert.match(webgl,/depthAgreement=1\.0-smoothstep/);
   assert.match(webgl,/historyWeight=clamp\(history\.a\*depthAgreement/);
-  assert.match(webgl,/historyFramebuffers=Array\.from\(\{length:2\}/);
+  assert.match(webgl,/historyFramebuffers=Array\.from\(\{length:2\}/);\n  assert.match(webgl,/gl\.framebufferTexture2D\(gl\.FRAMEBUFFER,gl\.COLOR_ATTACHMENT2,gl\.TEXTURE_2D,this\.historyDepthTextures\[index\],0\)/);\n  assert.match(webgl,/gl\.uniformMatrix4fv\(this\.postUniforms\.uPreviousViewProjectionMatrix/);
   assert.match(webgl,/gl\.blitFramebuffer\(/);
   assert.match(webgl,/this\.historyValid=false/);
   assert.match(webgl,/this\.previousViewProjection\.set\(viewProjection\)/);
