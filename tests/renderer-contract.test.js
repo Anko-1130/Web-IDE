@@ -465,7 +465,7 @@ test("fitted LTC area lights are uploaded and evaluated identically by both rend
   assert.match(webgl,/gl\.TEXTURE10/);
   assert.match(webgl,/gl\.TEXTURE11/);
   assert.match(webgl,/gl\.TEXTURE12/);
-  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<15/);
+  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<16/);
   assert.match(webgl,/updateAreaLights\(scene\)/);
   assert.match(webgl,/this\.gl\.deleteTexture\(this\.ltcMatrixTexture\)/);
   assert.match(webgl,/this\.gl\.deleteTexture\(this\.ltcAmplitudeTexture\)/);
