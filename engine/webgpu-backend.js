@@ -2,6 +2,7 @@ import { floatToHalf } from "./half-float.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
 import { WATER_FIELD_SIZE } from "./water-surface.js";
 import { mat4Invert } from "./math.js";
+import { getLTCTables,LTC_TABLE_SIZE } from "./ltc-tables.js";
 
 const WGSL = `
 const WATER_FIELD_SIZE: u32 = 256u;
@@ -894,6 +895,7 @@ export class WebGPUBackend {
 
     this.createShadowTexture();
     this.createFallbackEnvironment();
+    this.createLtcTextures();
     this.createWaterFieldTexture();
     await this.createLayoutsAndPipelines();
     this.createMipmapPipeline();
@@ -1115,6 +1117,52 @@ export class WebGPUBackend {
     this.retireTexture(oldPrefilter);
   }
 
+  createLtcTextures() {
+    const tables=getLTCTables();
+    const createTable=(data)=>{
+      const texture=this.device.createTexture({
+        size:{width:LTC_TABLE_SIZE,height:LTC_TABLE_SIZE,depthOrArrayLayers:1},
+        format:"rgba16float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
+      });
+      this.device.queue.writeTexture({texture},data,{bytesPerRow:LTC_TABLE_SIZE*8,rowsPerImage:LTC_TABLE_SIZE},{width:LTC_TABLE_SIZE,height:LTC_TABLE_SIZE,depthOrArrayLayers:1});
+      return {texture,view:texture.createView({dimension:"2d"})};
+    };
+    this.ltcMatrix=createTable(tables.matrix);
+    this.ltcAmplitude=createTable(tables.amplitude);
+    this.ltcSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear",addressModeU:"clamp-to-edge",addressModeV:"clamp-to-edge"});
+  }
+
+  createAreaLightBindGroup() {
+    return this.device.createBindGroup({layout:this.areaLightBindGroupLayout,entries:[{binding:0,resource:{buffer:this.areaLightBuffer,offset:0,size:this.areaLightBuffer.size}}]});
+  }
+
+  updateAreaLights(scene) {
+    const lights=Array.isArray(scene.areaLights)?scene.areaLights:[];
+    const requiredBytes=16+lights.length*80;
+    const limit=this.device.limits.maxStorageBufferBindingSize;
+    if(requiredBytes>limit) throw new RangeError("Area-light storage exceeds maxStorageBufferBindingSize; no area lights were silently dropped.");
+    if(requiredBytes>this.areaLightBuffer.size){
+      const nextSize=2**Math.ceil(Math.log2(requiredBytes));
+      const old=this.areaLightBuffer;
+      this.areaLightBuffer=this.device.createBuffer({size:nextSize,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+      this.areaLightBindGroup=this.createAreaLightBindGroup();
+      this.retireResource(old);
+      this.areaLightScratch=new Float32Array(nextSize/4);
+    }
+    const floatCount=4+lights.length*20;
+    this.areaLightScratch.fill(0,0,floatCount);
+    this.areaLightScratch[0]=lights.length;
+    for(let index=0;index<lights.length;index++){
+      const light=lights[index],base=4+index*20;
+      this.areaLightScratch.set([light.position[0],light.position[1],light.position[2],light.intensity],base);
+      this.areaLightScratch.set([light.halfAxisX[0],light.halfAxisX[1],light.halfAxisX[2],0],base+4);
+      this.areaLightScratch.set([light.halfAxisY[0],light.halfAxisY[1],light.halfAxisY[2],0],base+8);
+      this.areaLightScratch.set([light.color[0],light.color[1],light.color[2],0],base+12);
+      this.areaLightScratch.set([light.twoSided?1:0,0,0,0],base+16);
+    }
+    this.device.queue.writeBuffer(this.areaLightBuffer,0,this.areaLightScratch,0,floatCount);
+  }
+
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
@@ -1143,6 +1191,20 @@ export class WebGPUBackend {
     this.clusterOffsetBuffer=this.device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.clusterIndexBuffer=this.device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     this.clusterBindGroup=this.createClusterBindGroup();
+    this.areaLightBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"read-only-storage",minBindingSize:16}}
+    ]});
+    this.areaLightBuffer=this.device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    this.areaLightScratch=new Float32Array(4);
+    this.areaLightBindGroup=this.createAreaLightBindGroup();
+    this.ltcBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
+    ]});
+    this.ltcBindGroup=this.device.createBindGroup({layout:this.ltcBindGroupLayout,entries:[
+      {binding:0,resource:this.ltcMatrix.view},{binding:1,resource:this.ltcAmplitude.view},{binding:2,resource:this.ltcSampler}
+    ]});
     this.shadowBindGroupLayout=this.device.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:"uniform",minBindingSize:64}}
     ]});
@@ -1160,7 +1222,7 @@ export class WebGPUBackend {
     const info=await module.getCompilationInfo();
     const errors=info.messages.filter(message=>message.type==="error");
     if(errors.length) throw new Error("WGSL compilation failed: "+errors.map(error=>error.message).join("\n"));
-    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout,this.emptyBindGroupLayout,this.lightBindGroupLayout]});
+    const mainLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.mainBindGroupLayout,this.emptyBindGroupLayout,this.lightBindGroupLayout,this.areaLightBindGroupLayout,this.ltcBindGroupLayout]});
     const shadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[this.emptyBindGroupLayout,this.shadowBindGroupLayout]});
     const geometryBuffer=[{
       arrayStride:32,stepMode:"vertex",
@@ -1594,6 +1656,7 @@ export class WebGPUBackend {
     const colorBatches=batches?.colorBatches||[];
     const shadowBatches=batches?.shadowBatches||[];
     if(!projection||!inverseProjection||!viewMatrix) throw new Error("SSR and view-space lighting require current camera matrices.");
+    this.updateAreaLights(scene);
     this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
     this.uploadWaterHeightField(scene);
     const encoder=this.device.createCommandEncoder();
@@ -1661,6 +1724,8 @@ export class WebGPUBackend {
         capturePass.setBindGroup(0,resource.captureBindGroup);
         capturePass.setBindGroup(1,this.emptyBindGroup);
         capturePass.setBindGroup(2,this.clusterBindGroup);
+        capturePass.setBindGroup(3,this.areaLightBindGroup);
+        capturePass.setBindGroup(4,this.ltcBindGroup);
         capturePass.setVertexBuffer(0,geometry.buffer);
         capturePass.setVertexBuffer(1,resource.instanceBuffer);
         capturePass.draw(geometry.count,batch.instanceCount);
@@ -1692,6 +1757,8 @@ export class WebGPUBackend {
       scenePass.setBindGroup(0,resource.bindGroup);
       scenePass.setBindGroup(1,this.emptyBindGroup);
       scenePass.setBindGroup(2,this.clusterBindGroup);
+      scenePass.setBindGroup(3,this.areaLightBindGroup);
+      scenePass.setBindGroup(4,this.ltcBindGroup);
       scenePass.setVertexBuffer(0,geometry.buffer);
       scenePass.setVertexBuffer(1,resource.instanceBuffer);
       scenePass.draw(geometry.count,batch.instanceCount);
@@ -1768,7 +1835,8 @@ export class WebGPUBackend {
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
-      this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer
+      this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer,
+      this.areaLightBuffer,this.ltcMatrix?.texture,this.ltcAmplitude?.texture
     );
     this.batchResources.clear();
     this.geometryResources.clear();
