@@ -1786,7 +1786,7 @@ export class WebGPUBackend {
     const direction=scene.lightDirection||[0,-1,0];
     const directionLength=Math.hypot(direction[0],direction[1],direction[2])||1;
     data.set([direction[0]/directionLength,direction[1]/directionLength,direction[2]/directionLength,0.68],148);
-    data.set([...(scene.fogColor||[0.25,0.34,0.37]),1],152);
+    data.set([...(scene.fogColor||[0.25,0.34,0.37]),Math.max(0,Math.min(0.95,scene.fogScatteringAlbedo??0.72))],152);
     data.set([...(scene.environmentTop||[0.2,0.25,0.3]),1],156);
     data.set([...(scene.environmentBottom||[0.1,0.12,0.14]),1],160);
     data.set([scene.environmentIntensity??1,0,0,0],164);
