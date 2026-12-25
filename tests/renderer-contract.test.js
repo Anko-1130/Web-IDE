@@ -147,10 +147,10 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:576/);
-  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:576/);
-  assert.match(webgpu,/size:576/);
-  assert.match(webgpu,/new Float32Array\(144\)/);
+  assert.match(webgpu,/minBindingSize:624/);
+  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:624/);
+  assert.match(webgpu,/size:624/);
+  assert.match(webgpu,/new Float32Array\(156\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -180,7 +180,7 @@ test("engine modules contain no Three.js runtime import", async () => {
   const names = [
     "math.js","geometry.js","scene.js","renderer.js","batching.js","lighting.js","clustered-lighting.js",
     "webgl2-backend.js","webgpu-backend.js","entry.js",
-    "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js","water-surface.js"
+    "hdr-environment.js","texture-streaming.js","shadow-cascades.js","weather.js","water-surface.js","reflection-probes.js"
   ];
   const sources=await Promise.all(names.map(readEngineFile));
   for(const source of sources){
@@ -203,7 +203,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
   assert.match(webgpu,/maxStorageBufferBindingSize/);
   assert.match(webgpu,/no lights are silently discarded/);
-  assert.match(webgpu,/minBindingSize:576/);
+  assert.match(webgpu,/minBindingSize:624/);
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
@@ -371,4 +371,30 @@ test("temporal SSR reprojects reflection history and rejects disoccluded samples
   assert.match(webgl,/gl\.blitFramebuffer\(/);
   assert.match(webgl,/this\.historyValid=false/);
   assert.match(webgl,/this\.previousViewProjection\.set\(viewProjection\)/);
+});
+
+
+test("box-projected reflection probe metadata is connected to both material shaders", async () => {
+  const [renderer,webgpu,webgl,probeMath] = await Promise.all([
+    readEngineFile("renderer.js"),
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("reflection-probes.js")
+  ]);
+  assert.match(renderer,/setReflectionProbe\(probe=null\)/);
+  assert.match(renderer,/validateReflectionProbe\(probe\)/);
+  assert.match(webgpu,/boxProjectReflectionDirection/);
+  assert.match(webgl,/boxProjectReflectionDirection/);
+  assert.match(webgpu,/reflectionProbePosition: vec4<f32>/);
+  assert.match(webgpu,/reflectionProbeBoundsMin: vec4<f32>/);
+  assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
+  assert.match(webgpu,/minBindingSize:624/);
+  assert.match(webgpu,/offset:0,size:624/);
+  assert.match(webgpu,/new Float32Array\(156\)/);
+  assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
+  assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMin/);
+  assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMax/);
+  assert.match(webgl,/boxProjection\.w>0\.0/);
+  assert.match(probeMath,/export function boxProjectReflectionDirection/);
+  assert.match(probeMath,/export function validateReflectionProbe/);
 });
