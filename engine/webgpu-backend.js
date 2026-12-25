@@ -625,6 +625,193 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
 }
 `;
 
+
+const FROXEL_WGSL = `
+struct FroxelUniforms {
+  inverseProjection:mat4x4<f32>,
+  inverseView:mat4x4<f32>,
+  viewProjection:mat4x4<f32>,
+  previousViewProjection:mat4x4<f32>,
+  previousView:mat4x4<f32>,
+  lightViewProjection0:mat4x4<f32>,
+  lightViewProjection1:mat4x4<f32>,
+  lightViewProjection2:mat4x4<f32>,
+  cameraPosition:vec4<f32>,
+  grid:vec4<u32>,
+  historyFlags:vec4<u32>,
+  depthFog:vec4<f32>,
+  lightDirection:vec4<f32>,
+  fogColor:vec4<f32>,
+  environmentTop:vec4<f32>,
+  environmentBottom:vec4<f32>,
+  environmentParams:vec4<f32>,
+  cascadeSplits:vec4<f32>
+};
+@group(0) @binding(0) var<uniform> froxelUniforms:FroxelUniforms;
+@group(0) @binding(1) var currentDepthTexture:texture_depth_2d;
+@group(0) @binding(2) var previousDepthTexture:texture_2d<f32>;
+@group(0) @binding(3) var previousVolume:texture_3d<f32>;
+@group(0) @binding(4) var previousSampler:sampler;
+@group(0) @binding(5) var outputVolume:texture_storage_3d<rgba16float,write>;
+@group(0) @binding(6) var shadowTexture:texture_depth_2d_array;
+@group(0) @binding(7) var shadowSampler:sampler_comparison;
+@group(1) @binding(0) var<storage,read> froxelLightData:array<vec4<f32>>;
+
+fn froxelReconstructViewDepth(uv:vec2<f32>,rawDepth:f32)->f32 {
+  let clip=vec4<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,rawDepth*2.0-1.0,1.0);
+  let view=froxelUniforms.inverseProjection*clip;
+  if(abs(view.w)<1e-8){return froxelUniforms.depthFog.y;}
+  return max(0.0001,-view.z/view.w);
+}
+fn froxelReconstructWorld(uv:vec2<f32>,viewDepth:f32)->vec3<f32> {
+  let rayClip=vec4<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,1.0,1.0);
+  let ray4=froxelUniforms.inverseProjection*rayClip;
+  let ray=ray4.xyz/max(abs(ray4.w),1e-8)*sign(ray4.w);
+  let viewPosition=ray*(viewDepth/max(-ray.z,1e-8));
+  return (froxelUniforms.inverseView*vec4<f32>(viewPosition,1.0)).xyz;
+}
+fn froxelPhase(cosTheta:f32)->f32 {
+  let g=clamp(froxelUniforms.lightDirection.w,-0.95,0.95);
+  let denominator=max(1.0+g*g-2.0*g*clamp(cosTheta,-1.0,1.0),1e-5);
+  return (1.0-g*g)/(12.5663706*pow(denominator,1.5));
+}
+fn froxelCascadeSample(clip:vec4<f32>,layer:i32)->f32 {
+  if(clip.w<=0.0){return 1.0;}
+  let ndc=clip.xyz/clip.w;
+  let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+  if(any(uv<vec2<f32>(0.0))||any(uv>vec2<f32>(1.0))||ndc.z<0.0||ndc.z>1.0){return 1.0;}
+  let texel=1.0/vec2<f32>(textureDimensions(shadowTexture).xy);
+  var visibility=0.0;
+  for(var y=-1;y<=1;y=y+1){
+    for(var x=-1;x<=1;x=x+1){
+      visibility+=textureSampleCompare(shadowTexture,shadowSampler,uv+vec2<f32>(f32(x),f32(y))*texel,f32(layer),ndc.z-0.0015);
+    }
+  }
+  return visibility/9.0;
+}
+fn froxelDirectionalVisibility(worldPosition:vec3<f32>,viewDepth:f32)->f32 {
+  let world=vec4<f32>(worldPosition,1.0);
+  let splits=froxelUniforms.cascadeSplits.xyz;
+  let p0=froxelUniforms.lightViewProjection0*world;
+  let p1=froxelUniforms.lightViewProjection1*world;
+  let p2=froxelUniforms.lightViewProjection2*world;
+  if(viewDepth<=splits.x){return froxelCascadeSample(p0,0);}
+  if(viewDepth<=splits.y){return froxelCascadeSample(p1,1);}
+  if(viewDepth<=splits.z){return froxelCascadeSample(p2,2);}
+  return 1.0;
+}
+fn froxelLocalLightVisibility(worldPosition:vec3<f32>,lightPosition:vec3<f32>,currentUv:vec2<f32>,currentDepth:f32)->f32 {
+  let delta=lightPosition-worldPosition;
+  let distance=length(delta);
+  if(distance<0.05){return 1.0;}
+  let testCount=4u;
+  for(var index=1u;index<=testCount;index=index+1u){
+    let fraction=f32(index)/(f32(testCount)+1.0);
+    let testPosition=mix(worldPosition,lightPosition,fraction);
+    let clip=froxelUniforms.viewProjection*vec4<f32>(testPosition,1.0);
+    if(clip.w<=0.0){continue;}
+    let ndc=clip.xyz/clip.w;
+    let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+    if(any(uv<=vec2<f32>(0.001))||any(uv>=vec2<f32>(0.999))){continue;}
+    let dimensions=textureDimensions(currentDepthTexture);
+    let coordinate=clamp(vec2<i32>(uv*vec2<f32>(dimensions)),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
+    let blockerDepth=textureLoad(currentDepthTexture,coordinate,0);
+    let expectedDepth=ndc.z*0.5+0.5;
+    if(blockerDepth<expectedDepth-0.0012){return 0.0;}
+  }
+  return 1.0;
+}
+
+@compute @workgroup_size(4,4,1)
+fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
+  if(id.x>=froxelUniforms.grid.x||id.y>=froxelUniforms.grid.y){return;}
+  let uv=(vec2<f32>(id.xy)+vec2<f32>(0.5))/vec2<f32>(froxelUniforms.grid.xy);
+  let dimensions=textureDimensions(currentDepthTexture);
+  let pixel=clamp(vec2<i32>(uv*vec2<f32>(dimensions)),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
+  let rawSurfaceDepth=textureLoad(currentDepthTexture,pixel,0);
+  let surfaceDepth=select(froxelUniforms.depthFog.y,froxelReconstructViewDepth(uv,rawSurfaceDepth),rawSurfaceDepth<0.999999);
+  let nearDepth=froxelUniforms.depthFog.x;
+  let farDepth=froxelUniforms.depthFog.y;
+  let logRange=log(farDepth/nearDepth);
+  let lightDirection=normalize(-froxelUniforms.lightDirection.xyz);
+  let cameraToRay=normalize(froxelReconstructWorld(uv,min(farDepth,max(nearDepth,1.0)))-froxelUniforms.cameraPosition.xyz);
+  var transmittance=1.0;
+  var accumulated=vec3<f32>(0.0);
+  var previousBoundary=nearDepth;
+  for(var slice=0u;slice<64u;slice=slice+1u){
+    let boundary0=nearDepth*exp(logRange*f32(slice)/64.0);
+    let boundary1=nearDepth*exp(logRange*f32(slice+1u)/64.0);
+    let sampleDepth=sqrt(boundary0*boundary1);
+    let worldPosition=froxelReconstructWorld(uv,sampleDepth);
+    let stepLength=boundary1-previousBoundary;
+    if(sampleDepth<=surfaceDepth){
+      let heightDensity=exp(clamp(-worldPosition.y*0.035,-5.0,5.0));
+      let density=max(0.0,froxelUniforms.depthFog.z)*heightDensity;
+      let viewDirection=normalize(froxelUniforms.cameraPosition.xyz-worldPosition);
+      let sunPhase=froxelPhase(dot(-lightDirection,viewDirection));
+      let sunShadow=froxelDirectionalVisibility(worldPosition,sampleDepth);
+      let ambient=mix(froxelUniforms.environmentBottom.rgb,froxelUniforms.environmentTop.rgb,
+        clamp(worldPosition.y*0.05+0.5,0.0,1.0))*max(froxelUniforms.environmentParams.x,0.08);
+      var localIllumination=vec3<f32>(0.0);
+      for(var lightIndex=0u;lightIndex<froxelUniforms.grid.w;lightIndex=lightIndex+1u){
+        let base=lightIndex*4u;
+        let positionRadius=froxelLightData[base];
+        let colorIntensity=froxelLightData[base+1u];
+        let directionType=froxelLightData[base+2u];
+        let cone=froxelLightData[base+3u].xy;
+        let toLight=positionRadius.xyz-worldPosition;
+        let distance=length(toLight);
+        if(distance>=positionRadius.w||positionRadius.w<=0.0){continue;}
+        let L=toLight/max(distance,0.0001);
+        let normalizedDistance=distance/positionRadius.w;
+        let rangeFade=pow(max(0.0,1.0-pow(normalizedDistance,4.0)),2.0);
+        let attenuation=rangeFade/max(distance*distance,0.04);
+        var spotFactor=1.0;
+        if(directionType.w>0.5){
+          spotFactor=smoothstep(cone.y,cone.x,dot(-L,normalize(directionType.xyz)));
+        }
+        let visibility=froxelLocalLightVisibility(worldPosition,positionRadius.xyz,uv,rawSurfaceDepth);
+        let phase=froxelPhase(dot(-L,viewDirection));
+        localIllumination+=colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor*visibility*phase*12.5663706;
+      }
+      let sunIllumination=vec3<f32>(1.8*sunPhase*12.5663706*sunShadow);
+      let sourceFunction=froxelUniforms.fogColor.rgb*(ambient*0.35+sunIllumination+localIllumination);
+      let segmentTransmittance=exp(-min(80.0,density*stepLength));
+      accumulated+=transmittance*(1.0-segmentTransmittance)*sourceFunction;
+      transmittance*=segmentTransmittance;
+    }
+    var result=vec4<f32>(accumulated,transmittance);
+    if(froxelUniforms.historyFlags.x>0u){
+      let previousClip=froxelUniforms.previousViewProjection*vec4<f32>(worldPosition,1.0);
+      if(previousClip.w>0.0001){
+        let previousNdc=previousClip.xyz/previousClip.w;
+        let previousUv=vec2<f32>(previousNdc.x*0.5+0.5,0.5-previousNdc.y*0.5);
+        let previousViewPosition=froxelUniforms.previousView*vec4<f32>(worldPosition,1.0);
+        let previousViewDepth=-previousViewPosition.z;
+        let previousZ=log(max(previousViewDepth,nearDepth)/nearDepth)/logRange;
+        if(all(previousUv>vec2<f32>(0.002))&&all(previousUv<vec2<f32>(0.998))&&previousZ>=0.0&&previousZ<=1.0){
+          let previousPixel=clamp(vec2<i32>(previousUv*vec2<f32>(textureDimensions(previousDepthTexture))),vec2<i32>(0),vec2<i32>(textureDimensions(previousDepthTexture))-vec2<i32>(1));
+          let oldSceneDepth=textureLoad(previousDepthTexture,previousPixel,0).r;
+          let expectedDepth=previousNdc.z*0.5+0.5;
+          let visiblePreviously=oldSceneDepth>=expectedDepth-0.0015;
+          if(visiblePreviously){
+            let old=textureSampleLevel(previousVolume,previousSampler,vec3<f32>(previousUv,previousZ),0.0);
+            let historyWeight=clamp(froxelUniforms.depthFog.w,0.0,0.95);
+            let minColor=max(vec3<f32>(0.0),accumulated*0.5-vec3<f32>(0.015));
+            let maxColor=accumulated*1.5+vec3<f32>(0.015);
+            let oldColor=clamp(old.rgb,minColor,maxColor);
+            let oldTransmittance=clamp(old.a,transmittance-0.12,transmittance+0.12);
+            result=vec4<f32>(mix(accumulated,oldColor,historyWeight),mix(transmittance,oldTransmittance,historyWeight));
+          }
+        }
+      }
+    }
+    textureStore(outputVolume,vec3<i32>(i32(id.x),i32(id.y),i32(slice)),result);
+    previousBoundary=boundary1;
+  }
+}
+`;
+
 const HIZ_WGSL = `
 @group(0) @binding(0) var sourceDepth: texture_depth_2d;
 @group(0) @binding(1) var sourceLevel: texture_2d<f32>;
