@@ -791,8 +791,8 @@ export class WebGL2Backend {
     gl.uniform1i(this.hiZUniforms.copyDepth,0);
     gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
     for(let level=1;level<this.hiZMipLevels;level++){
-      const width=Math.max(1,this.canvas.width>>level);
-      const height=Math.max(1,this.canvas.height>>level);
+      const width=Math.max(1,this.hiZWidth>>level);
+      const height=Math.max(1,this.hiZHeight>>level);
       gl.uniform1i(this.hiZUniforms.sourceMip,level-1);
       gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,level);
       gl.viewport(0,0,width,height);
