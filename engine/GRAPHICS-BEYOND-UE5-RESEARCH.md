@@ -157,3 +157,14 @@ The branch has moved beyond the earlier audit snapshot:
 - World-space Radiance Cache / multiple-bounce GI and dedicated water/vehicle droplet materials are still not implemented. Dedicated light-space Point/Spot volumetric shadow maps and Light Shafts also remain open.
 
 The automated suite passed at commit `5da1adff01587b5856f5d515f5cc0af34938a061`: **102 passed, 0 failed**. This is repository-level validation, not a claim of runtime GPU shader compilation or perceptual superiority.
+
+
+## Verified implementation checkpoint — 2026-12-25
+
+The current branch supersedes the earlier audit snapshot above:
+
+- **Froxel Volume:** WebGPU and WebGL2 both have dedicated 3D RGBA16F froxel volumes, fixed 8-pixel XY tiles and 64 logarithmic depth slices. Both paths inject clustered Point/Spot lights, apply directional CSM visibility, integrate Beer–Lambert transmittance, reproject temporally with depth rejection and reject camera cuts. Both now use a bounded three-order multiple-scattering phase driven by explicit `scene.fogScatteringAlbedo`.
+- **World-space Radiance Cache:** the CPU cache now accumulates all bounce orders, exports indirect irradiance in a fixed 32³ volume, rejects cells outside that volume rather than dropping them, and is updated through the renderer API. WebGPU and WebGL2 sample the volume in their PBR diffuse lighting paths. Renderer integration requires a caller-provided visibility callback and surface samples with direct incident irradiance.
+- **Water optics:** both backends have explicit water-droplet material flags, depth-aware foreground rejection and Beer–Lambert transmission weighted by thickness confidence and Fresnel. A fixed-capacity droplet system supports surface-resolved motion, gravity detachment, volume-conserving merges and localized water impacts. Rain-particle crossings, shallow-water propagation, wind/surface-flow foam advection and splash generation remain connected.
+- **Scope boundaries:** local volumetric light visibility is currently screen-space, not dedicated point/spot shadow maps. The radiance cache update is CPU-side and its surface-sample/visibility providers are application responsibilities. Water is a 2D shallow-water solver, not a full 3D fluid solver. These distinctions are intentional and are not represented as completed capabilities.
+- **Validation:** GitHub Actions passed **124/124 tests** at commit `94da61e7240a9a7593db401b9d281d425d991a30`. Subsequent renderer-disposal cleanup and documentation updates require their own CI result before being marked validated. Automated tests validate deterministic CPU behavior and source/resource contracts; they do not prove runtime GPU compilation or image-quality superiority.
