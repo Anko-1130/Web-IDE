@@ -19,7 +19,7 @@ export function createFroxelGrid(width,height,{tileSize=8,slices=64,near=0.08,fa
 }
 
 export function froxelSliceDepth(grid,slice,edge=false) {
-  if(!grid||!Number.isInteger(slice)||slice<0||slice>=grid.depth) throw new RangeError("Froxel slice index is out of range.");
+  if(!grid||!Number.isInteger(slice)||slice<0||slice>(edge?grid.depth:grid.depth-1)) throw new RangeError("Froxel slice index is out of range.");
   const fraction=(slice+(edge?0.0:0.5))/grid.depth;
   return grid.near*Math.exp(grid.logDepthScale*fraction);
 }
