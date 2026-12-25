@@ -51,7 +51,6 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(10) var planarReflectionTexture: texture_2d<f32>;
 @group(0) @binding(11) var planarReflectionSampler: sampler;
 @group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
-@group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -60,7 +59,6 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(3) @binding(1) var ltcMatrixTexture: texture_2d<f32>;
 @group(3) @binding(2) var ltcAmplitudeTexture: texture_2d<f32>;
 @group(3) @binding(3) var ltcSampler: sampler;
-@group(3) @binding(4) var<storage,read> reflectionProbeData: array<vec4<f32>>;
 @group(3) @binding(4) var<storage,read> reflectionProbeData: array<vec4<f32>>;
 
 struct VertexInput {
