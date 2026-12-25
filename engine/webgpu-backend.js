@@ -6,6 +6,7 @@ import { mat4Invert } from "./math.js";
 const WGSL = `
 const WATER_FIELD_SIZE: u32 = 256u;
 const WATER_WORLD_SIZE: f32 = 64.0;
+const PI: f32 = 3.14159265359;
 struct SceneUniforms {
   viewProjection: mat4x4<f32>,
   viewMatrix: mat4x4<f32>,
@@ -52,6 +53,10 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
 @group(2) @binding(2) var<storage,read> clusterLightIndices: array<u32>;
+@group(3) @binding(0) var<storage,read> areaLightData: array<vec4<f32>>;
+@group(4) @binding(0) var ltcMatrixTexture: texture_2d<f32>;
+@group(4) @binding(1) var ltcAmplitudeTexture: texture_2d<f32>;
+@group(4) @binding(2) var ltcSampler: sampler;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -286,6 +291,116 @@ fn integrateVolumetricFog(surfaceColor:vec3<f32>,worldPosition:vec3<f32>,surface
   return surfaceColor*transmittance+inScattering;
 }
 
+fn integrateLtcEdge(a:vec3<f32>,b:vec3<f32>)->f32 {
+  let cosine=clamp(dot(a,b),-1.0,1.0);
+  let sineSquared=max(1.0-cosine*cosine,0.0);
+  var thetaOverSine=1.0;
+  if(sineSquared>1e-8){thetaOverSine=acos(cosine)/sqrt(sineSquared);}
+  return cross(a,b).z*thetaOverSine;
+}
+
+fn evaluateLtcPolygon(
+  normal:vec3<f32>,
+  viewDirection:vec3<f32>,
+  worldPosition:vec3<f32>,
+  points:array<vec3<f32>,4>,
+  inverseLtc:mat3x3<f32>,
+  twoSided:bool
+)->f32 {
+  let tangentProjection=viewDirection-normal*dot(normal,viewDirection);
+  var tangent=tangentProjection;
+  if(dot(tangent,tangent)<1e-8){
+    let fallback=select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,1.0,0.0),abs(normal.z)>0.9);
+    tangent=cross(fallback,normal);
+  }
+  let t1=normalize(tangent);
+  let t2=normalize(cross(normal,t1));
+  let basis=mat3x3<f32>(t1,t2,normal);
+  let transform=inverseLtc*transpose(basis);
+  var transformed:array<vec3<f32>,4>;
+  for(var i=0u;i<4u;i=i+1u){transformed[i]=transform*(points[i]-worldPosition);}
+  var clipped:array<vec3<f32>,8>;
+  var count=0u;
+  var previous=transformed[3];
+  var previousInside=previous.z>=0.0;
+  for(var i=0u;i<4u;i=i+1u){
+    let current=transformed[i];
+    let currentInside=current.z>=0.0;
+    if(currentInside!=previousInside){
+      let denominator=previous.z-current.z;
+      if(abs(denominator)>1e-10&&count<8u){
+        let t=clamp(previous.z/denominator,0.0,1.0);
+        clipped[count]=mix(previous,current,t);
+        count=count+1u;
+      }
+    }
+    if(currentInside&&count<8u){
+      clipped[count]=current;
+      count=count+1u;
+    }
+    previous=current;
+    previousInside=currentInside;
+  }
+  if(count<3u){return 0.0;}
+  var unit:array<vec3<f32>,8>;
+  for(var i=0u;i<count;i=i+1u){
+    let magnitude=length(clipped[i]);
+    if(magnitude<1e-7){return 0.0;}
+    unit[i]=clipped[i]/magnitude;
+  }
+  var integral=0.0;
+  for(var i=0u;i<count;i=i+1u){
+    integral+=integrateLtcEdge(unit[i],unit[(i+1u)%count]);
+  }
+  return select(max(integral,0.0),abs(integral),twoSided);
+}
+
+fn evaluateLtcAreaLights(
+  normal:vec3<f32>,
+  viewDirection:vec3<f32>,
+  worldPosition:vec3<f32>,
+  baseColor:vec3<f32>,
+  metallic:f32,
+  roughness:f32
+)->vec3<f32>{
+  let lightCount=u32(max(areaLightData[0].x,0.0));
+  if(lightCount==0u){return vec3<f32>(0.0);}
+  let ndv=clamp(dot(normal,viewDirection),0.0,1.0);
+  let lutScale=63.0/64.0;
+  let lutBias=0.5/64.0;
+  let lutUv=vec2<f32>(roughness,sqrt(max(1.0-ndv,0.0)))*lutScale+vec2<f32>(lutBias);
+  let matrixFit=textureSampleLevel(ltcMatrixTexture,ltcSampler,lutUv,0.0);
+  let amplitudeFit=textureSampleLevel(ltcAmplitudeTexture,ltcSampler,lutUv,0.0);
+  let inverseLtc=mat3x3<f32>(
+    vec3<f32>(matrixFit.x,0.0,matrixFit.y),
+    vec3<f32>(0.0,1.0,0.0),
+    vec3<f32>(matrixFit.z,0.0,matrixFit.w)
+  );
+  let f0=mix(vec3<f32>(0.04),baseColor,metallic);
+  let diffuseWeight=(vec3<f32>(1.0)-f0)*(1.0-metallic);
+  let specularMagnitude=f0*amplitudeFit.x+(vec3<f32>(1.0)-f0)*amplitudeFit.y;
+  let identity=mat3x3<f32>(vec3<f32>(1.0,0.0,0.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(0.0,0.0,1.0));
+  var result=vec3<f32>(0.0);
+  for(var lightIndex=0u;lightIndex<lightCount;lightIndex=lightIndex+1u){
+    let base=1u+lightIndex*5u;
+    let centerIntensity=areaLightData[base];
+    let halfAxisX=areaLightData[base+1u].xyz;
+    let halfAxisY=areaLightData[base+2u].xyz;
+    let radiance=areaLightData[base+3u].rgb*centerIntensity.w;
+    if(centerIntensity.w<=0.0||all(radiance==vec3<f32>(0.0))){continue;}
+    let twoSided=areaLightData[base+4u].x>0.5;
+    var corners:array<vec3<f32>,4>;
+    corners[0]=centerIntensity.xyz-halfAxisX-halfAxisY;
+    corners[1]=centerIntensity.xyz+halfAxisX-halfAxisY;
+    corners[2]=centerIntensity.xyz+halfAxisX+halfAxisY;
+    corners[3]=centerIntensity.xyz-halfAxisX+halfAxisY;
+    let specularIntegral=evaluateLtcPolygon(normal,viewDirection,worldPosition,corners,inverseLtc,twoSided);
+    let diffuseIntegral=evaluateLtcPolygon(normal,viewDirection,worldPosition,corners,identity,twoSided);
+    result+=radiance*(specularIntegral*specularMagnitude+diffuseIntegral*baseColor*diffuseWeight/PI);
+  }
+  return result;
+}
+
 fn boxProjectReflectionDirection(
   worldPosition:vec3<f32>,
   reflectionDirection:vec3<f32>
@@ -424,6 +539,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight;
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
+  let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,baseColor.rgb,metallic,roughness);
   let boxProjection=boxProjectReflectionDirection(input.worldPosition,reflected);
   if(boxProjection.w>0.0&&uniforms.surfaceParams.w>0.0){
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
@@ -444,7 +560,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
       }
     }
   }
-  var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
+  var color=direct+localDirect+areaDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
   color=integrateVolumetricFog(color,input.worldPosition,input.viewDepth);
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
