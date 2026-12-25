@@ -897,7 +897,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix","uFroxelVolume"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
@@ -907,10 +907,12 @@ export class WebGL2Backend {
     gl.uniform1i(this.postUniforms.uHiZTexture,5);
     gl.uniform1i(this.postUniforms.uHistoryTexture,6);
     gl.uniform1i(this.postUniforms.uHistoryDepthTexture,7);
+    gl.uniform1i(this.postUniforms.uFroxelVolume,8);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
     this.createHiZProgram();
+    this.createFroxelProgram();
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
     const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
@@ -1173,6 +1175,7 @@ export class WebGL2Backend {
     if(planarStatus!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 planar reflection framebuffer is incomplete: "+planarStatus);
     this.createHiZTargets();
     this.createTemporalTargets();
+    this.createFroxelTargets();
   }
 
   createTemporalTargets() {
@@ -1271,6 +1274,197 @@ export class WebGL2Backend {
       copyDepth:gl.getUniformLocation(this.hiZProgram,"uCopyDepth"),
       sourceMip:gl.getUniformLocation(this.hiZProgram,"uSourceMip")
     };
+  }
+
+
+  createFroxelProgram() {
+    const gl=this.gl;
+    if(this.froxelProgram) gl.deleteProgram(this.froxelProgram);
+    const program=gl.createProgram();
+    const vertex=compileShader(gl,gl.VERTEX_SHADER,POST_VERTEX);
+    const fragment=compileShader(gl,gl.FRAGMENT_SHADER,FROXEL_FRAGMENT);
+    gl.attachShader(program,vertex);
+    gl.attachShader(program,fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+      const message=gl.getProgramInfoLog(program)||"Froxel shader link failed.";
+      gl.deleteProgram(program);
+      throw new Error(message);
+    }
+    this.froxelProgram=program;
+    const names=[
+      "uCurrentDepth","uPreviousDepth","uPreviousVolume","uPreviousAccumulation",
+      "uShadowAtlas","uClusterLightData","uClusterRange","uClusterIndices",
+      "uInverseProjection","uInverseView","uViewProjection",
+      "uPreviousViewProjection","uPreviousView","uFroxelParams","uClusterParams",
+      "uCascadeSplits","uCameraPosition","uLightDirection","uFogColor",
+      "uEnvironmentTop","uEnvironmentBottom","uEnvironmentIntensity","uShadowTexel",
+      "uClusterIndexTextureWidth","uSlice","uHistoryValid"
+    ];
+    this.froxelUniforms=Object.fromEntries(names.map(name=>[name,gl.getUniformLocation(program,name)]));
+    this.froxelUniforms.uShadowViewProjection=gl.getUniformLocation(program,"uShadowViewProjection[0]");
+    gl.useProgram(program);
+    const samplers=[
+      ["uCurrentDepth",0],["uPreviousDepth",1],["uPreviousVolume",2],["uPreviousAccumulation",3],
+      ["uShadowAtlas",4],["uClusterLightData",5],["uClusterRange",6],["uClusterIndices",7]
+    ];
+    for(const [name,unit] of samplers) gl.uniform1i(this.froxelUniforms[name],unit);
+    gl.useProgram(null);
+  }
+
+  createFroxelTargets() {
+    const gl=this.gl;
+    const existingTextures=[
+      ...(this.froxelVolumeTextures||[]),...(this.froxelAccumulationTextures||[])
+    ];
+    for(const texture of existingTextures) gl.deleteTexture(texture);
+    if(this.froxelFramebuffer) gl.deleteFramebuffer(this.froxelFramebuffer);
+    this.froxelWidth=Math.ceil(this.canvas.width/8);
+    this.froxelHeight=Math.ceil(this.canvas.height/8);
+    this.froxelDepth=64;
+    const volumeBytes=this.froxelWidth*this.froxelHeight*this.froxelDepth*8*2;
+    const accumulationBytes=this.froxelWidth*this.froxelHeight*8*2;
+    const totalBytes=volumeBytes+accumulationBytes;
+    if(!Number.isSafeInteger(totalBytes)||totalBytes>256*1024*1024){
+      throw new RangeError("Froxel resources exceed the fixed 256 MiB budget; the engine will not silently reduce volume quality.");
+    }
+    const max3d=gl.getParameter(gl.MAX_3D_TEXTURE_SIZE);
+    if(this.froxelWidth>max3d||this.froxelHeight>max3d||this.froxelDepth>max3d){
+      throw new RangeError("Froxel volume exceeds WebGL2 MAX_3D_TEXTURE_SIZE.");
+    }
+    const makeVolume=()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D,texture);
+      gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA16F,this.froxelWidth,this.froxelHeight,this.froxelDepth);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    const makeAccumulation=()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA16F,this.froxelWidth,this.froxelHeight);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    this.froxelVolumeTextures=Array.from({length:2},makeVolume);
+    this.froxelAccumulationTextures=Array.from({length:2},makeAccumulation);
+    this.froxelFramebuffer=gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.froxelFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[0],0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(status!==gl.FRAMEBUFFER_COMPLETE){
+      throw new Error("WebGL2 froxel framebuffer is incomplete: "+status);
+    }
+    this.froxelReadIndex=0;
+    this.froxelHistoryValid=false;
+    this.froxelPreviousViewMatrix=null;
+    this.froxelPreviousViewProjection=new Float32Array(16);
+    this.froxelPreviousCameraPosition=null;
+  }
+
+  renderFroxelVolume(scene,projection,inverseProjection,viewProjection,viewMatrix,cameraPosition,cascades) {
+    const gl=this.gl;
+    if(!this.froxelProgram||!this.froxelFramebuffer) return;
+    const grid=this.clusteredLighting.grid;
+    const depthSlices=this.clusteredLighting.depthSlices;
+    if(depthSlices!==24) throw new Error("Froxel clustered-light depth slices must match the 24-slice clustered lighting grid.");
+    if(!mat4Invert(this.froxelInverseViewScratch||(this.froxelInverseViewScratch=new Float32Array(16)),viewMatrix)){
+      throw new Error("Froxel injection requires an invertible view matrix.");
+    }
+    const previousView=this.froxelPreviousViewMatrix||viewMatrix;
+    const previousViewProjection=this.froxelHistoryValid?this.froxelPreviousViewProjection:viewProjection;
+    let translationDelta=Infinity,rotationDelta=Infinity;
+    if(this.froxelPreviousCameraPosition&&this.froxelPreviousViewMatrix){
+      translationDelta=Math.hypot(
+        cameraPosition[0]-this.froxelPreviousCameraPosition[0],
+        cameraPosition[1]-this.froxelPreviousCameraPosition[1],
+        cameraPosition[2]-this.froxelPreviousCameraPosition[2]
+      );
+      rotationDelta=0;
+      for(const index of [0,1,2,4,5,6,8,9,10]){
+        rotationDelta=Math.max(rotationDelta,Math.abs(viewMatrix[index]-this.froxelPreviousViewMatrix[index]));
+      }
+    }
+    const historyAccepted=this.froxelHistoryValid&&this.historyValid&&translationDelta<8.0&&rotationDelta<0.35;
+    const readVolume=this.froxelReadIndex;
+    const writeVolume=1-readVolume;
+    const readDepth=this.historyDepthTextures[this.historyReadIndex];
+    const currentViewProjection=this.froxelUniforms;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(true,true,true,true);
+    gl.useProgram(this.froxelProgram);
+    gl.bindVertexArray(this.postVao);
+    const u=this.froxelUniforms;
+    gl.uniformMatrix4fv(u.uInverseProjection,false,inverseProjection);
+    gl.uniformMatrix4fv(u.uInverseView,false,this.froxelInverseViewScratch);
+    gl.uniformMatrix4fv(u.uViewProjection,false,viewProjection);
+    gl.uniformMatrix4fv(u.uPreviousViewProjection,false,previousViewProjection);
+    gl.uniformMatrix4fv(u.uPreviousView,false,previousView);
+    const packedCascades=new Float32Array(48);
+    for(let cascade=0;cascade<3;cascade++) packedCascades.set(cascades.matrices[cascade],cascade*16);
+    gl.uniformMatrix4fv(u.uShadowViewProjection,false,packedCascades);
+    gl.uniform4f(u.uFroxelParams,0.08,180,Math.max(0,scene.fogDensity??0),historyAccepted?0.88:0);
+    gl.uniform4f(u.uClusterParams,grid.tilesX,grid.tilesY,grid.tileSize,depthSlices);
+    gl.uniform3f(u.uCascadeSplits,cascades.splits[1],cascades.splits[2],cascades.splits[3]);
+    gl.uniform3fv(u.uCameraPosition,cameraPosition);
+    const lightDirection=scene.lightDirection||[0,-1,0];
+    gl.uniform3f(u.uLightDirection,lightDirection[0],lightDirection[1],lightDirection[2]);
+    gl.uniform3fv(u.uFogColor,scene.fogColor||[0.25,0.34,0.37]);
+    gl.uniform3fv(u.uEnvironmentTop,scene.environmentTop||[0.2,0.25,0.3]);
+    gl.uniform3fv(u.uEnvironmentBottom,scene.environmentBottom||[0.1,0.12,0.14]);
+    gl.uniform1f(u.uEnvironmentIntensity,scene.environmentIntensity??1);
+    gl.uniform2f(u.uShadowTexel,1/(this.shadowSize*3),1/this.shadowSize);
+    gl.uniform1i(u.uClusterIndexTextureWidth,this.clusterIndexTextureWidth);
+    gl.uniform1i(u.uHistoryValid,historyAccepted?1:0);
+    const bind2d=(unit,texture)=>{
+      gl.activeTexture(gl.TEXTURE0+unit);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+    };
+    bind2d(0,this.sceneDepthTexture);
+    bind2d(1,readDepth);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D,this.froxelVolumeTextures[readVolume]);
+    bind2d(4,this.shadowTexture);
+    bind2d(5,this.clusterLightTexture);
+    bind2d(6,this.clusterRangeTexture);
+    bind2d(7,this.clusterIndexTexture);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.froxelFramebuffer);
+    gl.viewport(0,0,this.froxelWidth,this.froxelHeight);
+    let accumulationRead=0,accumulationWrite=1;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[accumulationRead],0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.clearBufferfv(gl.COLOR,0,new Float32Array([0,0,0,1]));
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+    for(let slice=0;slice<this.froxelDepth;slice++){
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[accumulationWrite],0);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,this.froxelVolumeTextures[writeVolume],0,slice);
+      if(slice===0&&gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+        throw new Error("WebGL2 froxel MRT framebuffer is incomplete.");
+      }
+      bind2d(3,this.froxelAccumulationTextures[accumulationRead]);
+      gl.uniform1i(u.uSlice,slice);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      const swap=accumulationRead;accumulationRead=accumulationWrite;accumulationWrite=swap;
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    this.froxelReadIndex=writeVolume;
+    this.froxelPreviousViewMatrix=new Float32Array(viewMatrix);
+    this.froxelPreviousViewProjection.set(viewProjection);
+    this.froxelPreviousCameraPosition=Array.from(cameraPosition);
+    this.froxelHistoryValid=true;
   }
 
   generateHiZPyramid() {
@@ -1767,6 +1961,7 @@ export class WebGL2Backend {
     gl.bindVertexArray(null);
     this.generateHiZPyramid();
     if(!projection||!inverseProjection||!activeViewMatrix) throw new Error("Temporal SSR requires current camera matrices.");
+    this.renderFroxelVolume(scene,projection,inverseProjection,viewProjection,activeViewMatrix,cameraPosition,cascades);
     if(!mat4Invert(this.inverseViewScratch,activeViewMatrix)) throw new Error("Temporal SSR requires an invertible view matrix.");
     const writeIndex=1-this.historyReadIndex;
     const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
@@ -1793,6 +1988,9 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.historyColorTextures[this.historyReadIndex]);
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D,this.historyDepthTextures[this.historyReadIndex]);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_3D,this.froxelVolumeTextures[this.froxelReadIndex]);
+    gl.uniform1i(this.postUniforms.uFroxelVolume,8);
     gl.uniform1i(this.postUniforms.uHiZMaxMip,this.hiZMipLevels-1);
     gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
     gl.uniform1i(this.postUniforms.uHistoryValid,this.historyValid?1:0);
@@ -1850,6 +2048,10 @@ export class WebGL2Backend {
     if(this.reflectionProbeArrayTexture&&this.reflectionProbeArrayTexture!==this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeArrayTexture);
     if(this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeFallbackTexture);
     if(this.reflectionProbeDataTexture) this.gl.deleteTexture(this.reflectionProbeDataTexture);
+    for(const texture of this.froxelVolumeTextures||[]) this.gl.deleteTexture(texture);
+    for(const texture of this.froxelAccumulationTextures||[]) this.gl.deleteTexture(texture);
+    if(this.froxelFramebuffer) this.gl.deleteFramebuffer(this.froxelFramebuffer);
+    if(this.froxelProgram) this.gl.deleteProgram(this.froxelProgram);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
