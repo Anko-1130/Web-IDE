@@ -278,6 +278,7 @@ const FRAGMENT_SHADER = [
   "  outNormalData=vec4(encodeOctahedral(reflectionNormal),roughness,baseColor.a<0.999?-1.0:metallic);",
 "  outReflection=vec4(specularEnvironment,1.0);",
 "  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
+"  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
 "}"
 ].join("\n");
 
@@ -297,6 +298,7 @@ uniform sampler2D uSceneTexture;
 uniform sampler2D uDepthTexture;
 uniform sampler2D uNormalTexture;
 uniform sampler2D uReflectionTexture;
+uniform sampler2D uOpticsTexture;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
@@ -374,6 +376,7 @@ vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
 void main() {
   vec2 texel=1.0/uResolution;
   vec3 color=sampleColor(vUv);
+  vec4 optics=texture(uOpticsTexture,vUv);
   float rawDepth=texture(uDepthTexture,vUv).r;
   float centerDepth=linearDepth(rawDepth);
   vec4 normalData=texture(uNormalTexture,vUv);
@@ -399,6 +402,18 @@ void main() {
     float sampleDepth=linearDepth(texture(uDepthTexture,clamp(vUv+offsets[i]*texel*2.0,vec2(0.001),vec2(0.999))).r);
     float delta=centerDepth-sampleDepth;
     occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
+  }
+  if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
+    vec3 waterPosition=reconstructViewPosition(vUv,rawDepth);
+    vec3 waterNormal=decodeOctahedral(normalData.xy);
+    vec2 refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+    vec2 refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
+    float behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
+    float pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
+    vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
+    vec3 refracted=sampleColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
+    float fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
+    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
   }
   float ao=1.0-(occlusion/8.0)*uPostParams.x;
   vec3 bloom=vec3(0.0);
@@ -566,12 +581,13 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
     gl.uniform1i(this.postUniforms.uNormalTexture,2);
     gl.uniform1i(this.postUniforms.uReflectionTexture,3);
+    gl.uniform1i(this.postUniforms.uOpticsTexture,4);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
@@ -613,7 +629,9 @@ export class WebGL2Backend {
     if (this.sceneColorTexture) gl.deleteTexture(this.sceneColorTexture);
     if (this.sceneNormalTexture) gl.deleteTexture(this.sceneNormalTexture);
     if (this.sceneReflectionTexture) gl.deleteTexture(this.sceneReflectionTexture);
+    if (this.sceneOpticsTexture) gl.deleteTexture(this.sceneOpticsTexture);
     if (this.sceneDepthTexture) gl.deleteTexture(this.sceneDepthTexture);
+    this.sceneOpticsTexture=null;
     this.postFramebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.postFramebuffer);
     this.sceneColorTexture = gl.createTexture();
@@ -635,7 +653,13 @@ export class WebGL2Backend {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.sceneReflectionTexture,0);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
+    this.sceneOpticsTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT3,gl.TEXTURE_2D,this.sceneOpticsTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
     this.sceneDepthTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
@@ -959,6 +983,8 @@ export class WebGL2Backend {
       const emissive = material.emissiveColor || [0,0,0];
       gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
       gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, 0);
+      const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
+      gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
       const weather = scene.weather || {};
       gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
       const textureId=material.baseColorMap?.id||material.baseColorMap;
@@ -1004,6 +1030,8 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.sceneNormalTexture);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D,this.sceneReflectionTexture);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
     if(!projection||!inverseProjection) throw new Error("SSR requires current camera projection matrices.");
     gl.uniformMatrix4fv(this.postUniforms.uInverseProjectionMatrix,false,inverseProjection);
     gl.uniformMatrix4fv(this.postUniforms.uProjectionMatrix,false,projection);
