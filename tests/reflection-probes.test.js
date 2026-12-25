@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {boxProjectReflectionDirection,validateReflectionProbe} from "../engine/reflection-probes.js";
+import {boxProjectReflectionDirection,validateReflectionProbe,validateReflectionProbes} from "../engine/reflection-probes.js";
 const probe={position:[0,1,0],boundsMin:[-2,0,-2],boundsMax:[2,3,2],intensity:0.9,fadeDistance:0.5};
 
 test("box projection computes the correct exit plane and corrected probe direction",()=>{
@@ -27,4 +27,45 @@ test("invalid boxes and zero directions fail safely",()=>{
   assert.throws(()=>validateReflectionProbe({...probe,fadeDistance:0}),/fadeDistance/);
   assert.equal(boxProjectReflectionDirection([0,1,0],[0,0,0],probe),null);
   assert.throws(()=>boxProjectReflectionDirection([NaN,1,0],[1,0,0],probe),/finite/);
+});
+
+
+function makePrefiltered(size=2){
+  const levels=[];
+  for(let mip=0;mip<=Math.floor(Math.log2(size));mip++){
+    const mipSize=Math.max(1,size>>mip);
+    const faces=Array.from({length:6},(_,face)=>{
+      const data=new Float32Array(mipSize*mipSize*4);
+      for(let pixel=0;pixel<mipSize*mipSize;pixel++){
+        data[pixel*4]=face/6;
+        data[pixel*4+1]=mip/4;
+        data[pixel*4+2]=0.25;
+        data[pixel*4+3]=1;
+      }
+      return data;
+    });
+    levels.push({size:mipSize,roughness:mip/Math.max(1,Math.floor(Math.log2(size))),faces});
+  }
+  return levels;
+}
+const probeWithCube={...probe,prefiltered:makePrefiltered()};
+
+test("independent reflection probes retain validated cubemap mip data",()=>{
+  const result=validateReflectionProbes([probeWithCube,{...probe,position:[0,1.5,0],prefiltered:makePrefiltered()}]);
+  assert.equal(result.length,2);
+  assert.equal(result[0].prefiltered.length,2);
+  assert.equal(result[0].prefiltered[0].faces.length,6);
+  assert.equal(result[1].prefiltered[1].size,1);
+  assert.equal(result[0].prefiltered[0].faces[4][3],1);
+});
+
+test("reflection probe arrays reject incompatible and malformed cubemap resources",()=>{
+  assert.throws(()=>validateReflectionProbes([probe]),/prefiltered cubemap/);
+  assert.throws(()=>validateReflectionProbes([{...probeWithCube,prefiltered:makePrefiltered(4)}]),/mip count|incompatible/);
+  const malformed=makePrefiltered();
+  malformed[0].faces[0]=new Float32Array(4);
+  assert.throws(()=>validateReflectionProbes([{...probe,prefiltered:malformed}]),/RGBA Float32Array/);
+  const nonFinite=makePrefiltered();
+  nonFinite[0].faces[0][0]=NaN;
+  assert.throws(()=>validateReflectionProbes([{...probe,prefiltered:nonFinite}]),/finite/);
 });
