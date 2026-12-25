@@ -81,9 +81,12 @@ const FRAGMENT_SHADER = [
 "uniform vec3 uClusterDepth;",
 "uniform int uClusterIndexTextureWidth;",
 "uniform sampler2D uWaterHeightField;",
+"uniform sampler2D uWaterFoamField;",
+"uniform vec4 uWaterOptics;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
+"layout(location=3) out vec4 outOptics;",
 "const int WATER_FIELD_SIZE = 256;",
 "const float WATER_WORLD_SIZE = 64.0;",
 "const float PI = 3.14159265359;",
@@ -92,11 +95,12 @@ const FRAGMENT_SHADER = [
 "float distributionGGX(vec3 n, vec3 h, float roughness) { float a=roughness*roughness; float a2=a*a; float ndh=max(dot(n,h),0.0); float d=ndh*ndh*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }",
 "float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { float ndv=max(dot(n,v),0.0),ndl=max(dot(n,l),0.0); float alpha=roughness*roughness,alphaSquared=alpha*alpha; float viewTerm=sqrt(ndl*ndl*(1.0-alphaSquared)+alphaSquared); float lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared); return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001); }",
 "float waterHeightAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterHeightField,wrapped,0).r; }",
+"float waterFoamAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterFoamField,wrapped,0).r; }",
 "float hash21(vec2 p) { p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }",
 "float valueNoise(vec2 p) { vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y); }",
 "float puddleNoise(vec2 p) { float value=0.0,weight=0.5; for(int i=0;i<4;i++){ value+=valueNoise(p)*weight; p=p*2.03+vec2(17.1,9.2); weight*=0.5; } return value; }",
 "vec2 encodeOctahedral(vec3 n) { n /= max(abs(n.x)+abs(n.y)+abs(n.z),0.00001); vec2 p=n.xy; if(n.z<0.0) p=(1.0-abs(p.yx))*sign(p.xy); return p*0.5+0.5; }",
-"vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=d*g*f; vec3 kd=(vec3(1.0)-f)*(1.0-metallic); return (kd*baseColor/PI+specular)*radiance*ndl; }",
+"vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=d*g*f; vec3 kd=(vec3(1.0)-f)*(1.0-metallic); float eAverage=clamp(1.0-0.28*roughness,0.0,1.0); float eView=clamp(1.0-0.5*roughness*roughness*(1.0-ndv),0.0,1.0); float eLight=clamp(1.0-0.5*roughness*roughness*(1.0-ndl),0.0,1.0); float eLoss=max(1.0-eAverage,0.0001); vec3 fAverage=f0+(vec3(1.0)-f0)/21.0; vec3 fMultiple=fAverage*fAverage*eLoss/max(vec3(1.0)-fAverage*(1.0-eAverage),vec3(0.0001)); vec3 multipleScatter=(vec3(1.0)-eView)*(vec3(1.0)-eLight)*fMultiple/(PI*eLoss); return (kd*baseColor/PI+specular+multipleScatter)*radiance*ndl; }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
 "float sampleCascade(vec4 lightPosition, int cascade, vec3 n, vec3 l) {",
 "  vec3 projected = lightPosition.xyz / lightPosition.w * 0.5 + 0.5;",
@@ -189,7 +193,7 @@ const FRAGMENT_SHADER = [
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
 "  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
-"  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); return; }",
+"  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }
 "  vec3 n=normalize(vWorldNormal);",
 "  float metallic=clamp(uMaterial.x,0.0,1.0);",
 "  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
@@ -219,6 +223,9 @@ const FRAGMENT_SHADER = [
 "  float waterDown=waterHeightAt(waterPixel+ivec2(0,-1));",
 "  float waterUp=waterHeightAt(waterPixel+ivec2(0,1));",
 "  vec2 simulatedWaterGradient=vec2(waterRight-waterLeft,waterUp-waterDown)*float(WATER_FIELD_SIZE)/(2.0*WATER_WORLD_SIZE);",
+"  float foamMask=clamp(waterFoamAt(waterPixel)*waterFilm,0.0,1.0);",
+"  baseColor.rgb=mix(baseColor.rgb,vec3(0.82,0.9,0.95),foamMask*0.72);",
+"  roughness=mix(roughness,0.86,foamMask*0.82);",
 "  n=normalize(n+vec3(rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength));",
 "  vec3 v=normalize(uCameraPosition-vWorldPosition);",
 "  vec3 l=normalize(-uLightDirection);",
@@ -270,6 +277,7 @@ const FRAGMENT_SHADER = [
 "  vec3 reflectionNormal=normalize(mat3(uViewMatrix)*n);",
   "  outNormalData=vec4(encodeOctahedral(reflectionNormal),roughness,baseColor.a<0.999?-1.0:metallic);",
 "  outReflection=vec4(specularEnvironment,1.0);",
+"  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
 "}"
 ].join("\n");
 
@@ -483,7 +491,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -493,6 +501,7 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uClusterRangeTexture,5);
     gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
     gl.uniform1i(this.uniforms.uWaterHeightField,7);
+    gl.uniform1i(this.uniforms.uWaterFoamField,8);
     const createClusterTexture = () => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -512,11 +521,18 @@ export class WebGL2Backend {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
+    this.waterFoamTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
     this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
-    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<8 ||
-       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<8) {
-      throw new Error("WebGL2 requires at least eight fragment texture units for the invariant clustered-lighting and water-field layout.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<9 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<9) {
+      throw new Error("WebGL2 requires at least nine fragment texture units for clustered lighting and water fields.");
     }
     const createFallbackCube = color => {
       const texture=gl.createTexture();
@@ -785,6 +801,14 @@ export class WebGL2Backend {
   }
 
   uploadWaterHeightField(scene) {
+    const foam=scene.waterSurfaceFoam;
+    if(foam!=null){
+      if(!(foam instanceof Float32Array)||foam.length!==256*256) throw new TypeError("scene.waterSurfaceFoam must be a 256x256 Float32Array.");
+      const gl=this.gl;
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,gl.FLOAT,foam);
+    }
     const data=scene.waterSurfaceHeight;
     if(data==null) return;
     if(!(data instanceof Float32Array)||data.length!==256*256) {
@@ -858,6 +882,8 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
     gl.uniform4i(this.uniforms.uClusterGrid,
       this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
       this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
@@ -1016,6 +1042,7 @@ export class WebGL2Backend {
     if(this.clusterRangeTexture) this.gl.deleteTexture(this.clusterRangeTexture);
     if(this.clusterIndexTexture) this.gl.deleteTexture(this.clusterIndexTexture);
     if(this.waterHeightTexture) this.gl.deleteTexture(this.waterHeightTexture);
+    if(this.waterFoamTexture) this.gl.deleteTexture(this.waterFoamTexture);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
