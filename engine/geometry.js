@@ -110,3 +110,27 @@ export function createRainStreakGeometry() {
     boundsRadius: Math.sqrt(3) / 2
   };
 }
+
+/** Radial translucent spray ribbons emitted by a rain/water impact. */
+export function createWaterSplashGeometry(segments = 10) {
+  if(!Number.isInteger(segments)||segments<4||segments>32) {
+    throw new RangeError("Water splash segments must be an integer in [4, 32].");
+  }
+  const faces=[];
+  for(let i=0;i<segments;i++) {
+    const angle=(i/segments)*Math.PI*2;
+    const radial=[Math.cos(angle),0,Math.sin(angle)];
+    const tangent=[-radial[2],0,radial[0]];
+    const nextAngle=((i+1)/segments)*Math.PI*2;
+    const nextRadial=[Math.cos(nextAngle),0,Math.sin(nextAngle)];
+    const inner=0.025,outer=0.13+(i%3)*0.025,halfWidth=0.012;
+    const baseLeft=[radial[0]*inner-tangent[0]*halfWidth,0,radial[2]*inner-tangent[2]*halfWidth];
+    const baseRight=[radial[0]*inner+tangent[0]*halfWidth,0,radial[2]*inner+tangent[2]*halfWidth];
+    const tipLeft=[radial[0]*outer-tangent[0]*halfWidth*0.35,0.12+(i%2)*0.045,radial[2]*outer-tangent[2]*halfWidth*0.35];
+    const tipRight=[radial[0]*outer+tangent[0]*halfWidth*0.35,0.12+(i%2)*0.045,radial[2]*outer+tangent[2]*halfWidth*0.35];
+    let normal=[-radial[2],0,radial[0]];
+    if(i%2) normal=normal.map(value=>-value);
+    faces.push([normal,[baseLeft,baseRight,tipRight,baseLeft,tipRight,tipLeft]]);
+  }
+  return packTriangles(faces);
+}
