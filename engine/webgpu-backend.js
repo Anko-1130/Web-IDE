@@ -778,7 +778,7 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
       let heightDensity=exp(clamp(-worldPosition.y*0.035,-5.0,5.0));
       let density=max(0.0,froxelUniforms.depthFog.z)*heightDensity;
       let viewDirection=normalize(froxelUniforms.cameraPosition.xyz-worldPosition);
-      let scatteringAlbedo=clamp(dot(froxelUniforms.fogColor.rgb,vec3<f32>(0.2126,0.7152,0.0722)),0.0,0.95);
+      let scatteringAlbedo=clamp(froxelUniforms.fogColor.w,0.0,0.95);
       let sunPhase=froxelMultipleScatteringPhase(dot(-lightDirection,viewDirection),scatteringAlbedo);
       let sunShadow=froxelDirectionalVisibility(worldPosition,sampleDepth);
       let ambient=mix(froxelUniforms.environmentBottom.rgb,froxelUniforms.environmentTop.rgb,
