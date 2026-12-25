@@ -76,6 +76,8 @@ export function validateReflectionProbes(probes) {
     if(!Number.isInteger(expectedBaseSize)||expectedBaseSize<1||(expectedBaseSize&(expectedBaseSize-1))!==0){
       throw new RangeError("Reflection probe cubemap size must be a positive power of two.");
     }
+    const completeMipCount=Math.floor(Math.log2(expectedBaseSize))+1;
+    if(expectedMipCount!==completeMipCount) throw new RangeError("Reflection probe prefiltered cubemap must contain its complete mip chain.");
     for(let mip=0;mip<levels.length;mip++){
       const level=levels[mip];
       const expectedSize=Math.max(1,expectedBaseSize>>mip);
