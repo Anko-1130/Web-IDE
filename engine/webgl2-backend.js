@@ -85,6 +85,7 @@ const FRAGMENT_SHADER = [
 "uniform sampler2D uWaterHeightField;",
 "uniform sampler2D uWaterFoamField;",
 "uniform vec4 uWaterOptics;",
+"uniform float uWaterDroplet;",
 "uniform sampler3D uRadianceCache;",
 "uniform vec4 uRadianceCacheParams;",
 "uniform vec4 uRadianceCacheOrigin;",
@@ -364,7 +365,7 @@ const FRAGMENT_SHADER = [
 "  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*max(uWeather.y,uWeather.z);",
 "  float wetness=clamp(uSurface.x*uWeather.z+puddleMask,0.0,1.0);",
 "  baseColor.rgb*=1.0-wetness*0.24;",
-"  float waterFilm=clamp(wetness*(0.42+0.58*puddleMask),0.0,1.0);",
+"  float waterFilm=clamp(max(wetness,uWaterDroplet),0.0,1.0);",
 "  float filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));",
 "  float roughness=filmRoughness;",
 "  // Three traveling wave fields with distinct directions and wavelengths.",
@@ -824,7 +825,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -1819,6 +1820,7 @@ export class WebGL2Backend {
       gl.uniform4f(this.uniforms.uWaterOptics,
         Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),
         Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
       const probe=scene.reflectionProbe;
       gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
@@ -1980,6 +1982,7 @@ export class WebGL2Backend {
       gl.uniform1f(this.uniforms.uPlanarReflectionWeight,scene.planarReflection?.enabled?Math.max(0,Math.min(1,material.planarReflectionWeight??0))*scene.planarReflection.weight:0);
       const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
       gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
       const probe=scene.reflectionProbe;
       gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
