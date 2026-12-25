@@ -119,7 +119,9 @@ export class WorldRadianceCache {
     const ordered=[...this.cells.values()].sort((a,b)=>a.key.localeCompare(b.key));
     const area=this.cellSize*this.cellSize;
     let previous=new Map();
+    const cumulativeIndirect=new Map();
     for(const cell of ordered){
+      cumulativeIndirect.set(cell.key,[0,0,0]);
       const direct=cell.directIrradiance.map(value=>value*cell.visibility/PI);
       const outgoing=cell.emissive.map((value,index)=>value+cell.albedo[index]*direct[index]);
       previous.set(cell.key,outgoing);
@@ -155,11 +157,12 @@ export class WorldRadianceCache {
         // coupling when its integrated geometric weight would exceed unity.
         const conservativeScale=totalTransfer>1?1/totalTransfer:1;
         const indirect=irradiance.map(value=>value*conservativeScale);
+        const accumulated=cumulativeIndirect.get(receiver.key);
+        for(let channel=0;channel<3;channel++) accumulated[channel]+=indirect[channel];
         const nextOutgoing=receiver.emissive.map((value,channel)=>
           value+receiver.albedo[channel]*(receiver.directIrradiance[channel]*receiver.visibility/PI+indirect[channel])
         );
         next.set(receiver.key,nextOutgoing);
-        receiver.indirectIrradiance=indirect;
       }
       previous=next;
     }
@@ -167,6 +170,7 @@ export class WorldRadianceCache {
       const current=previous.get(cell.key)||[0,0,0];
       const old=this.cells.get(cell.key)?.outgoing||[0,0,0];
       cell.outgoing=current.map((value,channel)=>value*(1-temporalWeight)+old[channel]*temporalWeight);
+      cell.indirectIrradiance=cumulativeIndirect.get(cell.key)||[0,0,0];
     }
     this.lastBounceCount=bounceCount;
     this.version++;
@@ -220,6 +224,29 @@ export class WorldRadianceCache {
       data[offset]=cell.outgoing[0];
       data[offset+1]=cell.outgoing[1];
       data[offset+2]=cell.outgoing[2];
+      data[offset+3]=cell.confidence;
+    }
+    return data;
+  }
+
+
+  exportIrradianceVolume({origin=[-16,-16,-16],width=32,height=32,depth=32}={}) {
+    const start=vec3(origin,"radiance irradiance volume origin");
+    for(const [name,value] of Object.entries({width,height,depth})){
+      if(!Number.isInteger(value)||value<1||value>128) throw new RangeError("Radiance irradiance volume "+name+" must be an integer in [1, 128].");
+    }
+    const voxels=width*height*depth;
+    if(voxels>128*128*128) throw new RangeError("Radiance irradiance volume exceeds the fixed voxel budget.");
+    const data=new Float32Array(voxels*4);
+    const base=cellOf(start,this.cellSize);
+    for(let z=0;z<depth;z++) for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+      const key=keyOf(base[0]+x,base[1]+y,base[2]+z);
+      const cell=this.cells.get(key);
+      if(!cell) continue;
+      const offset=((z*height+y)*width+x)*4;
+      data[offset]=cell.indirectIrradiance[0];
+      data[offset+1]=cell.indirectIrradiance[1];
+      data[offset+2]=cell.indirectIrradiance[2];
       data[offset+3]=cell.confidence;
     }
     return data;
