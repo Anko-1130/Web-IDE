@@ -1684,9 +1684,8 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uShadowMap, 0);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
-    const viewMatrix = scene.cameraViewMatrix || this.viewMatrixScratch;
-    if (!scene.cameraViewMatrix) mat4LookAt(viewMatrix, cameraPosition, scene.cameraTarget || [0, 0.85, 0]);
-    gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, viewMatrix);
+    const activeViewMatrix = cameraViewMatrix;
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, activeViewMatrix);
     const packedCascades = this.cascadeMatrixScratch;
     for (let cascade = 0; cascade < 3; cascade++) packedCascades.set(cascades.matrices[cascade], cascade * 16);
     gl.uniformMatrix4fv(this.uniforms["uLightViewProjection[0]"], false, packedCascades);
@@ -1767,8 +1766,8 @@ export class WebGL2Backend {
     gl.depthMask(true);
     gl.bindVertexArray(null);
     this.generateHiZPyramid();
-    if(!projection||!inverseProjection||!viewMatrix) throw new Error("Temporal SSR requires current camera matrices.");
-    if(!mat4Invert(this.inverseViewScratch,viewMatrix)) throw new Error("Temporal SSR requires an invertible view matrix.");
+    if(!projection||!inverseProjection||!activeViewMatrix) throw new Error("Temporal SSR requires current camera matrices.");
+    if(!mat4Invert(this.inverseViewScratch,activeViewMatrix)) throw new Error("Temporal SSR requires an invertible view matrix.");
     const writeIndex=1-this.historyReadIndex;
     const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
