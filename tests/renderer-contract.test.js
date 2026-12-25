@@ -147,10 +147,10 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:560/);
-  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:560/);
-  assert.match(webgpu,/size:560/);
-  assert.match(webgpu,/new Float32Array\(140\)/);
+  assert.match(webgpu,/minBindingSize:576/);
+  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:576/);
+  assert.match(webgpu,/size:576/);
+  assert.match(webgpu,/new Float32Array\(144\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -203,7 +203,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
   assert.match(webgpu,/maxStorageBufferBindingSize/);
   assert.match(webgpu,/no lights are silently discarded/);
-  assert.match(webgpu,/minBindingSize:560/);
+  assert.match(webgpu,/minBindingSize:576/);
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
@@ -274,4 +274,35 @@ test("rain-driven shallow-water field is connected to both native material shade
   assert.match(water,/CFL stability bound/);
   assert.match(water,/injectRainImpacts/);
   assert.match(water,/getHeightAt/);
+});
+
+
+test("multiple-scattering GGX and water optics use a dedicated HDR MRT on both backends", async () => {
+  const [webgpu,webgl,renderer,geometry] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("renderer.js"),
+    readEngineFile("geometry.js")
+  ]);
+  assert.match(webgpu,/multipleScatter/);
+  assert.match(webgl,/multipleScatter/);
+  assert.match(webgpu,/waterFoamField: texture_2d<f32>/);
+  assert.match(webgl,/uniform sampler2D uWaterFoamField/);
+  assert.match(webgpu,/format:"r32float"/);
+  assert.match(webgl,/gl\.R32F/);
+  assert.match(webgpu,/waterOptics: vec4<f32>/);
+  assert.match(webgl,/uniform vec4 uWaterOptics/);
+  assert.match(webgpu,/output\.optics=vec4<f32>/);
+  assert.match(webgl,/outOptics=vec4\(uWaterOptics/);
+  assert.match(webgpu,/sceneOpticsTexture=this\.device\.createTexture/);
+  assert.match(webgl,/sceneOpticsTexture=gl\.createTexture/);
+  assert.match(webgpu,/opticsTexture: texture_2d<f32>/);
+  assert.match(webgl,/uniform sampler2D uOpticsTexture/);
+  assert.match(webgpu,/transmittance=exp\(-max\(optics\.rgb/);
+  assert.match(webgl,/transmittance=exp\(-max\(optics\.rgb/);
+  assert.match(webgl,/gl\.COLOR_ATTACHMENT3/);
+  assert.match(webgl,/gl\.colorMaski\(3,false/);
+  assert.match(geometry,/createWaterSplashGeometry/);
+  assert.match(renderer,/updateWaterSplashEffects/);
+  assert.match(renderer,/weather-water-splash/);
 });
