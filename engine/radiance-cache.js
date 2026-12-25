@@ -46,7 +46,9 @@ export class WorldRadianceCache {
       const sample=samples[index];
       if(!sample||typeof sample!=="object") throw new TypeError("Radiance cache sample "+index+" must be an object.");
       const position=vec3(sample.position,"sample.position");
-      const normal=normalize(vec3(sample.normal,"sample.normal"));
+      const rawNormal=vec3(sample.normal,"sample.normal");
+      if(Math.hypot(...rawNormal)<1e-8) throw new RangeError("Radiance cache sample normal must be non-zero.");
+      const normal=normalize(rawNormal);
       const albedo=vec3(sample.albedo??[0.8,0.8,0.8],"sample.albedo");
       const emissive=vec3(sample.emissive??[0,0,0],"sample.emissive");
       const directIrradiance=vec3(sample.directIrradiance??[0,0,0],"sample.directIrradiance");
@@ -69,7 +71,7 @@ export class WorldRadianceCache {
         target.normal[axis]+=normal[axis]*weight;
         target.albedo[axis]+=albedo[axis]*weight;
         target.emissive[axis]+=emissive[axis]*weight;
-        target.directIrradiance[axis]+=directIrradiance[axis]*visibility*weight;
+        target.directIrradiance[axis]+=directIrradiance[axis]*weight;
       }
       target.visibility+=visibility*weight;
       target.weight+=weight;
