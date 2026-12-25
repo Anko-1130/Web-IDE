@@ -26,6 +26,7 @@ struct SceneUniforms {
   weatherParams: vec4<f32>,
   clusterGrid: vec4<f32>,
   clusterDepth: vec4<f32>,
+  waterOptics: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -37,6 +38,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(6) var baseColorMap: texture_2d<f32>;
 @group(0) @binding(7) var baseColorSampler: sampler;
 @group(0) @binding(8) var waterHeightField: texture_2d<f32>;
+@group(0) @binding(9) var waterFoamField: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -70,6 +72,7 @@ struct SceneOutput {
   @location(0) color: vec4<f32>,
   @location(1) normalData: vec4<f32>,
   @location(2) reflection: vec4<f32>,
+  @location(3) optics: vec4<f32>,
 };
 
 fn modelMatrix(input: VertexInput) -> mat4x4<f32> {
@@ -161,7 +164,14 @@ fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,met
   let g=geometrySmith(n,v,l,roughness);
   let specular=d*g*f;
   let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
-  return (kd*baseColor/3.14159265+specular)*radiance*ndl;
+  let eAverage=clamp(1.0-0.28*roughness,0.0,1.0);
+  let eView=clamp(1.0-0.5*roughness*roughness*(1.0-ndv),0.0,1.0);
+  let eLight=clamp(1.0-0.5*roughness*roughness*(1.0-ndl),0.0,1.0);
+  let eLoss=max(1.0-eAverage,0.0001);
+  let fAverage=f0+(vec3<f32>(1.0)-f0)/21.0;
+  let fMultiple=fAverage*fAverage*eLoss/max(vec3<f32>(1.0)-fAverage*(1.0-eAverage),vec3<f32>(0.0001));
+  let multipleScatter=(vec3<f32>(1.0)-eView)*(vec3<f32>(1.0)-eLight)*fMultiple/(3.14159265*eLoss);
+  return (kd*baseColor/3.14159265+specular+multipleScatter)*radiance*ndl;
 }
 fn sampleCascade(lightPosition:vec4<f32>,layer:i32,n:vec3<f32>,l:vec3<f32>)->f32 {
   let ndc=lightPosition.xyz/lightPosition.w;
@@ -286,6 +296,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     unlit.color=vec4<f32>(integrateVolumetricFog(baseColor.rgb,input.worldPosition,input.viewDepth),baseColor.a);
     unlit.normalData=vec4<f32>(0.0,0.0,1.0,-1.0);
     unlit.reflection=vec4<f32>(0.0);
+    unlit.optics=vec4<f32>(0.0);
     return unlit;
   }
   var n=normalize(input.worldNormal);
@@ -298,7 +309,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
   let waterFilm=clamp(wetness*(0.42+0.58*puddleMask),0.0,1.0);
   let filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));
-  let roughness=filmRoughness;
+  var roughness=filmRoughness;
   // Three traveling wave fields with distinct directions and wavelengths.
   // Analytic derivatives perturb the normal without finite-difference texture reads.
   let ripplePosition=input.worldPosition.xz;
@@ -320,6 +331,10 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let waterDown=waterFieldAt(waterPixel+vec2<i32>(0,-1));
   let waterUp=waterFieldAt(waterPixel+vec2<i32>(0,1));
   let simulatedWaterGradient=vec2<f32>(waterRight-waterLeft,waterUp-waterDown)*2.0;
+  let foamField=textureLoad(waterFoamField,waterPixel,0).r;
+  let foamMask=clamp(foamField*waterFilm,0.0,1.0);
+  baseColor=vec4<f32>(mix(baseColor.rgb,vec3<f32>(0.82,0.9,0.95),foamMask*0.72),baseColor.a);
+  roughness=mix(roughness,0.86,foamMask*0.82);
   n=normalize(n+vec3<f32>(
     rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,
     0.0,
@@ -383,6 +398,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let reflectionNormal=normalize((uniforms.viewMatrix*vec4<f32>(n,0.0)).xyz);
   output.normalData=vec4<f32>(encodeOctahedral(reflectionNormal),roughness,select(metallic,-1.0,baseColor.a<0.999));
   output.reflection=vec4<f32>(specularEnvironment,1.0);
+  output.optics=vec4<f32>(uniforms.waterOptics.rgb,uniforms.waterOptics.w*waterFilm*(1.0-foamMask));
   return output;
 }
 `;
@@ -401,6 +417,7 @@ struct PostUniforms {
 @group(0) @binding(3) var<uniform> settings: PostUniforms;
 @group(0) @binding(4) var normalTexture: texture_2d<f32>;
 @group(0) @binding(5) var reflectionTexture: texture_2d<f32>;
+@group(0) @binding(6) var opticsTexture: texture_2d<f32>;
 struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
 @vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
   var out:FullscreenOutput;
@@ -518,6 +535,19 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     let sampleDepth=linearDepth(depthAt(clamp(input.uv+offsets[i]*texel*2.0,vec2<f32>(0.001),vec2<f32>(0.999)),dimensions));
     let delta=centerDepth-sampleDepth;
     occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
+  }
+  let optics=textureLoad(opticsTexture,vec2<i32>(input.position.xy),0);
+  if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
+    let waterPosition=reconstructViewPosition(input.uv,rawDepth);
+    let waterNormal=decodeOctahedral(normalData.xy);
+    let refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+    let refractUv=clamp(input.uv+refractOffset,vec2<f32>(0.001),vec2<f32>(0.999));
+    let behindDepth=linearDepth(depthAt(refractUv,dimensions));
+    let pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
+    let transmittance=exp(-max(optics.rgb,vec3<f32>(0.0))*pathLength);
+    let refracted=colorAt(refractUv)*transmittance+color*(vec3<f32>(1.0)-transmittance);
+    let fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
+    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
   }
   let ao=1.0-(occlusion/8.0)*settings.params.x;
   var bloom=vec3<f32>(0.0);
@@ -643,6 +673,10 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST
     });
     this.waterFieldView=this.waterFieldTexture.createView({dimension:"2d"});
+    this.waterFoamTexture=this.device.createTexture({size:{width:size,height:size,depthOrArrayLayers:1},format:"r32float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    this.waterFoamView=this.waterFoamTexture.createView({dimension:"2d"});
+    this.waterFoamScratch=new Float32Array(size*size);
+    this.device.queue.writeTexture({texture:this.waterFoamTexture},this.waterFoamScratch,{bytesPerRow:size*4,rowsPerImage:size},{width:size,height:size,depthOrArrayLayers:1});
     this.waterFieldScratch=new Float32Array(size*size);
     this.device.queue.writeTexture(
       {texture:this.waterFieldTexture},
@@ -653,6 +687,12 @@ export class WebGPUBackend {
   }
 
   uploadWaterHeightField(scene) {
+    const foam=scene.waterSurfaceFoam;
+    if(foam!=null){
+      const size=WATER_FIELD_SIZE;
+      if(!(foam instanceof Float32Array)||foam.length!==size*size) throw new TypeError("scene.waterSurfaceFoam must be a Float32Array matching the water field dimensions.");
+      this.device.queue.writeTexture({texture:this.waterFoamTexture},foam,{bytesPerRow:size*4,rowsPerImage:size},{width:size,height:size,depthOrArrayLayers:1});
+    }
     const data=scene.waterSurfaceHeight;
     if(data==null) return;
     const size=WATER_FIELD_SIZE;
@@ -766,7 +806,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:560}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:576}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -774,7 +814,8 @@ export class WebGPUBackend {
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
+      {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
@@ -827,7 +868,7 @@ export class WebGPUBackend {
       fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float",blend:transparent?{
         color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},
         alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}
-      }:undefined},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF}]},
+      }:undefined},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF}]},
       primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
       depthStencil:{format:"depth24plus",depthWriteEnabled:!transparent,depthCompare:"less-equal"}
     });
@@ -877,6 +918,8 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
     this.sceneReflectionView=this.sceneReflectionTexture.createView();
+    this.sceneOpticsTexture=this.device.createTexture({size:{width:this.canvas.width,height:this.canvas.height},format:"rgba16float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    this.sceneOpticsView=this.sceneOpticsTexture.createView();
     this.depthTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
       format:"depth24plus",
@@ -893,7 +936,8 @@ export class WebGPUBackend {
         {binding:2,resource:this.postSampler},
         {binding:3,resource:{buffer:this.postUniformBuffer}},
         {binding:4,resource:this.sceneNormalView},
-        {binding:5,resource:this.sceneReflectionView}
+        {binding:5,resource:this.sceneReflectionView},
+        {binding:6,resource:this.sceneOpticsView}
       ]
     });
   }
@@ -905,7 +949,8 @@ export class WebGPUBackend {
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:176}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
+      {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -962,7 +1007,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:560}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:576}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -970,7 +1015,8 @@ export class WebGPUBackend {
         {binding:5,resource:this.prefilterView},
         {binding:6,resource:textureAsset?.view||this.whiteView},
         {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
-        {binding:8,resource:this.waterFieldView}
+        {binding:8,resource:this.waterFieldView},
+        {binding:9,resource:this.waterFoamView}
       ]
     });
   }
@@ -986,7 +1032,7 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:560,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:576,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
@@ -995,7 +1041,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(140)
+        uniformScratch:new Float32Array(144)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -1038,6 +1084,8 @@ export class WebGPUBackend {
     const clusters=this.clusteredLighting;
     data.set([clusters.grid.tilesX,clusters.grid.tilesY,clusters.depthSlices,clusters.grid.tileSize],132);
     data.set([clusters.near,clusters.far,clusters.depthSlices/Math.log(clusters.far/clusters.near),clusters.grid.height],136);
+    const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
+    data.set([Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1))],140);
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
@@ -1196,7 +1244,8 @@ export class WebGPUBackend {
       colorAttachments:[
         {view:this.sceneColorView,clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
         {view:this.sceneNormalView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
-        {view:this.sceneReflectionView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"}
+        {view:this.sceneReflectionView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
+        {view:this.sceneOpticsView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"}
       ],
       depthStencilAttachment:{
         view:this.depthView,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"
@@ -1269,10 +1318,10 @@ export class WebGPUBackend {
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
-      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.shadowTexture,
+      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
-      this.waterFieldTexture,this.postUniformBuffer
+      this.waterFieldTexture,this.waterFoamTexture,this.postUniformBuffer
     );
     this.batchResources.clear();
     this.geometryResources.clear();
