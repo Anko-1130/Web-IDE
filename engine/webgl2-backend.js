@@ -894,7 +894,6 @@ export class WebGL2Backend {
     }else{
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,1,height,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
     }
-    gl.uniform1i(this.uniforms.uAreaLightCount,lights.length);
   }
 
   bindLtcResources(scene) {
