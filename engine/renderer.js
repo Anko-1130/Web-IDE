@@ -582,7 +582,7 @@ export class EngineRenderer {
 
   setRadianceCacheSamples(samples,{visibilityTest=null,bounceCount=4,updateInterval=0.25,origin=[-16,-16,-16]}={}) {
     if(!Array.isArray(samples)) throw new TypeError("Radiance cache samples must be an array.");
-    if(visibilityTest!==null&&typeof visibilityTest!=="function") throw new TypeError("Radiance cache visibilityTest must be a function or null.");
+    if(typeof visibilityTest!=="function") throw new TypeError("Radiance cache rendering requires a visibilityTest callback to prevent unoccluded light leaks.");
     if(!Number.isInteger(bounceCount)||bounceCount<1||bounceCount>4) throw new RangeError("Radiance cache bounceCount must be in [1, 4].");
     if(!Number.isFinite(updateInterval)||updateInterval<0.05||updateInterval>5) throw new RangeError("Radiance cache updateInterval must be in [0.05, 5] seconds.");
     if(!origin||origin.length<3||![origin[0],origin[1],origin[2]].every(Number.isFinite)) throw new TypeError("Radiance cache origin must contain three finite coordinates.");
@@ -590,7 +590,8 @@ export class EngineRenderer {
     this.radianceCacheVisibilityTest=visibilityTest;
     this.radianceCacheBounceCount=bounceCount;
     this.radianceCacheUpdateInterval=updateInterval;
-    this.radianceCacheOrigin=[origin[0],origin[1],origin[2]];
+    const cellSize=this.radianceCache.cellSize;
+    this.radianceCacheOrigin=origin.slice(0,3).map(value=>Math.floor(value/cellSize)*cellSize);
     this.radianceCacheAccumulator=0;
     return this.refreshRadianceCache();
   }
