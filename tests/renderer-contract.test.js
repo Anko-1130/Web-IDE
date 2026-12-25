@@ -381,7 +381,7 @@ test("box-projected reflection probe metadata is connected to both material shad
     readEngineFile("webgl2-backend.js"),
     readEngineFile("reflection-probes.js")
   ]);
-  assert.match(renderer,/setReflectionProbe\(probe=null\)/);
+  assert.match(renderer,/setReflectionProbe\(probe\s*=\s*null\)/);
   assert.match(renderer,/validateReflectionProbe\(probe\)/);
   assert.match(webgpu,/boxProjectReflectionDirection/);
   assert.match(webgl,/boxProjectReflectionDirection/);
