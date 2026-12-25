@@ -698,4 +698,6 @@ test("WebGL2 froxel uses the same bounded multi-scattering phase orders as WebGP
   assert.match(webgl,/multipleScatteringPhase/);
   assert.match(webgl,/phaseHGAnisotropy\(c,g\*g\*g\)/);
   assert.match(webgl,/translationDelta<8\.0&&rotationDelta<0\.35/);
+  assert.match(webgpu,/projectionDelta<0\.001/);
+  assert.match(webgl,/projectionDelta<0\.001/);
 });
