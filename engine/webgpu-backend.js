@@ -403,6 +403,34 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
 }
 `;
 
+const HIZ_WGSL = `
+@group(0) @binding(0) var sourceDepth: texture_depth_2d;
+@group(0) @binding(1) var sourceLevel: texture_2d<f32>;
+@group(0) @binding(2) var targetLevel: texture_storage_2d<r32float,write>;
+
+@compute @workgroup_size(8,8,1)
+fn copyDepth(@builtin(global_invocation_id) id:vec3<u32>) {
+  let dimensions=textureDimensions(sourceDepth);
+  if(id.x>=dimensions.x||id.y>=dimensions.y){return;}
+  let value=textureLoad(sourceDepth,vec2<i32>(id.xy),0);
+  textureStore(targetLevel,vec2<i32>(id.xy),vec4<f32>(value,0.0,0.0,1.0));
+}
+
+@compute @workgroup_size(8,8,1)
+fn reduceMin(@builtin(global_invocation_id) id:vec3<u32>) {
+  let sourceDimensions=textureDimensions(sourceLevel);
+  let targetDimensions=max(vec2<u32>(1u),sourceDimensions/2u);
+  if(id.x>=targetDimensions.x||id.y>=targetDimensions.y){return;}
+  let origin=vec2<i32>(id.xy*2u);
+  let maximum=vec2<i32>(sourceDimensions)-vec2<i32>(1);
+  let a=textureLoad(sourceLevel,clamp(origin,vec2<i32>(0),maximum),0).r;
+  let b=textureLoad(sourceLevel,clamp(origin+vec2<i32>(1,0),vec2<i32>(0),maximum),0).r;
+  let c=textureLoad(sourceLevel,clamp(origin+vec2<i32>(0,1),vec2<i32>(0),maximum),0).r;
+  let d=textureLoad(sourceLevel,clamp(origin+vec2<i32>(1,1),vec2<i32>(0),maximum),0).r;
+  textureStore(targetLevel,vec2<i32>(id.xy),vec4<f32>(min(min(a,b),min(c,d)),0.0,0.0,1.0));
+}
+`;
+
 const POST_WGSL = `
 struct PostUniforms {
   inverseProjection: mat4x4<f32>,
@@ -418,6 +446,7 @@ struct PostUniforms {
 @group(0) @binding(4) var normalTexture: texture_2d<f32>;
 @group(0) @binding(5) var reflectionTexture: texture_2d<f32>;
 @group(0) @binding(6) var opticsTexture: texture_2d<f32>;
+@group(0) @binding(7) var hiZTexture: texture_2d<f32>;
 struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
 @vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
   var out:FullscreenOutput;
@@ -455,26 +484,30 @@ fn colorAt(uv:vec2<f32>)->vec3<f32>{
 }
 fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f32,dimensions:vec2<u32>)->vec4<f32>{
   if(direction.z>=-0.015||roughness>=0.88){return vec4<f32>(0.0);}
+  let maxMip=i32(textureNumLevels(hiZTexture))-1;
+  var mip=maxMip;
+  var rayT=0.12;
   var previousT=0.08;
   var hitT=0.0;
   var hitUv=sourceUv;
   var hit=false;
-  for(var i:u32=0u;i<32u;i=i+1u){
-    let stepValue=f32(i+1u);
-    let rayT=0.12+stepValue*0.22+stepValue*stepValue*0.018;
+  for(var iteration:u32=0u;iteration<64u;iteration=iteration+1u){
     let rayPosition=origin+direction*rayT;
     let clip=settings.projection*vec4<f32>(rayPosition,1.0);
     if(clip.w<=0.0001){break;}
     let ndc=clip.xy/clip.w;
     let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
     if(any(uv<=vec2<f32>(0.002))||any(uv>=vec2<f32>(0.998))){break;}
-    let sampledDepth=depthAt(uv,dimensions);
-    if(sampledDepth<0.999999){
-      let scenePosition=reconstructViewPosition(uv,sampledDepth);
-      let rayDepth=-rayPosition.z;
-      let surfaceDepth=-scenePosition.z;
-      let thickness=max(0.08,rayDepth*0.012);
-      if(rayDepth>=surfaceDepth&&rayDepth-surfaceDepth<=thickness&&rayT>0.25){
+    let mipDimensions=textureDimensions(hiZTexture,u32(mip));
+    let coord=clamp(vec2<i32>(uv*vec2<f32>(mipDimensions)),vec2<i32>(0),vec2<i32>(mipDimensions)-vec2<i32>(1));
+    let sceneDepthRaw=textureLoad(hiZTexture,coord,u32(mip)).r;
+    let rayDepth=-rayPosition.z;
+    let surfaceDepth=linearDepth(sceneDepthRaw);
+    let thickness=max(0.08,rayDepth*0.012);
+    if(sceneDepthRaw<0.999999&&rayDepth>=surfaceDepth){
+      if(mip>0){
+        mip=mip-1;
+      }else if(rayDepth-surfaceDepth<=thickness&&rayT>0.25){
         var low=previousT;
         var high=rayT;
         for(var refine:u32=0u;refine<5u;refine=refine+1u){
@@ -494,9 +527,17 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
         hitT=high;
         hit=true;
         break;
+      }else{
+        previousT=rayT;
+        rayT+=max(0.035,rayDepth*0.006);
+        mip=max(0,mip-1);
       }
+    }else{
+      previousT=rayT;
+      let stride=max(0.06,rayDepth*0.008)*exp2(f32(mip));
+      rayT+=stride;
+      mip=min(maxMip,mip+1);
     }
-    previousT=rayT;
   }
   if(!hit){return vec4<f32>(0.0);}
   let edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
@@ -646,6 +687,7 @@ export class WebGPUBackend {
     this.createMipmapPipeline();
     await this.createPostPipeline();
     this.createPostTargets();
+    this.createHiZPipelines();
     return this;
   }
 
@@ -663,6 +705,61 @@ export class WebGPUBackend {
 
   retireTexture(texture) {
     this.retireResource(texture);
+  }
+
+  createHiZPipelines() {
+    const module=this.device.createShaderModule({code:HIZ_WGSL});
+    this.hiZBaseLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"depth",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.COMPUTE,storageTexture:{access:"write-only",format:"r32float",viewDimension:"2d"}}
+    ]});
+    this.hiZReduceLayout=this.device.createBindGroupLayout({entries:[
+      {binding:1,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.COMPUTE,storageTexture:{access:"write-only",format:"r32float",viewDimension:"2d"}}
+    ]});
+    this.hiZBasePipeline=this.device.createComputePipeline({
+      layout:this.device.createPipelineLayout({bindGroupLayouts:[this.hiZBaseLayout]}),
+      compute:{module,entryPoint:"copyDepth"}
+    });
+    this.hiZReducePipeline=this.device.createComputePipeline({
+      layout:this.device.createPipelineLayout({bindGroupLayouts:[this.hiZReduceLayout]}),
+      compute:{module,entryPoint:"reduceMin"}
+    });
+  }
+
+  encodeHiZPyramid(encoder) {
+    const baseView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:1});
+    const baseGroup=this.device.createBindGroup({
+      layout:this.hiZBaseLayout,
+      entries:[
+        {binding:0,resource:this.depthView},
+        {binding:2,resource:baseView}
+      ]
+    });
+    const basePass=encoder.beginComputePass();
+    basePass.setPipeline(this.hiZBasePipeline);
+    basePass.setBindGroup(0,baseGroup);
+    basePass.dispatchWorkgroups(Math.ceil(this.canvas.width/8),Math.ceil(this.canvas.height/8));
+    basePass.end();
+
+    for(let mip=1;mip<this.hiZMipLevelCount;mip++){
+      const sourceView=this.hiZTexture.createView({baseMipLevel:mip-1,mipLevelCount:1});
+      const targetView=this.hiZTexture.createView({baseMipLevel:mip,mipLevelCount:1});
+      const group=this.device.createBindGroup({
+        layout:this.hiZReduceLayout,
+        entries:[
+          {binding:1,resource:sourceView},
+          {binding:2,resource:targetView}
+        ]
+      });
+      const width=Math.max(1,this.canvas.width>>mip);
+      const height=Math.max(1,this.canvas.height>>mip);
+      const pass=encoder.beginComputePass();
+      pass.setPipeline(this.hiZReducePipeline);
+      pass.setBindGroup(0,group);
+      pass.dispatchWorkgroups(Math.ceil(width/8),Math.ceil(height/8));
+      pass.end();
+    }
   }
 
   createWaterFieldTexture() {
@@ -903,6 +1000,7 @@ export class WebGPUBackend {
     if(this.sceneReflectionTexture) this.retireTexture(this.sceneReflectionTexture);
     if(this.sceneOpticsTexture) this.retireTexture(this.sceneOpticsTexture);
     if(this.depthTexture) this.retireTexture(this.depthTexture);
+    if(this.hiZTexture) this.retireTexture(this.hiZTexture);
     this.sceneColorTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
       format:"rgba16float",
@@ -927,6 +1025,13 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
     this.depthView=this.depthTexture.createView();
+    this.hiZMipLevelCount=Math.floor(Math.log2(Math.max(this.canvas.width,this.canvas.height)))+1;
+    this.hiZTexture=this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height,depthOrArrayLayers:1},
+      mipLevelCount:this.hiZMipLevelCount,format:"r32float",
+      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING
+    });
+    this.hiZView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:this.hiZMipLevelCount});
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
     if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:176,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.postBindGroup=this.device.createBindGroup({
@@ -938,7 +1043,8 @@ export class WebGPUBackend {
         {binding:3,resource:{buffer:this.postUniformBuffer}},
         {binding:4,resource:this.sceneNormalView},
         {binding:5,resource:this.sceneReflectionView},
-        {binding:6,resource:this.sceneOpticsView}
+        {binding:6,resource:this.sceneOpticsView},
+        {binding:7,resource:this.hiZView}
       ]
     });
   }
@@ -951,7 +1057,8 @@ export class WebGPUBackend {
       {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:176}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
+      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -1267,6 +1374,7 @@ export class WebGPUBackend {
       this.drawCalls++;
     }
     scenePass.end();
+    this.encodeHiZPyramid(encoder);
 
     const postValues=this.postUniformScratch;
     postValues.set(inverseProjection,0);
@@ -1319,7 +1427,7 @@ export class WebGPUBackend {
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
-      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.shadowTexture,
+      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
       this.waterFieldTexture,this.waterFoamTexture,this.postUniformBuffer
