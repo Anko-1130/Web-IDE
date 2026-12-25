@@ -404,9 +404,11 @@ export class EngineRenderer {
 
   updateWaterSplashEffects(deltaSeconds) {
     const impacts=this.waterSurface.consumeSplashEvents();
+    const newImpactIds=new Set();
     for(const impact of impacts) {
       const slot=this.waterSplashCursor++%this.waterSplashObjects.length;
       this.waterSplashStates[slot]={...impact,age:impact.age||0};
+      newImpactIds.add(impact.id);
     }
     for(let index=0;index<this.waterSplashObjects.length;index++) {
       const state=this.waterSplashStates[index];
@@ -416,7 +418,7 @@ export class EngineRenderer {
         object.scale[0]=object.scale[1]=object.scale[2]=0;
         continue;
       }
-      state.age+=deltaSeconds;
+      if(!newImpactIds.has(state.id)) state.age+=deltaSeconds;
       const phase=Math.max(0,Math.min(1,state.age/state.lifetime));
       const envelope=Math.sin(Math.PI*phase);
       const radius=state.radius*(0.8+phase*2.2);
