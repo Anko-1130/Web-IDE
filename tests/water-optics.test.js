@@ -24,8 +24,8 @@ test("moving surface resolver updates world position and normal deterministicall
 
 test("detached droplets deposit localized momentum when crossing the water surface",()=>{
   const system=new WaterDropletSystem({capacity:2,gravity:10,drag:0.01,detachSpeed:0.1,evaporationRate:0});
-  system.spawn({position:[1,1,2],normal:[1,0,0],velocity:[0,-2,0],adhesion:0});
-  system.update(0.1,{surfaceHeightAt:()=>0});
+  system.spawn({position:[1,0.15,2],normal:[1,0,0],velocity:[0,-2,0],adhesion:0,surfaceId:"drain"});
+  system.update(0.05,{resolveSurface:()=>null,surfaceHeightAt:()=>0});
   system.update(0.1,{surfaceHeightAt:()=>0});
   const events=system.consumeDripEvents();
   assert.equal(events.length,1);
