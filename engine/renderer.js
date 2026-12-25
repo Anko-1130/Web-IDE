@@ -14,6 +14,7 @@ import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
 import { validateReflectionProbe } from "./reflection-probes.js";
+import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
 
 function replaceCanvas(canvas) {
@@ -504,6 +505,12 @@ export class EngineRenderer {
         renderScale: 1
       });
     }
+  }
+
+  setAreaLights(areaLights = []) {
+    if(!Array.isArray(areaLights)) throw new TypeError("Area lights must be supplied as an array.");
+    this.scene.areaLights=areaLights.map(validateAreaLight);
+    return this.scene.areaLights;
   }
 
   setReflectionProbe(probe = null) {
