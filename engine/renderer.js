@@ -13,7 +13,7 @@ import { loadRadianceHDR } from "./hdr-environment.js";
 import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.js";
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
-import { validateReflectionProbe } from "./reflection-probes.js";
+import { validateReflectionProbe,validateReflectionProbes } from "./reflection-probes.js";
 import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
 
@@ -511,6 +511,12 @@ export class EngineRenderer {
     if(!Array.isArray(areaLights)) throw new TypeError("Area lights must be supplied as an array.");
     this.scene.areaLights=areaLights.map(validateAreaLight);
     return this.scene.areaLights;
+  }
+
+  setReflectionProbes(probes = []) {
+    this.scene.reflectionProbes=validateReflectionProbes(probes);
+    this.scene.reflectionProbeVersion=(this.scene.reflectionProbeVersion||0)+1;
+    return this.scene.reflectionProbes;
   }
 
   setReflectionProbe(probe = null) {
