@@ -298,6 +298,8 @@ uniform sampler2D uDepthTexture;
 uniform sampler2D uNormalTexture;
 uniform sampler2D uReflectionTexture;
 uniform sampler2D uOpticsTexture;
+uniform sampler2D uHiZTexture;
+uniform int uHiZMaxMip;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
@@ -328,44 +330,57 @@ vec3 sampleColor(vec2 uv) { return texture(uSceneTexture,clamp(uv,vec2(0.001),ve
 vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
   if(direction.z>=-0.015||roughness>=0.88) return vec4(0.0);
   float previousT=0.08;
+  float rayT=0.12;
+  int mip=uHiZMaxMip;
   float hitT=0.0;
   vec2 hitUv=sourceUv;
   bool hit=false;
-  for(int i=0;i<32;i++) {
-    float stepValue=float(i+1);
-    float rayT=0.12+stepValue*0.22+stepValue*stepValue*0.018;
+  for(int iteration=0;iteration<64;iteration++) {
     vec3 rayPosition=origin+direction*rayT;
     vec4 clip=uProjectionMatrix*vec4(rayPosition,1.0);
     if(clip.w<=0.0001) break;
-    vec2 uv=clip.xy/clip.w*0.5+0.5;
+    vec2 ndc=clip.xy/clip.w;
+    vec2 uv=vec2(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
     if(any(lessThanEqual(uv,vec2(0.002)))||any(greaterThanEqual(uv,vec2(0.998)))) break;
-    float sceneDepth=texture(uDepthTexture,uv).r;
-    if(sceneDepth<0.999999) {
-      vec3 scenePosition=reconstructViewPosition(uv,sceneDepth);
-      float rayDepth=-rayPosition.z;
-      float surfaceDepth=-scenePosition.z;
-      float thickness=max(0.08,rayDepth*0.012);
-      if(rayDepth>=surfaceDepth&&rayDepth-surfaceDepth<=thickness&&rayT>0.25) {
+    ivec2 mipSize=textureSize(uHiZTexture,mip);
+    ivec2 coordinate=clamp(ivec2(uv*vec2(mipSize)),ivec2(0),mipSize-1);
+    float sceneRaw=texelFetch(uHiZTexture,coordinate,mip).r;
+    float rayDepth=-rayPosition.z;
+    float surfaceDepth=linearDepth(sceneRaw);
+    float thickness=max(0.08,rayDepth*0.012);
+    if(sceneRaw<0.999999&&rayDepth>=surfaceDepth) {
+      if(mip>0) {
+        mip--;
+        continue;
+      }
+      if(rayDepth-surfaceDepth<=thickness&&rayT>0.25) {
         float low=previousT,high=rayT;
         for(int refine=0;refine<5;refine++) {
           float middle=(low+high)*0.5;
           vec3 middlePosition=origin+direction*middle;
           vec4 middleClip=uProjectionMatrix*vec4(middlePosition,1.0);
-          vec2 middleUv=middleClip.xy/middleClip.w*0.5+0.5;
-          float middleDepth=texture(uDepthTexture,middleUv).r;
-          vec3 sampledPosition=reconstructViewPosition(middleUv,middleDepth);
-          if(middleDepth<0.999999&&-middlePosition.z>=-sampledPosition.z) high=middle;
+          vec2 middleNdc=middleClip.xy/middleClip.w;
+          vec2 middleUv=vec2(middleNdc.x*0.5+0.5,0.5-middleNdc.y*0.5);
+          float middleRaw=texture(uDepthTexture,middleUv).r;
+          vec3 sampledPosition=reconstructViewPosition(middleUv,middleRaw);
+          if(middleRaw<0.999999&&-middlePosition.z>=-sampledPosition.z) high=middle;
           else low=middle;
         }
         vec3 refinedPosition=origin+direction*high;
         vec4 refinedClip=uProjectionMatrix*vec4(refinedPosition,1.0);
-        hitUv=refinedClip.xy/refinedClip.w*0.5+0.5;
+        vec2 refinedNdc=refinedClip.xy/refinedClip.w;
+        hitUv=vec2(refinedNdc.x*0.5+0.5,0.5-refinedNdc.y*0.5);
         hitT=high;
         hit=true;
         break;
       }
+      previousT=rayT;
+      rayT+=max(0.035,rayDepth*0.006);
+    } else {
+      previousT=rayT;
+      rayT+=max(0.06,rayDepth*0.008)*exp2(float(mip));
+      mip=min(uHiZMaxMip,mip+1);
     }
-    previousT=rayT;
   }
   if(!hit) return vec4(0.0);
   float edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
@@ -430,6 +445,33 @@ void main() {
   color=aces((color*ao+bloom)*max(uExposure,0.0001));
   outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
 }`;
+
+
+const HIZ_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSourceTexture;
+uniform int uCopyDepth;
+uniform int uSourceMip;
+layout(location=0) out vec4 outDepth;
+void main() {
+  if(uCopyDepth==1) {
+    float depth=textureLod(uSourceTexture,vUv,0.0).r;
+    outDepth=vec4(depth,0.0,0.0,1.0);
+    return;
+  }
+  ivec2 sourceSize=textureSize(uSourceTexture,uSourceMip);
+  vec2 texel=1.0/vec2(sourceSize);
+  float level=float(uSourceMip);
+  vec2 a=vUv+texel*vec2(-0.5,-0.5);
+  vec2 b=vUv+texel*vec2( 0.5,-0.5);
+  vec2 c=vUv+texel*vec2(-0.5, 0.5);
+  vec2 d=vUv+texel*vec2( 0.5, 0.5);
+  float minimumDepth=min(min(textureLod(uSourceTexture,a,level).r,textureLod(uSourceTexture,b,level).r),
+                         min(textureLod(uSourceTexture,c,level).r,textureLod(uSourceTexture,d,level).r));
+  outDepth=vec4(minimumDepth,0.0,0.0,1.0);
+}`;
+
 
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -580,16 +622,18 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
     gl.uniform1i(this.postUniforms.uNormalTexture,2);
     gl.uniform1i(this.postUniforms.uReflectionTexture,3);
     gl.uniform1i(this.postUniforms.uOpticsTexture,4);
+    gl.uniform1i(this.postUniforms.uHiZTexture,5);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
+    this.createHiZProgram();
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
     const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
@@ -669,6 +713,86 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindTexture(gl.TEXTURE_2D,null);
     if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 HDR framebuffer is incomplete: "+status);
+    this.createHiZTargets();
+  }
+
+  createHiZTargets() {
+    const gl=this.gl;
+    if(this.hiZFramebuffer) gl.deleteFramebuffer(this.hiZFramebuffer);
+    if(this.hiZTexture) gl.deleteTexture(this.hiZTexture);
+    this.hiZFramebuffer=gl.createFramebuffer();
+    this.hiZTexture=gl.createTexture();
+    this.hiZMipLevels=Math.floor(Math.log2(Math.max(this.canvas.width,this.canvas.height)))+1;
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST_MIPMAP_NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_BASE_LEVEL,0);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,this.hiZMipLevels-1);
+    for(let level=0;level<this.hiZMipLevels;level++){
+      const width=Math.max(1,this.canvas.width>>level);
+      const height=Math.max(1,this.canvas.height>>level);
+      gl.texImage2D(gl.TEXTURE_2D,level,gl.R32F,width,height,0,gl.RED,gl.FLOAT,null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.hiZFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 Hi-Z framebuffer is incomplete: "+status);
+  }
+
+  createHiZProgram() {
+    const gl=this.gl;
+    const vertex=compileShader(gl,gl.VERTEX_SHADER,POST_VERTEX);
+    const fragment=compileShader(gl,gl.FRAGMENT_SHADER,HIZ_FRAGMENT);
+    this.hiZProgram=gl.createProgram();
+    gl.attachShader(this.hiZProgram,vertex);
+    gl.attachShader(this.hiZProgram,fragment);
+    gl.linkProgram(this.hiZProgram);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if(!gl.getProgramParameter(this.hiZProgram,gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(this.hiZProgram)||"Hi-Z pyramid shader link failed");
+    }
+    this.hiZUniforms={
+      sourceTexture:gl.getUniformLocation(this.hiZProgram,"uSourceTexture"),
+      copyDepth:gl.getUniformLocation(this.hiZProgram,"uCopyDepth"),
+      sourceMip:gl.getUniformLocation(this.hiZProgram,"uSourceMip")
+    };
+  }
+
+  generateHiZPyramid() {
+    const gl=this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(true,true,true,true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.hiZFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.useProgram(this.hiZProgram);
+    gl.bindVertexArray(this.postVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.hiZUniforms.sourceTexture,0);
+    gl.uniform1i(this.hiZUniforms.copyDepth,1);
+    gl.uniform1i(this.hiZUniforms.sourceMip,0);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,0);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.uniform1i(this.hiZUniforms.copyDepth,0);
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    for(let level=1;level<this.hiZMipLevels;level++){
+      const width=Math.max(1,this.canvas.width>>level);
+      const height=Math.max(1,this.canvas.height>>level);
+      gl.uniform1i(this.hiZUniforms.sourceMip,level-1);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,level);
+      gl.viewport(0,0,width,height);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   }
 
   setPostProcessSettings(settings) {
@@ -1018,6 +1142,7 @@ export class WebGL2Backend {
     }
     gl.depthMask(true);
     gl.bindVertexArray(null);
+    this.generateHiZPyramid();
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.viewport(0,0,this.canvas.width,this.canvas.height);
     gl.disable(gl.DEPTH_TEST);
@@ -1034,6 +1159,9 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.sceneReflectionTexture);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    gl.uniform1i(this.postUniforms.uHiZMaxMip,this.hiZMipLevels-1);
     if(!projection||!inverseProjection) throw new Error("SSR requires current camera projection matrices.");
     gl.uniformMatrix4fv(this.postUniforms.uInverseProjectionMatrix,false,inverseProjection);
     gl.uniformMatrix4fv(this.postUniforms.uProjectionMatrix,false,projection);
@@ -1077,6 +1205,9 @@ export class WebGL2Backend {
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
     if(this.postFramebuffer) this.gl.deleteFramebuffer(this.postFramebuffer);
+    if(this.hiZFramebuffer) this.gl.deleteFramebuffer(this.hiZFramebuffer);
+    if(this.hiZTexture) this.gl.deleteTexture(this.hiZTexture);
+    if(this.hiZProgram) this.gl.deleteProgram(this.hiZProgram);
     if(this.sceneColorTexture) this.gl.deleteTexture(this.sceneColorTexture);
     if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
