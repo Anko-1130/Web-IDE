@@ -598,7 +598,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   }
   let multiProbe=evaluateReflectionProbes(input.worldPosition,reflected,roughness);
   if(multiProbe.a>0.0){
-    specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uniforms.environmentParams.y,multiProbe.a);
+    specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uniforms.environmentParams.y,clamp(multiProbe.a*uniforms.surfaceParams.w,0.0,1.0));
   }
   if(uniforms.planarParams.x<0.5&&uniforms.planarParams.y>0.0){
     let planarClip=uniforms.planarViewProjection*vec4<f32>(input.worldPosition,1.0);
@@ -1577,7 +1577,7 @@ export class WebGPUBackend {
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarFallbackView},
         {binding:11,resource:this.environmentSampler},
-        {binding:12,resource:this.reflectionProbeFallbackView}
+        {binding:12,resource:this.reflectionProbeArrayView}
       ]
     });
   }
