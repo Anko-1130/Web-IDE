@@ -4,6 +4,19 @@ import { createRainStreakGeometry } from "../engine/geometry.js";
 import { RainSystem, RAIN_PARTICLE_COUNT } from "../engine/weather.js";
 import { RenderBatcher } from "../engine/batching.js";
 
+test("rain particles emit deterministic world-space ground-impact events",()=>{
+  const geometry={vertices:new Float32Array(24),count:3};
+  const a=new RainSystem(geometry,{count:256,seed:0x778899,rainIntensity:1});
+  const b=new RainSystem(geometry,{count:256,seed:0x778899,rainIntensity:1});
+  const camera=[2,4,-3];
+  for(let i=0;i<120;i++){a.update(0.1,camera);b.update(0.1,camera);}
+  const eventsA=a.consumeImpactEvents(),eventsB=b.consumeImpactEvents();
+  assert.ok(eventsA.length>0);
+  assert.deepEqual(eventsA,eventsB);
+  assert.ok(eventsA.every(event=>Number.isFinite(event.x)&&Number.isFinite(event.z)));
+  assert.equal(a.consumeImpactEvents().length,0);
+});
+
 test("rain particle simulation is deterministic for a fixed seed", () => {
   const geometry = createRainStreakGeometry();
   const a = new RainSystem(geometry, { count: 64, seed: 12345 });
