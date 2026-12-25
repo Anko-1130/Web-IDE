@@ -28,6 +28,9 @@ struct SceneUniforms {
   clusterGrid: vec4<f32>,
   clusterDepth: vec4<f32>,
   waterOptics: vec4<f32>,
+  reflectionProbePosition: vec4<f32>,
+  reflectionProbeBoundsMin: vec4<f32>,
+  reflectionProbeBoundsMax: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -278,6 +281,29 @@ fn integrateVolumetricFog(surfaceColor:vec3<f32>,worldPosition:vec3<f32>,surface
   return surfaceColor*transmittance+inScattering;
 }
 
+fn boxProjectReflectionDirection(
+  worldPosition:vec3<f32>,
+  reflectionDirection:vec3<f32>
+)->vec4<f32>{
+  if(uniforms.reflectionProbePosition.w<=0.0){return vec4<f32>(reflectionDirection,0.0);}
+  let boxMin=uniforms.reflectionProbeBoundsMin.xyz;
+  let boxMax=uniforms.reflectionProbeBoundsMax.xyz;
+  if(any(worldPosition<boxMin)||any(worldPosition>boxMax)){return vec4<f32>(reflectionDirection,0.0);}
+  let direction=normalize(reflectionDirection);
+  let safeDirection=select(vec3<f32>(0.000001),direction,abs(direction)>vec3<f32>(0.000001));
+  let tMin=(boxMin-worldPosition)/safeDirection;
+  let tMax=(boxMax-worldPosition)/safeDirection;
+  let exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));
+  if(exitDistance<=0.0||exitDistance>1e20){return vec4<f32>(reflectionDirection,0.0);}
+  let hit=worldPosition+direction*exitDistance;
+  let corrected=normalize(hit-uniforms.reflectionProbePosition.xyz);
+  let edgeDistance=min(min(min(worldPosition.x-boxMin.x,boxMax.x-worldPosition.x),
+      min(worldPosition.y-boxMin.y,boxMax.y-worldPosition.y)),
+      min(worldPosition.z-boxMin.z,boxMax.z-worldPosition.z));
+  let fade=smoothstep(0.0,max(uniforms.reflectionProbeBoundsMax.w,0.0001),edgeDistance);
+  return vec4<f32>(corrected,fade*uniforms.reflectionProbePosition.w);
+}
+
 fn waterFieldAt(coordinate:vec2<i32>)->f32 {
   let dimensions=vec2<i32>(textureDimensions(waterHeightField));
   let wrapped=(coordinate%dimensions+dimensions)%dimensions;
@@ -391,6 +417,12 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   if(uniforms.environmentParams.z>0.5){
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight;
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
+  }
+  let boxProjection=boxProjectReflectionDirection(input.worldPosition,reflected);
+  if(boxProjection.w>0.0&&uniforms.surfaceParams.w>0.0){
+    let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
+    let localProbeWeight=clamp(boxProjection.w*uniforms.surfaceParams.w,0.0,1.0);
+    specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uniforms.environmentParams.y,localProbeWeight);
   }
   var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
   color=integrateVolumetricFog(color,input.worldPosition,input.viewDepth);
@@ -947,7 +979,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:576}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:624}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -1185,7 +1217,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:576}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:624}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -1210,7 +1242,7 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:576,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:624,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
@@ -1219,7 +1251,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(144)
+        uniformScratch:new Float32Array(156)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -1256,7 +1288,7 @@ export class WebGPUBackend {
     data.set([scene.fogDensity,scene.environmentIntensity,this.environmentReady,this.prefilterMaxMip],116);
     const emissive=material.emissiveColor||[0,0,0];
     data.set([emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0],120);
-    data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,0],124);
+    data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,Math.max(0,Math.min(1,material.reflectionProbeWeight??1))],124);
     const weather=scene.weather||{};
     data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0],128);
     const clusters=this.clusteredLighting;
@@ -1264,6 +1296,14 @@ export class WebGPUBackend {
     data.set([clusters.near,clusters.far,clusters.depthSlices/Math.log(clusters.far/clusters.near),clusters.grid.height],136);
     const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
     data.set([Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1))],140);
+    const probe=scene.reflectionProbe;
+    if(probe){
+      data.set([probe.position[0],probe.position[1],probe.position[2],probe.intensity],144);
+      data.set([probe.boundsMin[0],probe.boundsMin[1],probe.boundsMin[2],1],148);
+      data.set([probe.boundsMax[0],probe.boundsMax[1],probe.boundsMax[2],probe.fadeDistance],152);
+    }else{
+      data.fill(0,144,156);
+    }
     this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
   }
 
