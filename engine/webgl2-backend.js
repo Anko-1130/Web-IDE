@@ -1378,7 +1378,7 @@ export class WebGL2Backend {
     if(!this.froxelProgram||!this.froxelFramebuffer) return;
     const grid=this.clusteredLighting.grid;
     const depthSlices=this.clusteredLighting.depthSlices;
-    if(depthSlices!==24) throw new Error("Froxel clustered-light depth slices must match the 24-slice clustered lighting grid.");
+    if(!Number.isInteger(depthSlices)||depthSlices<1) throw new RangeError("Froxel clustered-light depth slice count is invalid.");
     if(!mat4Invert(this.froxelInverseViewScratch||(this.froxelInverseViewScratch=new Float32Array(16)),viewMatrix)){
       throw new Error("Froxel injection requires an invertible view matrix.");
     }
@@ -1400,7 +1400,6 @@ export class WebGL2Backend {
     const readVolume=this.froxelReadIndex;
     const writeVolume=1-readVolume;
     const readDepth=this.historyDepthTextures[this.historyReadIndex];
-    const currentViewProjection=this.froxelUniforms;
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     gl.colorMask(true,true,true,true);
