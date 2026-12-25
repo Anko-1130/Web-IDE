@@ -494,6 +494,7 @@ test("independent reflection probe cubemaps are uploaded and box blended on both
   assert.match(webgpu,/reflectionProbeArrayView=this\.reflectionProbeFallbackView/);
   assert.match(webgpu,/directionToCubeUv/);
   assert.match(webgpu,/evaluateReflectionProbes/);
+  assert.match(webgpu,/positionIntensity\.w<=0\.0\)\{continue;\}/);
   assert.match(webgpu,/textureSampleLevel\(reflectionProbeArray,environmentSampler/);
   assert.match(webgpu,/roughness\*max\(reflectionProbeData\[0\]\.y-1\.0,0\.0\)/);
   assert.match(webgpu,/setBindGroup\(3,this\.areaLightBindGroup\)/);
@@ -503,6 +504,7 @@ test("independent reflection probe cubemaps are uploaded and box blended on both
   assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_2D_ARRAY,levels\.length,gl\.RGBA16F/);
   assert.match(webgl,/gl\.texSubImage3D\(gl\.TEXTURE_2D_ARRAY,mip/);
   assert.match(webgl,/evaluateReflectionProbes/);
+  assert.match(webgl,/positionIntensity\.w<=0\.0\) continue/);
   assert.match(webgl,/uReflectionProbeCount/);
   assert.match(webgl,/gl\.TEXTURE13/);
   assert.match(webgl,/gl\.TEXTURE14/);
