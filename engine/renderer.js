@@ -761,6 +761,8 @@ export class EngineRenderer {
   dispose() {
     this.disposed = true;
     this.stopLoop();
+    this.waterDropletSystem?.clear();
+    this.radianceCache?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
