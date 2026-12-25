@@ -38,6 +38,7 @@ struct SceneUniforms {
   planarParams: vec4<f32>,
   radianceCacheParams: vec4<f32>,
   radianceCacheOrigin: vec4<f32>,
+  waterParams: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -508,7 +509,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
-  let waterFilm=clamp(wetness*(0.42+0.58*puddleMask),0.0,1.0);
+  let waterFilm=clamp(max(wetness,uniforms.waterParams.x),0.0,1.0);
   let filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));
   var roughness=filmRoughness;
   // Three traveling wave fields with distinct directions and wavelengths.
@@ -1570,7 +1571,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:752}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:768}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -1970,7 +1971,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:752}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:768}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -2029,7 +2030,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(188),captureUniformScratch:new Float32Array(188)
+        uniformScratch:new Float32Array(192),captureUniformScratch:new Float32Array(188)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -2093,6 +2094,7 @@ export class WebGPUBackend {
     const cacheEnabled=scene.radianceCacheVolume instanceof Float32Array;
     data.set([scene.radianceCacheCellSize||1,32,32,32],180);
     data.set([cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,cacheEnabled?1:0],184);
+    data.set([material.waterDroplet?1:0,0,0,0],188);
     this.device.queue.writeBuffer(buffer,0,data);
   }
 
