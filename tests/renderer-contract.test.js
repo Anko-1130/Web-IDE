@@ -593,7 +593,9 @@ test("Froxel local-light injection uses the renderer's lossless clustered CSR as
 
 test("WebGL2 Froxel volume uses a fixed 3D atlas, 64-slice MRT integration and temporal history",async()=>{
   const webgl=await readEngineFile("webgl2-backend.js");
-  const fragment=webgl.match(/const FROXEL_FRAGMENT = \[([\\s\\S]*?)\]\.join\("\\n"\);/)?.[1];
+  const shaderStart=webgl.indexOf("const FROXEL_FRAGMENT = [");
+  const shaderEnd=webgl.indexOf("].join(\\\"\\\\n\\\");",shaderStart);
+  const fragment=shaderStart>=0&&shaderEnd>shaderStart?webgl.slice(shaderStart,shaderEnd):"";
   assert.ok(fragment,"dedicated WebGL2 froxel shader must exist");
   assert.match(webgl,/createFroxelProgram\(\)/);
   assert.match(webgl,/compileShader\(gl,gl\.FRAGMENT_SHADER,FROXEL_FRAGMENT\)/);
