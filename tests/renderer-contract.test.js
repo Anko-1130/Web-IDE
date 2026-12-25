@@ -147,7 +147,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:720/);
+  assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:720/);
   assert.match(webgpu,/size:720/);
   assert.match(webgpu,/new Float32Array\(180\)/);
@@ -203,7 +203,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
   assert.match(webgpu,/maxStorageBufferBindingSize/);
   assert.match(webgpu,/no lights are silently discarded/);
-  assert.match(webgpu,/minBindingSize:720/);
+  assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
@@ -388,7 +388,7 @@ test("box-projected reflection probe metadata is connected to both material shad
   assert.match(webgpu,/reflectionProbePosition: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMin: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
-  assert.match(webgpu,/minBindingSize:720/);
+  assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/offset:0,size:720/);
   assert.match(webgpu,/new Float32Array\(180\)/);
   assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
@@ -635,7 +635,7 @@ test("WebGL2 froxel sampler and post sampler bindings do not collide with LTC or
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uAreaLightData,12\)/);
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uReflectionProbeArray,13\)/);
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uReflectionProbeData,14\)/);
-  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<15/);
+  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<16/);
 });
 
 test("world-space Radiance Cache is sampled by both material backends and updated by the renderer",async()=>{
@@ -651,7 +651,7 @@ test("world-space Radiance Cache is sampled by both material backends and update
   assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,0,0,0\],188\)/);
   assert.match(webgl,/uniform sampler3D uRadianceCache/);
   assert.match(webgl,/texture\(uRadianceCache,cacheUv\)/);
-  assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F,32,32,32\)/);
+  assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F,size,size,size\)/);
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uRadianceCache,15\)/);
   assert.match(webgl,/uploadRadianceCache\(scene\)/);
   assert.match(renderer,/new WorldRadianceCache/);
