@@ -182,7 +182,7 @@ export class WaterSurfaceSimulation {
     this.elapsed += dt;
   }
 
-  update(deltaSeconds, weather = {}) {
+  update(deltaSeconds, weather = {}, rainImpactEvents = null) {
     if (!finite(deltaSeconds) || deltaSeconds < 0 || deltaSeconds > 0.5) {
       throw new RangeError("Water deltaSeconds must be finite and in [0, 0.5].");
     }
@@ -193,7 +193,19 @@ export class WaterSurfaceSimulation {
     const windX = weather.windX ?? 0;
     const windZ = weather.windZ ?? 0;
     if (!finite(windX) || !finite(windZ)) throw new TypeError("Wind components must be finite.");
-    this.injectRainImpacts(deltaSeconds, rainIntensity);
+    if(rainImpactEvents!==null&&!Array.isArray(rainImpactEvents)) {
+      throw new TypeError("rainImpactEvents must be an array or null.");
+    }
+    if(rainImpactEvents?.length) {
+      for(const impact of rainImpactEvents) {
+        if(!impact||!finite(impact.x)||!finite(impact.z)) {
+          throw new TypeError("Rain impact events require finite world-space x/z coordinates.");
+        }
+        this.addImpact(impact.x,impact.z,impact.impulse??-0.76,impact.radius??0.24);
+      }
+    } else {
+      this.injectRainImpacts(deltaSeconds,rainIntensity);
+    }
     for(const event of this.pendingSplashEvents) event.age += deltaSeconds;
     this.pendingSplashEvents=this.pendingSplashEvents.filter(event=>event.age<event.lifetime);
     this.accumulator += deltaSeconds;
