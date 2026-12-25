@@ -29,6 +29,12 @@ test("rain produces deterministic spatially distributed surface impacts",()=>{
   assert.equal(a.totalImpacts,b.totalImpacts);
   assert.ok(a.totalImpacts>0);
   assert.deepEqual(a.velocity,b.velocity);
+  assert.ok(a.foam.some(value=>value>0));
+  assert.ok(a.pendingSplashEvents.length>0);
+  const events=a.consumeSplashEvents();
+  assert.ok(events.every(event=>Number.isFinite(event.x)&&Number.isFinite(event.z)));
+  assert.equal(a.consumeSplashEvents().length,0);
+  assert.ok(a.sampleFoamAt(0,0)>=0&&a.sampleFoamAt(0,0)<=1);
 });
 
 test("water field decays after impulses under damping",()=>{
@@ -63,6 +69,8 @@ test("height sampling is periodic, bilinear and clear resets all solver state",(
   assert.equal(sim.height.length,sim.size*sim.size);
   assert.equal(sim.getHeightAt(0,0),0);
   assert.equal(sim.totalImpacts,0);
+  assert.equal(sim.foam.some(value=>value!==0),false);
+  assert.equal(sim.pendingSplashEvents.length,0);
   assert.equal(sim.elapsed,0);
   assert.equal(sim.worldSize,32);
 });
