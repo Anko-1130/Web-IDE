@@ -513,6 +513,7 @@ uniform int uHiZMaxMip;
 uniform vec2 uHiZScale;
 uniform sampler2D uHistoryTexture;
 uniform sampler2D uHistoryDepthTexture;
+uniform sampler3D uFroxelVolume;
 uniform mat4 uInverseViewMatrix;
 uniform mat4 uPreviousViewProjectionMatrix;
 uniform int uHistoryValid;
@@ -545,6 +546,13 @@ vec3 decodeOctahedral(vec2 encoded) {
   return normalize(n);
 }
 vec3 sampleColor(vec2 uv) { return texture(uSceneTexture,clamp(uv,vec2(0.001),vec2(0.999))).rgb; }
+vec3 sampleFoggedColor(vec2 uv) {
+  vec2 safeUv=clamp(uv,vec2(0.001),vec2(0.999));
+  float depth=linearDepth(texture(uDepthTexture,safeUv).r);
+  float z=clamp(log(max(depth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  vec4 volume=texture(uFroxelVolume,vec3(safeUv,z));
+  return sampleColor(safeUv)*volume.a+volume.rgb;
+}
 vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
   if(direction.z>=-0.015||roughness>=0.88) return vec4(0.0);
   float previousT=0.08;
@@ -604,7 +612,7 @@ vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
   if(!hit) return vec4(0.0);
   float edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
   float confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
-  return vec4(sampleColor(hitUv),confidence);
+  return vec4(sampleFoggedColor(hitUv),confidence);
 }
 void main() {
   vec2 texel=1.0/uResolution;
@@ -615,6 +623,9 @@ void main() {
   vec4 normalData=texture(uNormalTexture,vUv);
   float roughness=normalData.z;
   float metallic=normalData.w;
+  float froxelZ=clamp(log(max(centerDepth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  vec4 froxel=texture(uFroxelVolume,vec3(vUv,froxelZ));
+  color=color*froxel.a+froxel.rgb;
   vec4 temporalReflection=vec4(0.0);
   vec3 currentViewPosition=vec3(0.0);
   vec3 currentViewNormal=vec3(0.0,0.0,1.0);
@@ -666,7 +677,7 @@ void main() {
     float behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
     float pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
     vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
-    vec3 refracted=sampleColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
+    vec3 refracted=sampleFoggedColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
     float fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
     color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
   }
@@ -674,14 +685,14 @@ void main() {
   vec3 bloom=vec3(0.0);
   vec2 bloomOffsets[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(1,1),vec2(-1,1),vec2(1,-1),vec2(-1,-1));
   for(int i=0;i<8;i++) {
-    vec3 sampleValue=sampleColor(vUv+bloomOffsets[i]*texel*uLensParams.z);
+    vec3 sampleValue=sampleFoggedColor(vUv+bloomOffsets[i]*texel*uLensParams.z);
     float luminance=dot(sampleValue,vec3(0.2126,0.7152,0.0722));
     bloom+=sampleValue*smoothstep(uPostParams.w,uPostParams.w+0.25,luminance);
   }
   bloom*=uPostParams.y/8.0;
   float focusDelta=abs(centerDepth-uFocusDistance);
   float blurAmount=clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
-  vec3 blurred=sampleColor(vUv+texel*vec2(2.0,0.0))+sampleColor(vUv-texel*vec2(2.0,0.0))+sampleColor(vUv+texel*vec2(0.0,2.0))+sampleColor(vUv-texel*vec2(0.0,2.0));
+  vec3 blurred=sampleFoggedColor(vUv+texel*vec2(2.0,0.0))+sampleFoggedColor(vUv-texel*vec2(2.0,0.0))+sampleFoggedColor(vUv+texel*vec2(0.0,2.0))+sampleFoggedColor(vUv-texel*vec2(0.0,2.0));
   color=mix(color,blurred*0.25,blurAmount);
   color=aces((color*ao+bloom)*max(uExposure,0.0001));
   outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
