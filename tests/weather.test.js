@@ -77,3 +77,35 @@ test("rain streaks are rendered in one transparent instanced batch and cast no s
   assert.equal(result.shadowBatches.length, 0);
   assert.equal(result.colorBatches[0].instanceData.length, 128 * 32);
 });
+
+test("rain impacts are emitted at the sampled moving water surface, not a camera-relative floor",()=>{
+  const rain=new RainSystem(createRainStreakGeometry(),{count:1,seed:0xabc123,rainIntensity:1});
+  rain.offsets[0]=0;
+  rain.offsets[1]=1;
+  rain.offsets[2]=0;
+  rain.offsets[3]=10;
+  rain.update(0,[0,0,0],()=>0);
+  rain.update(0.1,[0,0,0],()=>0);
+  const impacts=rain.consumeImpactEvents();
+  assert.equal(impacts.length,1);
+  assert.equal(impacts[0].surface,"water");
+  assert.ok(Math.abs(impacts[0].x)<1e-6&&Math.abs(impacts[0].z)<1e-6);
+  assert.ok(rain.offsets[1]>RAIN_BOTTOM);
+});
+
+test("rain waits for a distant water plane and ignores non-water regions",()=>{
+  const rain=new RainSystem(createRainStreakGeometry(),{count:1,seed:0xabc124,rainIntensity:1});
+  rain.offsets[0]=0;rain.offsets[1]=0;rain.offsets[2]=0;rain.offsets[3]=15;
+  rain.update(0,[0,10,0],()=>0);
+  rain.update(0.1,[0,10,0],()=>0);
+  assert.equal(rain.consumeImpactEvents().length,0);
+  rain.offsets[1]=-5.1;
+  rain.update(0.1,[100,10,100],()=>null);
+  assert.equal(rain.consumeImpactEvents().length,0);
+});
+
+test("rain surface sampler rejects invalid contracts",()=>{
+  const rain=new RainSystem(createRainStreakGeometry(),{count:1});
+  assert.throws(()=>rain.update(0,[0,0,0],{}),/function or null/);
+  assert.throws(()=>rain.update(0,[0,0,0],()=>NaN),/finite height or null/);
+});
