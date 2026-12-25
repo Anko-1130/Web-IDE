@@ -1003,6 +1003,7 @@ export class WebGL2Backend {
       half=new Uint16Array(expected);
       for(let index=0;index<expected;index++){
         if(!Number.isFinite(volume[index])) throw new TypeError("Radiance cache volume must contain only finite values.");
+        if(Math.abs(volume[index])>65504) throw new RangeError("Radiance cache volume exceeds the RGBA16F transport range.");
         half[index]=floatToHalf(volume[index]);
       }
     }
