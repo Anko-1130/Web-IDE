@@ -2020,7 +2020,7 @@ export class WebGPUBackend {
     }
     if(!resource){
       const uniformBuffer=this.device.createBuffer({size:752,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      const captureUniformBuffer=this.device.createBuffer({size:720,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const captureUniformBuffer=this.device.createBuffer({size:752,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
