@@ -118,3 +118,11 @@ test("radiance irradiance export refuses to silently omit out-of-volume cells",(
   assert.throws(()=>cache.exportIrradianceVolume({origin:[0,0,0],width:32,height:32,depth:32}),/outside the exported volume/);
 });
 
+
+test("radiance visibility queries are cached across all bounce orders in one update",()=>{
+  const cache=opposingPair(0);
+  let visibilityQueries=0;
+  cache.update({bounceCount:4,visibilityTest:()=>{visibilityQueries++;return 1;}});
+  assert.equal(visibilityQueries,2,"each directed receiver/emitter link is queried once, not once per bounce");
+});
+
