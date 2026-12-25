@@ -439,7 +439,8 @@ struct PostUniforms {
   projection: mat4x4<f32>,
   params: vec4<f32>,
   lens: vec4<f32>,
-  depth: vec4<f32>
+  depth: vec4<f32>,
+  hizScale: vec4<f32>
 };
 @group(0) @binding(0) var sceneTexture: texture_2d<f32>;
 @group(0) @binding(1) var depthTexture: texture_depth_2d;
@@ -500,7 +501,8 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     let ndc=clip.xy/clip.w;
     let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
     if(any(uv<=vec2<f32>(0.002))||any(uv>=vec2<f32>(0.998))){break;}
-    let mipDimensions=textureDimensions(hiZTexture,u32(mip));
+    let paddedMipDimensions=vec2<f32>(textureDimensions(hiZTexture,u32(mip)));
+    let mipDimensions=vec2<u32>(max(vec2<f32>(1.0),floor(paddedMipDimensions*settings.hizScale.xy)));
     let coord=clamp(vec2<i32>(uv*vec2<f32>(mipDimensions)),vec2<i32>(0),vec2<i32>(mipDimensions)-vec2<i32>(1));
     let sceneDepthRaw=textureLoad(hiZTexture,coord,u32(mip)).r;
     let rayDepth=-rayPosition.z;
@@ -663,7 +665,7 @@ export class WebGPUBackend {
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
-    this.postUniformScratch = new Float32Array(44);
+    this.postUniformScratch = new Float32Array(48);
     this.localLightOverflowReported = false;
   }
 
@@ -1038,7 +1040,7 @@ export class WebGPUBackend {
     });
     this.hiZView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:this.hiZMipLevelCount});
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
-    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:176,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.postBindGroup=this.device.createBindGroup({
       layout:this.postBindGroupLayout,
       entries:[
@@ -1059,7 +1061,7 @@ export class WebGPUBackend {
       {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:176}},
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:192}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
@@ -1395,6 +1397,9 @@ export class WebGPUBackend {
     postValues[40]=this.postSettings.focusRange;
     postValues[41]=this.postSettings.exposure??1.0;
     postValues[42]=postValues[43]=0;
+    postValues[44]=this.canvas.width/this.hiZWidth;
+    postValues[45]=this.canvas.height/this.hiZHeight;
+    postValues[46]=postValues[47]=0;
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const finalPass=encoder.beginRenderPass({
       colorAttachments:[{
