@@ -1043,6 +1043,9 @@ export class WebGPUBackend {
     if(this.sceneNormalTexture) this.retireTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.retireTexture(this.sceneReflectionTexture);
     if(this.sceneOpticsTexture) this.retireTexture(this.sceneOpticsTexture);
+    for(const texture of this.historyColorTextures||[]) this.retireTexture(texture);
+    for(const texture of this.historyDepthTextures||[]) this.retireTexture(texture);
+    this.historyValid=false;
     if(this.depthTexture) this.retireTexture(this.depthTexture);
     if(this.hiZTexture) this.retireTexture(this.hiZTexture);
     this.sceneColorTexture=this.device.createTexture({
@@ -1081,7 +1084,21 @@ export class WebGPUBackend {
     this.hiZView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:this.hiZMipLevelCount});
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
     if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:320,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    this.postBindGroup=this.device.createBindGroup({
+    this.historyColorTextures=Array.from({length:2},()=>this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height,depthOrArrayLayers:1},
+      format:"rgba16float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    }));
+    this.historyDepthTextures=Array.from({length:2},()=>this.device.createTexture({
+      size:{width:this.canvas.width,height:this.canvas.height,depthOrArrayLayers:1},
+      format:"r32float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
+    }));
+    this.historyColorViews=this.historyColorTextures.map(texture=>texture.createView());
+    this.historyDepthViews=this.historyDepthTextures.map(texture=>texture.createView());
+    this.historyReadIndex=0;
+    this.historyValid=false;
+    this.previousViewProjection=new Float32Array(16);
+    this.inverseViewScratch=new Float32Array(16);
+    this.postBindGroups=Array.from({length:2},(_,readIndex)=>this.device.createBindGroup({
       layout:this.postBindGroupLayout,
       entries:[
         {binding:0,resource:this.sceneColorView},
@@ -1091,9 +1108,11 @@ export class WebGPUBackend {
         {binding:4,resource:this.sceneNormalView},
         {binding:5,resource:this.sceneReflectionView},
         {binding:6,resource:this.sceneOpticsView},
-        {binding:7,resource:this.hiZView}
+        {binding:7,resource:this.hiZView},
+        {binding:8,resource:this.historyColorViews[readIndex]},
+        {binding:9,resource:this.historyDepthViews[readIndex]}
       ]
-    });
+    }));
   }
 
   async createPostPipeline() {
@@ -1440,22 +1459,32 @@ export class WebGPUBackend {
     postValues[39]=this.postSettings.focusDistance;
     postValues[40]=this.postSettings.focusRange;
     postValues[41]=this.postSettings.exposure??1.0;
-    postValues[42]=postValues[43]=0;
+    if(!mat4Invert(this.inverseViewScratch,viewMatrix)) throw new Error("Temporal SSR requires an invertible current view matrix.");
+    const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
+    postValues[42]=this.historyValid?1:0;
+    postValues[43]=0;
     postValues[44]=this.canvas.width/this.hiZWidth;
     postValues[45]=this.canvas.height/this.hiZHeight;
     postValues[46]=postValues[47]=0;
+    postValues.set(this.inverseViewScratch,48);
+    postValues.set(previousViewProjection,64);
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
+    const writeIndex=1-this.historyReadIndex;
     const finalPass=encoder.beginRenderPass({
-      colorAttachments:[{
-        view:this.context.getCurrentTexture().createView(),
-        clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"
-      }]
+      colorAttachments:[
+        {view:this.context.getCurrentTexture().createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
+        {view:this.historyColorViews[writeIndex],clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
+        {view:this.historyDepthViews[writeIndex],clearValue:{r:1,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"}
+      ]
     });
     finalPass.setPipeline(this.postPipeline);
-    finalPass.setBindGroup(0,this.postBindGroup);
+    finalPass.setBindGroup(0,this.postBindGroups[this.historyReadIndex]);
     finalPass.draw(3);
     finalPass.end();
     this.device.queue.submit([encoder.finish()]);
+    this.historyReadIndex=writeIndex;
+    this.historyValid=true;
+    this.previousViewProjection.set(viewProjection);
     for(const [key,resource] of this.batchResources) {
       if(!this.usedBatchResources.has(key)) {
         this.retireResource(resource.uniformBuffer);
@@ -1481,7 +1510,7 @@ export class WebGPUBackend {
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
-      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,this.shadowTexture,
+      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
       this.waterFieldTexture,this.waterFoamTexture,this.postUniformBuffer
