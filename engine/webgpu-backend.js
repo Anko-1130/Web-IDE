@@ -614,7 +614,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     }
   }
   var color=direct+localDirect+areaDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
-  color=integrateVolumetricFog(color,input.worldPosition,input.viewDepth);
+  // Froxel fog is composed in the depth-aware post pass.
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
   let reflectionNormal=normalize((uniforms.viewMatrix*vec4<f32>(n,0.0)).xyz);
@@ -864,6 +864,8 @@ struct PostUniforms {
 @group(0) @binding(7) var hiZTexture: texture_2d<f32>;
 @group(0) @binding(8) var historyTexture: texture_2d<f32>;
 @group(0) @binding(9) var historyDepthTexture: texture_2d<f32>;
+@group(0) @binding(10) var froxelVolume:texture_3d<f32>;
+@group(0) @binding(11) var froxelSampler:sampler;
 struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
 @vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
   var out:FullscreenOutput;
@@ -898,6 +900,15 @@ fn depthAt(uv:vec2<f32>,dimensions:vec2<u32>)->f32{
 }
 fn colorAt(uv:vec2<f32>)->vec3<f32>{
   return textureSample(sceneTexture,postSampler,clamp(uv,vec2<f32>(0.001),vec2<f32>(0.999))).rgb;
+}
+fn sampleFoggedScene(uv:vec2<f32>)->vec3<f32>{
+  let dimensions=textureDimensions(sceneTexture);
+  let safeUv=clamp(uv,vec2<f32>(0.001),vec2<f32>(0.999));
+  let rawDepth=depthAt(safeUv,dimensions);
+  let viewDepth=linearDepth(rawDepth);
+  let fogZ=clamp(log(max(viewDepth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  let volume=textureSampleLevel(froxelVolume,froxelSampler,vec3<f32>(safeUv,fogZ),0.0);
+  return colorAt(safeUv)*volume.a+volume.rgb;
 }
 fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f32,dimensions:vec2<u32>)->vec4<f32>{
   if(direction.z>=-0.015||roughness>=0.88){return vec4<f32>(0.0);}
@@ -977,6 +988,9 @@ struct PostOutput {
   let normalData=textureLoad(normalTexture,vec2<i32>(input.position.xy),0);
   let roughness=normalData.z;
   let metallic=normalData.w;
+  let fogZ=clamp(log(max(centerDepth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  let froxel=textureSampleLevel(froxelVolume,froxelSampler,vec3<f32>(input.uv,fogZ),0.0);
+  color=color*froxel.a+froxel.rgb;
   var temporalReflection=vec4<f32>(0.0);
   var currentViewPosition=vec3<f32>(0.0);
   var currentViewNormal=vec3<f32>(0.0,0.0,1.0);
@@ -1035,7 +1049,7 @@ struct PostOutput {
     let behindDepth=linearDepth(depthAt(refractUv,dimensions));
     let pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
     let transmittance=exp(-max(optics.rgb,vec3<f32>(0.0))*pathLength);
-    let refracted=colorAt(refractUv)*transmittance+color*(vec3<f32>(1.0)-transmittance);
+    let refracted=sampleFoggedScene(refractUv)*transmittance+color*(vec3<f32>(1.0)-transmittance);
     let fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
     color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
   }
@@ -1142,6 +1156,7 @@ export class WebGPUBackend {
     await this.createPostPipeline();
     this.createPostTargets();
     this.createHiZPipelines();
+    await this.createFroxelPipeline();
     return this;
   }
 
@@ -1642,6 +1657,7 @@ export class WebGPUBackend {
     }));
     this.historyColorViews=this.historyColorTextures.map(texture=>texture.createView());
     this.historyDepthViews=this.historyDepthTextures.map(texture=>texture.createView());
+    this.createFroxelTargets();
     this.historyReadIndex=0;
     this.historyValid=false;
     this.previousViewProjection=new Float32Array(16);
@@ -1658,7 +1674,9 @@ export class WebGPUBackend {
         {binding:6,resource:this.sceneOpticsView},
         {binding:7,resource:this.hiZView},
         {binding:8,resource:this.historyColorViews[readIndex]},
-        {binding:9,resource:this.historyDepthViews[readIndex]}
+        {binding:9,resource:this.historyDepthViews[readIndex]},
+        {binding:10,resource:this.froxelViews[1-readIndex]},
+        {binding:11,resource:this.froxelSampler}
       ]
     }));
     for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
@@ -1675,7 +1693,9 @@ export class WebGPUBackend {
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
-      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
+      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:10,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"3d"}},
+      {binding:11,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -2075,6 +2095,7 @@ export class WebGPUBackend {
       this.drawCalls++;
     }
     scenePass.end();
+    this.encodeFroxels(sceneEncoder,scene,projection,inverseProjection,viewProjection,viewMatrix,cameraPosition,cascades);
     this.encodeHiZPyramid(sceneEncoder);
 
     const postValues=this.postUniformScratch;
@@ -2142,7 +2163,7 @@ export class WebGPUBackend {
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
     resources.push(
-      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),this.shadowTexture,
+      this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),...(this.froxelTextures||[]),this.froxelUniformBuffer,this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
       this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer,
