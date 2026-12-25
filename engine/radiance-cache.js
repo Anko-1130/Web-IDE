@@ -243,6 +243,13 @@ export class WorldRadianceCache {
     if(voxels>128*128*128) throw new RangeError("Radiance irradiance volume exceeds the fixed voxel budget.");
     const data=new Float32Array(voxels*4);
     const base=cellOf(start,this.cellSize);
+    for(const cell of this.cells.values()){
+      const [x,y,z]=cell.coordinate;
+      if(x<base[0]||y<base[1]||z<base[2]||
+         x>=base[0]+width||y>=base[1]+height||z>=base[2]+depth){
+        throw new RangeError("Radiance cache contains cells outside the exported volume; enlarge or reposition the volume instead of dropping energy.");
+      }
+    }
     for(let z=0;z<depth;z++) for(let y=0;y<height;y++) for(let x=0;x<width;x++){
       const key=keyOf(base[0]+x,base[1]+y,base[2]+z);
       const cell=this.cells.get(key);
