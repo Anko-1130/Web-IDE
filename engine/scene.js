@@ -9,6 +9,7 @@ export function createDefaultScene() {
     environmentBottom: [0.16, 0.20, 0.19],
     fogColor: [0.25, 0.34, 0.37],
     fogDensity: 0.006,
+    fogScatteringAlbedo: 0.72,
     environmentIntensity: 0.62,
     areaLights: [],
     reflectionProbes: [],
