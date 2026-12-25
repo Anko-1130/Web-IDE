@@ -465,7 +465,11 @@ export class EngineRenderer {
       ? Math.min(0.1, Math.max(0, (now - this.lastFrameTimestamp) * 0.001))
       : 0;
     this.lastFrameTimestamp = now;
-    const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition);
+    const waterHalfExtent=this.waterSurface.worldSize*0.5;
+    const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition, (worldX,worldZ)=>{
+      if(Math.abs(worldX)>waterHalfExtent||Math.abs(worldZ)>waterHalfExtent) return null;
+      return -0.035+this.waterSurface.getHeightAt(worldX,worldZ);
+    });
     const rainImpacts=this.rainSystem.consumeImpactEvents();
     this.waterSurface.update(deltaSeconds, {
       rainIntensity:this.rainSystem.rainIntensity,
