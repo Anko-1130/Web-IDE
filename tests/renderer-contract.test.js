@@ -330,5 +330,7 @@ test("both backends build a padded min-depth Hi-Z pyramid and consume it in SSR"
   assert.match(webgl,/texelFetch\(uHiZTexture,coordinate,mip\)/);
   assert.match(webgl,/textureLod\(uSourceTexture/);
   assert.match(webgl,/hiZWidth=2\*\*Math\.ceil\(Math\.log2\(this\.canvas\.width\)\)/);
+  assert.match(webgl,/const width=Math\.max\(1,this\.hiZWidth>>level\)/);
+  assert.match(webgl,/const height=Math\.max\(1,this\.hiZHeight>>level\)/);
   assert.match(webgl,/gl\.R32F/);
 });
