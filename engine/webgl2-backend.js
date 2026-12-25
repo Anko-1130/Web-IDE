@@ -278,7 +278,6 @@ const FRAGMENT_SHADER = [
   "  outNormalData=vec4(encodeOctahedral(reflectionNormal),roughness,baseColor.a<0.999?-1.0:metallic);",
 "  outReflection=vec4(specularEnvironment,1.0);",
 "  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
-"  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
 "}"
 ].join("\n");
 
