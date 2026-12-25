@@ -43,7 +43,7 @@ export class EngineRenderer {
       geometry:this.waterDropletGeometry,
       position:[0,-1000,0],
       scale:[0,0,0],
-      color:[0.72,0.86,0.95],
+      color:[0.96,0.985,1.0],
       metalness:0,
       roughness:0.045,
       opacity:1,
@@ -472,7 +472,7 @@ export class EngineRenderer {
       object.position[1]=drop.position[1];
       object.position[2]=drop.position[2];
       object.scale[0]=drop.radius*1.7;
-      object.scale[1]=drop.radius*1.25;
+      object.scale[1]=drop.radius*1.7;
       object.scale[2]=drop.radius*1.7;
       object.rotationY=(drop.id%31)*0.201;
     }
