@@ -50,6 +50,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(9) var waterFoamField: texture_2d<f32>;
 @group(0) @binding(10) var planarReflectionTexture: texture_2d<f32>;
 @group(0) @binding(11) var planarReflectionSampler: sampler;
+@group(0) @binding(12) var reflectionProbeArray: texture_2d_array<f32>;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -58,6 +59,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(3) @binding(1) var ltcMatrixTexture: texture_2d<f32>;
 @group(3) @binding(2) var ltcAmplitudeTexture: texture_2d<f32>;
 @group(3) @binding(3) var ltcSampler: sampler;
+@group(3) @binding(4) var<storage,read> reflectionProbeData: array<vec4<f32>>;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -425,6 +427,51 @@ fn boxProjectReflectionDirection(
   return vec4<f32>(corrected,fade*uniforms.reflectionProbePosition.w);
 }
 
+fn boxProjectForProbe(worldPosition:vec3<f32>,reflectionDirection:vec3<f32>,probePosition:vec3<f32>,boundsMin:vec3<f32>,boundsMax:vec3<f32>,fadeDistance:f32)->vec4<f32>{
+  if(any(worldPosition<boundsMin)||any(worldPosition>boundsMax)){return vec4<f32>(reflectionDirection,0.0);}
+  let direction=normalize(reflectionDirection);
+  let safeDirection=select(vec3<f32>(0.000001),direction,abs(direction)>vec3<f32>(0.000001));
+  let tMin=(boundsMin-worldPosition)/safeDirection;
+  let tMax=(boundsMax-worldPosition)/safeDirection;
+  let exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));
+  if(exitDistance<=0.0||exitDistance>1e20){return vec4<f32>(reflectionDirection,0.0);}
+  let hit=worldPosition+direction*exitDistance;
+  let corrected=normalize(hit-probePosition);
+  let edgeDistance=min(min(min(worldPosition.x-boundsMin.x,boundsMax.x-worldPosition.x),min(worldPosition.y-boundsMin.y,boundsMax.y-worldPosition.y)),min(worldPosition.z-boundsMin.z,boundsMax.z-worldPosition.z));
+  return vec4<f32>(corrected,smoothstep(0.0,max(fadeDistance,0.0001),edgeDistance));
+}
+fn directionToCubeUv(direction:vec3<f32>)->vec3<f32>{
+  let absolute=abs(direction);
+  var uv=vec2<f32>(0.0); var face=0.0;
+  if(absolute.x>=absolute.y&&absolute.x>=absolute.z){
+    if(direction.x>=0.0){uv=vec2<f32>(-direction.z,-direction.y)/absolute.x;face=0.0;}else{uv=vec2<f32>(direction.z,-direction.y)/absolute.x;face=1.0;}
+  }else if(absolute.y>=absolute.x&&absolute.y>=absolute.z){
+    if(direction.y>=0.0){uv=vec2<f32>(direction.x,direction.z)/absolute.y;face=2.0;}else{uv=vec2<f32>(direction.x,-direction.z)/absolute.y;face=3.0;}
+  }else{
+    if(direction.z>=0.0){uv=vec2<f32>(direction.x,-direction.y)/absolute.z;face=4.0;}else{uv=vec2<f32>(-direction.x,-direction.y)/absolute.z;face=5.0;}
+  }
+  return vec3<f32>(uv*0.5+vec2<f32>(0.5),face);
+}
+fn evaluateReflectionProbes(worldPosition:vec3<f32>,reflectionDirection:vec3<f32>,roughness:f32)->vec4<f32>{
+  let count=u32(max(reflectionProbeData[0].x,0.0));
+  var weightedRadiance=vec3<f32>(0.0); var totalWeight=0.0;
+  for(var probeIndex=0u;probeIndex<count;probeIndex=probeIndex+1u){
+    let base=1u+probeIndex*3u;
+    let positionIntensity=reflectionProbeData[base];
+    let boundsMinFade=reflectionProbeData[base+1u];
+    let boundsMax=reflectionProbeData[base+2u].xyz;
+    let projected=boxProjectForProbe(worldPosition,reflectionDirection,positionIntensity.xyz,boundsMinFade.xyz,boundsMax,boundsMinFade.w);
+    if(projected.w<=0.0){continue;}
+    let cube=directionToCubeUv(projected.xyz);
+    let layer=i32(probeIndex*6u+u32(cube.z));
+    let radiance=textureSampleLevel(reflectionProbeArray,environmentSampler,cube.xy,layer,roughness*uniforms.environmentParams.w).rgb;
+    weightedRadiance+=radiance*projected.w*positionIntensity.w;
+    totalWeight+=projected.w;
+  }
+  if(totalWeight<=0.00001){return vec4<f32>(0.0);}
+  return vec4<f32>(weightedRadiance/totalWeight,clamp(totalWeight,0.0,1.0));
+}
+
 fn waterFieldAt(coordinate:vec2<i32>)->f32 {
   let dimensions=vec2<i32>(textureDimensions(waterHeightField));
   let wrapped=(coordinate%dimensions+dimensions)%dimensions;
@@ -546,6 +593,10 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
     let localProbeWeight=clamp(boxProjection.w*uniforms.surfaceParams.w,0.0,1.0);
     specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uniforms.environmentParams.y,localProbeWeight);
+  }
+  let multiProbe=evaluateReflectionProbes(input.worldPosition,reflected,roughness);
+  if(multiProbe.a>0.0){
+    specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uniforms.environmentParams.y,multiProbe.a);
   }
   if(uniforms.planarParams.x<0.5&&uniforms.planarParams.y>0.0){
     let planarClip=uniforms.planarViewProjection*vec4<f32>(input.worldPosition,1.0);
