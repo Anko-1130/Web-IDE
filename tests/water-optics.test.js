@@ -56,3 +56,13 @@ test("droplet capacity and invalid physical parameters fail explicitly",()=>{
   system.clear();
   assert.equal(system.getActiveDroplets().length,0);
 });
+
+test("droplet merging never clips volume beyond the supported radius",()=>{
+  const system=new WaterDropletSystem({capacity:4,mergeDistance:0.5,evaporationRate:0,detachSpeed:100});
+  system.spawn({position:[0,0,0],radius:0.12});
+  system.spawn({position:[0.01,0,0],radius:0.12});
+  system.update(0);
+  assert.equal(system.getActiveDroplets().length,2);
+  assert.ok(system.getActiveDroplets().every(drop=>drop.radius===0.12));
+});
+
