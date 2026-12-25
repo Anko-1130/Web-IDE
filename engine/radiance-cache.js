@@ -201,6 +201,7 @@ export class WorldRadianceCache {
     const surfaceNormal=normalize(vec3(normal,"irradiance query normal"));
     const coordinate=cellOf(world,this.cellSize);
     let result=[0,0,0];
+    const receiver={position:world,normal:surfaceNormal};
     for(let z=-this.neighborRadius;z<=this.neighborRadius;z++){
       for(let y=-this.neighborRadius;y<=this.neighborRadius;y++){
         for(let x=-this.neighborRadius;x<=this.neighborRadius;x++){
@@ -212,7 +213,7 @@ export class WorldRadianceCache {
           const direction=delta.map(value=>value/Math.sqrt(distanceSquared));
           const receiverCosine=Math.max(0,dot(surfaceNormal,direction));
           const emitterCosine=Math.max(0,dot(emitter.normal,direction.map(value=>-value)));
-          const visibility=visibilityTest(world,emitter.position,null,emitter);
+          const visibility=visibilityTest(world,emitter.position,receiver,emitter);
           if(!finite(visibility)||visibility<0||visibility>1) throw new RangeError("sampleIrradiance visibilityTest must return a value in [0, 1].");
           const transfer=visibility*receiverCosine*emitterCosine*this.cellSize*this.cellSize/(PI*distanceSquared);
           for(let channel=0;channel<3;channel++) result[channel]+=emitter.outgoing[channel]*transfer;
