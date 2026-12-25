@@ -83,6 +83,9 @@ const FRAGMENT_SHADER = [
 "uniform sampler2D uWaterHeightField;",
 "uniform sampler2D uWaterFoamField;",
 "uniform vec4 uWaterOptics;",
+"uniform vec4 uReflectionProbePosition;",
+"uniform vec4 uReflectionProbeBoundsMin;",
+"uniform vec4 uReflectionProbeBoundsMax;",
 "layout(location=0) out vec4 outColor;",
 "layout(location=1) out vec4 outNormalData;",
 "layout(location=2) out vec4 outReflection;",
@@ -94,6 +97,21 @@ const FRAGMENT_SHADER = [
 "vec3 fresnelSchlickRoughness(float cosine, vec3 f0, float roughness) { vec3 grazing=max(vec3(1.0-roughness),f0); return f0+(grazing-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0); }",
 "float distributionGGX(vec3 n, vec3 h, float roughness) { float a=roughness*roughness; float a2=a*a; float ndh=max(dot(n,h),0.0); float d=ndh*ndh*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }",
 "float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { float ndv=max(dot(n,v),0.0),ndl=max(dot(n,l),0.0); float alpha=roughness*roughness,alphaSquared=alpha*alpha; float viewTerm=sqrt(ndl*ndl*(1.0-alphaSquared)+alphaSquared); float lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared); return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001); }",
+"vec4 boxProjectReflectionDirection(vec3 worldPosition,vec3 reflectionDirection) {",
+"  if(uReflectionProbePosition.w<=0.0) return vec4(reflectionDirection,0.0);",
+"  vec3 boxMin=uReflectionProbeBoundsMin.xyz,boxMax=uReflectionProbeBoundsMax.xyz;",
+"  if(any(lessThan(worldPosition,boxMin))||any(greaterThan(worldPosition,boxMax))) return vec4(reflectionDirection,0.0);",
+"  vec3 direction=normalize(reflectionDirection);",
+"  vec3 safeDirection=vec3(abs(direction.x)>0.000001?direction.x:0.000001,abs(direction.y)>0.000001?direction.y:0.000001,abs(direction.z)>0.000001?direction.z:0.000001);",
+"  vec3 tMin=(boxMin-worldPosition)/safeDirection,tMax=(boxMax-worldPosition)/safeDirection;",
+"  float exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));",
+"  if(exitDistance<=0.0||exitDistance>1e20) return vec4(reflectionDirection,0.0);",
+"  vec3 hit=worldPosition+direction*exitDistance;",
+"  vec3 corrected=normalize(hit-uReflectionProbePosition.xyz);",
+"  float edgeDistance=min(min(min(worldPosition.x-boxMin.x,boxMax.x-worldPosition.x),min(worldPosition.y-boxMin.y,boxMax.y-worldPosition.y)),min(worldPosition.z-boxMin.z,boxMax.z-worldPosition.z));",
+"  float fade=smoothstep(0.0,max(uReflectionProbeBoundsMax.w,0.0001),edgeDistance);",
+"  return vec4(corrected,fade*uReflectionProbePosition.w);",
+"}",
 "float waterHeightAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterHeightField,wrapped,0).r; }",
 "float waterFoamAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterFoamField,wrapped,0).r; }",
 "float hash21(vec2 p) { p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }",
@@ -270,6 +288,12 @@ const FRAGMENT_SHADER = [
 "  if (uEnvironmentReady > 0.5) {",
 "    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*diffuseEnvironmentWeight;",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
+"    vec4 boxProjection=boxProjectReflectionDirection(vWorldPosition,reflected);",
+"    if(boxProjection.w>0.0&&uSurface.w>0.0){",
+"      vec3 localProbeRadiance=textureLod(uPrefilterMap,normalize(boxProjection.xyz),roughness*uPrefilterMaxMip).rgb;",
+"      float localProbeWeight=clamp(boxProjection.w*uSurface.w,0.0,1.0);",
+"      specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uEnvironmentParams.y,localProbeWeight);",
+"    }",
 "  }",
 "  vec3 color=direct+localDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
 "  color=integrateVolumetricFog(color,vWorldPosition,vViewDepth);",
@@ -580,7 +604,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -1194,9 +1218,13 @@ export class WebGL2Backend {
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
       const emissive = material.emissiveColor || [0,0,0];
       gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
-      gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, 0);
+      gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
       const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
       gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      const probe=scene.reflectionProbe;
+      gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
       const weather = scene.weather || {};
       gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
       const textureId=material.baseColorMap?.id||material.baseColorMap;
