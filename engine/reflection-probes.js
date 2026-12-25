@@ -65,6 +65,8 @@ export function boxProjectReflectionDirection(worldPosition,reflectionDirection,
 export function validateReflectionProbes(probes) {
   if(!Array.isArray(probes)) throw new TypeError("Reflection probes must be supplied as an array.");
   let expectedMipCount=null,expectedBaseSize=null;
+  const MAX_PROBE_ATLAS_BYTES=256*1024*1024;
+  let totalAtlasBytes=0;
   return probes.map((source,index)=>{
     const probe=validateReflectionProbe(source);
     if(!Array.isArray(source.prefiltered)||source.prefiltered.length<1){
@@ -78,6 +80,13 @@ export function validateReflectionProbes(probes) {
     }
     const completeMipCount=Math.floor(Math.log2(expectedBaseSize))+1;
     if(expectedMipCount!==completeMipCount) throw new RangeError("Reflection probe prefiltered cubemap must contain its complete mip chain.");
+    for(let mip=0;mip<completeMipCount;mip++){
+      const mipSize=Math.max(1,expectedBaseSize>>mip);
+      totalAtlasBytes+=mipSize*mipSize*6*8;
+      if(!Number.isSafeInteger(totalAtlasBytes)||totalAtlasBytes>MAX_PROBE_ATLAS_BYTES){
+        throw new RangeError("Reflection probe atlas exceeds the fixed 256 MiB memory budget.");
+      }
+    }
     for(let mip=0;mip<levels.length;mip++){
       const level=levels[mip];
       const expectedSize=Math.max(1,expectedBaseSize>>mip);
