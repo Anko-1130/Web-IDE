@@ -1,4 +1,4 @@
-import { mat4LookAt } from "./math.js";
+import { mat4LookAt, mat4Invert } from "./math.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
 
 const VERTEX_SHADER = [
@@ -301,6 +301,11 @@ uniform sampler2D uOpticsTexture;
 uniform sampler2D uHiZTexture;
 uniform int uHiZMaxMip;
 uniform vec2 uHiZScale;
+uniform sampler2D uHistoryTexture;
+uniform sampler2D uHistoryDepthTexture;
+uniform mat4 uInverseViewMatrix;
+uniform mat4 uPreviousViewProjectionMatrix;
+uniform int uHistoryValid;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
@@ -308,7 +313,9 @@ uniform float uFocusDistance;
 uniform float uExposure;
 uniform mat4 uInverseProjectionMatrix;
 uniform mat4 uProjectionMatrix;
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 outHistory;
+layout(location=2) out float outHistoryDepth;
 vec3 aces(vec3 x) {
   const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14;
   return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0);
@@ -398,18 +405,40 @@ void main() {
   vec4 normalData=texture(uNormalTexture,vUv);
   float roughness=normalData.z;
   float metallic=normalData.w;
+  vec4 temporalReflection=vec4(0.0);
+  vec3 currentViewPosition=vec3(0.0);
+  vec3 currentViewNormal=vec3(0.0,0.0,1.0);
   if(rawDepth<0.999999&&metallic>=0.0&&roughness<0.88) {
-    vec3 viewPosition=reconstructViewPosition(vUv,rawDepth);
-    vec3 viewNormal=decodeOctahedral(normalData.xy);
-    vec3 incident=normalize(viewPosition);
-    vec4 reflected=traceSSR(vUv,viewPosition+viewNormal*0.035,reflect(incident,viewNormal),roughness);
-    if(reflected.a>0.0) {
+    currentViewPosition=reconstructViewPosition(vUv,rawDepth);
+    currentViewNormal=decodeOctahedral(normalData.xy);
+    temporalReflection=traceSSR(vUv,currentViewPosition+currentViewNormal*0.035,
+      reflect(normalize(currentViewPosition),currentViewNormal),roughness);
+    if(uHistoryValid==1){
+      vec4 worldPosition=uInverseViewMatrix*vec4(currentViewPosition,1.0);
+      vec4 previousClip=uPreviousViewProjectionMatrix*worldPosition;
+      if(previousClip.w>0.0001){
+        vec3 previousNdc=previousClip.xyz/previousClip.w;
+        vec2 previousUv=vec2(previousNdc.x*0.5+0.5,0.5-previousNdc.y*0.5);
+        if(all(greaterThan(previousUv,vec2(0.002)))&&all(lessThan(previousUv,vec2(0.998)))){
+          float previousDepth=texture(uHistoryDepthTexture,previousUv).r;
+          float expectedDepth=previousNdc.z*0.5+0.5;
+          float depthAgreement=1.0-smoothstep(0.0015,0.018,abs(previousDepth-expectedDepth));
+          vec4 history=texture(uHistoryTexture,previousUv);
+          float historyWeight=clamp(history.a*depthAgreement*0.88,0.0,0.88);
+          if(depthAgreement>0.0&&history.a>0.001){
+            temporalReflection=vec4(mix(temporalReflection.rgb,history.rgb,historyWeight),
+              max(temporalReflection.a,historyWeight));
+          }
+        }
+      }
+    }
+    if(temporalReflection.a>0.0){
       vec3 environmentSpecular=texture(uReflectionTexture,vUv).rgb;
-"      vec3 viewDirection=normalize(-viewPosition);",
-"      float dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,viewNormal),0.0),5.0);",
-"      float reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));",
-"      vec3 screenSpecular=reflected.rgb*reflectionFresnel;",
-      color+=(screenSpecular-environmentSpecular)*reflected.a;
+      vec3 viewDirection=normalize(-currentViewPosition);
+      float dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,currentViewNormal),0.0),5.0);
+      float reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));
+      vec3 screenSpecular=temporalReflection.rgb*reflectionFresnel;
+      color+=(screenSpecular-environmentSpecular)*temporalReflection.a;
     }
   }
   float occlusion=0.0;
@@ -446,6 +475,8 @@ void main() {
   color=mix(color,blurred*0.25,blurAmount);
   color=aces((color*ao+bloom)*max(uExposure,0.0001));
   outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
+  outHistory=temporalReflection;
+  outHistoryDepth=rawDepth;
 }`;
 
 
@@ -624,7 +655,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
@@ -632,6 +663,8 @@ export class WebGL2Backend {
     gl.uniform1i(this.postUniforms.uReflectionTexture,3);
     gl.uniform1i(this.postUniforms.uOpticsTexture,4);
     gl.uniform1i(this.postUniforms.uHiZTexture,5);
+    gl.uniform1i(this.postUniforms.uHistoryTexture,6);
+    gl.uniform1i(this.postUniforms.uHistoryDepthTexture,7);
     gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
