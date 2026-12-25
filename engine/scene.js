@@ -11,6 +11,7 @@ export function createDefaultScene() {
     fogDensity: 0.006,
     environmentIntensity: 0.62,
     areaLights: [],
+    reflectionProbes: [],
     lights: [
       { type: "point", position: [-1.35, 2.2, 1.2], color: [0.08, 0.42, 1.0], intensity: 24, radius: 8 },
       { type: "spot", position: [3.5, 5.2, 3.0], direction: [-0.35, -0.82, -0.45], color: [1.0, 0.17, 0.045], intensity: 42, radius: 12, innerConeCos: 0.91, outerConeCos: 0.68 }
