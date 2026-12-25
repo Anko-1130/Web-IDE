@@ -208,7 +208,6 @@ export class WaterSurfaceSimulation {
       steps,
       impacts: this.totalImpacts,
       activeEnergy: this.energy(),
-      activeFoam: this.foam.reduce((sum,value)=>sum+value,0),
       pendingSplashCount:this.pendingSplashEvents.length,
       windX,
       windZ
