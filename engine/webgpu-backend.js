@@ -1991,7 +1991,7 @@ export class WebGPUBackend {
     resource.captureBindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:752}},
+        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:768}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -2020,8 +2020,8 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:752,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      const captureUniformBuffer=this.device.createBuffer({size:752,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:768,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const captureUniformBuffer=this.device.createBuffer({size:768,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
@@ -2030,7 +2030,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(192),captureUniformScratch:new Float32Array(188)
+        uniformScratch:new Float32Array(192),captureUniformScratch:new Float32Array(192)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
