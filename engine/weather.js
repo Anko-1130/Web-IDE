@@ -33,6 +33,7 @@ export class RainSystem {
     this.offsets = new Float32Array(count * 4); // local x, local y, local z, fall speed
     this.lengths = new Float32Array(count);
     this.objects = new Array(count);
+    this.impactEvents = [];
     this.elapsed = 0;
     this.surfaceWetness = 0;
     const initialWeather = [options.rainIntensity ?? 0.72, options.windX ?? 1.15, options.windZ ?? 0.35];
@@ -108,6 +109,7 @@ export class RainSystem {
     // Bound a single integration step after tab suspension; particle wrapping
     // remains deterministic and no enormous catch-up step can explode positions.
     const dt = Math.min(deltaSeconds, 0.1);
+    this.impactEvents.length = 0;
     this.elapsed += dt;
     const intensity = this.rainIntensity;
     const lower = RAIN_BOTTOM;
@@ -122,6 +124,12 @@ export class RainSystem {
       let y = this.offsets[offset + 1] - this.offsets[offset + 3] * fallSpeedScale * dt;
       let z = this.offsets[offset + 2] + windZ * dt;
       if (y < lower) {
+        this.impactEvents.push({
+          x:cameraPosition[0]+x,
+          z:cameraPosition[2]+z,
+          impulse:-(0.58+this.random()*0.3),
+          radius:0.18+this.random()*0.14
+        });
         y += span;
         x = (this.random() * 2 - 1) * RAIN_FIELD_RADIUS;
         z = (this.random() * 2 - 1) * RAIN_FIELD_RADIUS;
@@ -147,6 +155,12 @@ export class RainSystem {
     const drying = 0.006 + this.surfaceWetness * 0.012;
     this.surfaceWetness = Math.max(0, Math.min(1, this.surfaceWetness + (wetGain - drying) * dt));
     return this.surfaceWetness;
+  }
+
+  consumeImpactEvents() {
+    const events=this.impactEvents.slice();
+    this.impactEvents.length=0;
+    return events;
   }
 
   getState() {
