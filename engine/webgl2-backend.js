@@ -699,10 +699,11 @@ void main() {
       }
     }
     float pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
-    float thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*4.0,0.12),pathLength);
+    float thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*2.0,0.035),pathLength);
     vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
     vec3 refracted=sampleFoggedColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
-    float fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
+    float waterF0=0.0204;
+    float fresnel=waterF0+(1.0-waterF0)*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
     color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
   }
   float ao=1.0-(occlusion/8.0)*uPostParams.x;
