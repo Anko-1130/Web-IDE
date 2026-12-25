@@ -750,6 +750,53 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,null);
     if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 HDR framebuffer is incomplete: "+status);
     this.createHiZTargets();
+    this.createTemporalTargets();
+  }
+
+  createTemporalTargets() {
+    const gl=this.gl;
+    if(this.historyFramebuffers) for(const framebuffer of this.historyFramebuffers) gl.deleteFramebuffer(framebuffer);
+    if(this.temporalColorTexture) gl.deleteTexture(this.temporalColorTexture);
+    for(const texture of this.historyColorTextures||[]) gl.deleteTexture(texture);
+    for(const texture of this.historyDepthTextures||[]) gl.deleteTexture(texture);
+    this.temporalColorTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.temporalColorTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    this.historyColorTextures=Array.from({length:2},()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+      return texture;
+    });
+    this.historyDepthTextures=Array.from({length:2},()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,this.canvas.width,this.canvas.height,0,gl.RED,gl.FLOAT,null);
+      return texture;
+    });
+    this.historyFramebuffers=Array.from({length:2},(_,index)=>{
+      const framebuffer=gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.temporalColorTexture,0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.historyColorTextures[index],0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.historyDepthTextures[index],0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
+      const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 temporal SSR framebuffer is incomplete: "+status);
+      return framebuffer;
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    this.historyReadIndex=0;
+    this.historyValid=false;
+    this.previousViewProjection=new Float32Array(16);
+    this.inverseViewScratch=new Float32Array(16);
   }
 
   createHiZTargets() {
@@ -1186,7 +1233,12 @@ export class WebGL2Backend {
     gl.depthMask(true);
     gl.bindVertexArray(null);
     this.generateHiZPyramid();
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(!projection||!inverseProjection||!viewMatrix) throw new Error("Temporal SSR requires current camera matrices.");
+    if(!mat4Invert(this.inverseViewScratch,viewMatrix)) throw new Error("Temporal SSR requires an invertible view matrix.");
+    const writeIndex=1-this.historyReadIndex;
+    const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
     gl.viewport(0,0,this.canvas.width,this.canvas.height);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -1204,9 +1256,15 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,this.historyColorTextures[this.historyReadIndex]);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,this.historyDepthTextures[this.historyReadIndex]);
     gl.uniform1i(this.postUniforms.uHiZMaxMip,this.hiZMipLevels-1);
     gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
-    if(!projection||!inverseProjection) throw new Error("SSR requires current camera projection matrices.");
+    gl.uniform1i(this.postUniforms.uHistoryValid,this.historyValid?1:0);
+    gl.uniformMatrix4fv(this.postUniforms.uInverseViewMatrix,false,this.inverseViewScratch);
+    gl.uniformMatrix4fv(this.postUniforms.uPreviousViewProjectionMatrix,false,previousViewProjection);
     gl.uniformMatrix4fv(this.postUniforms.uInverseProjectionMatrix,false,inverseProjection);
     gl.uniformMatrix4fv(this.postUniforms.uProjectionMatrix,false,projection);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
@@ -1221,6 +1279,14 @@ export class WebGL2Backend {
     gl.uniform1f(this.postUniforms.uExposure,this.postSettings.exposure??1.0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
+    gl.blitFramebuffer(0,0,this.canvas.width,this.canvas.height,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    this.historyReadIndex=writeIndex;
+    this.historyValid=true;
+    this.previousViewProjection.set(viewProjection);
     gl.enable(gl.DEPTH_TEST);
     for (const [geometry, resource] of this.resources) {
       if (!this.usedResources.has(geometry)) {
@@ -1249,6 +1315,7 @@ export class WebGL2Backend {
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
     if(this.postFramebuffer) this.gl.deleteFramebuffer(this.postFramebuffer);
+    for(const framebuffer of this.historyFramebuffers||[]) this.gl.deleteFramebuffer(framebuffer);
     if(this.hiZFramebuffer) this.gl.deleteFramebuffer(this.hiZFramebuffer);
     if(this.hiZTexture) this.gl.deleteTexture(this.hiZTexture);
     if(this.hiZProgram) this.gl.deleteProgram(this.hiZProgram);
@@ -1256,6 +1323,9 @@ export class WebGL2Backend {
     if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
     if(this.sceneOpticsTexture) this.gl.deleteTexture(this.sceneOpticsTexture);
+    if(this.temporalColorTexture) this.gl.deleteTexture(this.temporalColorTexture);
+    for(const texture of this.historyColorTextures||[]) this.gl.deleteTexture(texture);
+    for(const texture of this.historyDepthTextures||[]) this.gl.deleteTexture(texture);
     if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
     if(this.postProgram) this.gl.deleteProgram(this.postProgram);
     if(this.postVao) this.gl.deleteVertexArray(this.postVao);
