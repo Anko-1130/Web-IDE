@@ -122,6 +122,11 @@ export class RainSystem {
     const windZ = this.windZ * intensity;
     const fallSpeedScale = 0.72 + intensity * 0.28;
     const previousCamera=this.previousCameraPosition||cameraPosition;
+    const cameraDiscontinuity=Math.hypot(
+      cameraPosition[0]-previousCamera[0],
+      cameraPosition[1]-previousCamera[1],
+      cameraPosition[2]-previousCamera[2]
+    )>8.0;
 
     for (let index = 0; intensity > 0 && index < this.count; index++) {
       const offset = index * 4;
@@ -138,7 +143,7 @@ export class RainSystem {
       if(surfaceY!==null&&(!Number.isFinite(surfaceY))) {
         throw new TypeError("Rain surfaceSampler must return a finite height or null.");
       }
-      const crossedSurface=surfaceY!==null&&previousY>surfaceY&&worldY<=surfaceY;
+      const crossedSurface=!cameraDiscontinuity&&surfaceY!==null&&previousY>surfaceY&&worldY<=surfaceY;
       if(crossedSurface) {
         const t=Math.max(0,Math.min(1,(previousY-surfaceY)/Math.max(previousY-worldY,1e-8)));
         this.impactEvents.push({
