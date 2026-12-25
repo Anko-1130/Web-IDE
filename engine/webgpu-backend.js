@@ -1771,7 +1771,12 @@ export class WebGPUBackend {
       previousForward[2]*currentForward[2]
     )/(previousForwardLength*currentForwardLength);
     // Reject both translational camera cuts and abrupt camera rotations.
-    const historyAccepted=this.historyValid&&this.froxelHistoryValid&&cameraDelta<8.0&&forwardAgreement>0.9063078;
+    let projectionDelta=Infinity;
+    if(this.froxelPreviousProjection){
+      projectionDelta=0;
+      for(let index=0;index<16;index++) projectionDelta=Math.max(projectionDelta,Math.abs(projection[index]-this.froxelPreviousProjection[index]));
+    }
+    const historyAccepted=this.historyValid&&this.froxelHistoryValid&&cameraDelta<8.0&&forwardAgreement>0.9063078&&projectionDelta<0.001;
     const data=this.froxelUniformScratch;
     data.fill(0);
     data.set(inverseProjection,0);
@@ -1822,6 +1827,7 @@ export class WebGPUBackend {
     pass.dispatchWorkgroups(Math.ceil(this.froxelWidth/4),Math.ceil(this.froxelHeight/4),1);
     pass.end();
     this.froxelPreviousViewMatrix=new Float32Array(viewMatrix);
+    this.froxelPreviousProjection=new Float32Array(projection);
     this.froxelPreviousCameraPosition=Array.from(cameraPosition);
     this.froxelHistoryValid=true;
   }
