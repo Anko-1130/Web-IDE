@@ -61,7 +61,7 @@ test("independent reflection probes retain validated cubemap mip data",()=>{
 
 test("reflection probe arrays reject incompatible and malformed cubemap resources",()=>{
   assert.throws(()=>validateReflectionProbes([probe]),/prefiltered cubemap/);
-  assert.throws(()=>validateReflectionProbes([{...probeWithCube,prefiltered:makePrefiltered(4)}]),/mip count|incompatible/);
+  assert.throws(()=>validateReflectionProbes([probeWithCube,{...probeWithCube,prefiltered:makePrefiltered(4)}]),/mip count|incompatible/);
   const malformed=makePrefiltered();
   malformed[0].faces[0]=new Float32Array(4);
   assert.throws(()=>validateReflectionProbes([{...probe,prefiltered:malformed}]),/RGBA Float32Array/);
