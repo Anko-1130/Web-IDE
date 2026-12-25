@@ -437,7 +437,7 @@ const FRAGMENT_SHADER = [
 "    }",
 "  }",
 "  vec4 multiProbe=evaluateReflectionProbes(vWorldPosition,reflected,roughness);",
-"  if(multiProbe.a>0.0) specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uEnvironmentParams.y,multiProbe.a);",
+"  if(multiProbe.a>0.0) specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uEnvironmentParams.y,clamp(multiProbe.a*uSurface.w,0.0,1.0));",
 "  vec4 planarClip=uPlanarViewProjection*vec4(vWorldPosition,1.0);",
 "  if(uPlanarCaptureMode<0.5 && uPlanarReflectionWeight>0.0 && planarClip.w>0.0001){",
 "    vec2 planarUv=vec2(planarClip.x/planarClip.w*0.5+0.5,0.5-planarClip.y/planarClip.w*0.5);",
