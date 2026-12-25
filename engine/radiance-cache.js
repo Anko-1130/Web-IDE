@@ -126,37 +126,44 @@ export class WorldRadianceCache {
       const outgoing=cell.emissive.map((value,index)=>value+cell.albedo[index]*direct[index]);
       previous.set(cell.key,outgoing);
     }
+    // Visibility and geometric form factors are independent of bounce order.
+    // Build them once so a costly scene ray query is not repeated at every bounce.
+    const transport=new Map();
+    for(const receiver of ordered){
+      const links=[];
+      let totalTransfer=0;
+      for(const emitter of this.neighborCells(receiver)){
+        const delta=emitter.position.map((value,index)=>value-receiver.position[index]);
+        const distanceSquared=dot(delta,delta);
+        if(distanceSquared<1e-8) continue;
+        const inverseDistance=1/Math.sqrt(distanceSquared);
+        const direction=delta.map(value=>value*inverseDistance);
+        const receiverCosine=Math.max(0,dot(receiver.normal,direction));
+        const emitterCosine=Math.max(0,dot(emitter.normal,direction.map(value=>-value)));
+        if(receiverCosine<=0||emitterCosine<=0) continue;
+        let visibility=1;
+        if(visibilityTest){
+          visibility=visibilityTest(receiver.position,emitter.position,receiver,emitter);
+          if(!finite(visibility)||visibility<0||visibility>1) throw new RangeError("Radiance cache visibilityTest must return a value in [0, 1].");
+        }
+        const transfer=visibility*receiverCosine*emitterCosine*area/(PI*distanceSquared);
+        if(transfer<=0) continue;
+        links.push({key:emitter.key,transfer});
+        totalTransfer+=transfer;
+      }
+      const conservativeScale=totalTransfer>1?1/totalTransfer:1;
+      transport.set(receiver.key,links.map(link=>({key:link.key,transfer:link.transfer*conservativeScale})));
+    }
     for(let bounce=0;bounce<bounceCount;bounce++){
       const next=new Map();
       for(const receiver of ordered){
         const irradiance=[0,0,0];
-        let totalTransfer=0;
-        const neighbors=this.neighborCells(receiver);
-        for(const emitter of neighbors){
-          const delta=emitter.position.map((value,index)=>value-receiver.position[index]);
-          const distanceSquared=dot(delta,delta);
-          if(distanceSquared<1e-8) continue;
-          const inverseDistance=1/Math.sqrt(distanceSquared);
-          const direction=delta.map(value=>value*inverseDistance);
-          const receiverCosine=Math.max(0,dot(receiver.normal,direction));
-          const emitterCosine=Math.max(0,dot(emitter.normal,direction.map(value=>-value)));
-          if(receiverCosine<=0||emitterCosine<=0) continue;
-          let visibility=1;
-          if(visibilityTest){
-            visibility=visibilityTest(receiver.position,emitter.position,receiver,emitter);
-            if(!finite(visibility)||visibility<0||visibility>1) throw new RangeError("Radiance cache visibilityTest must return a value in [0, 1].");
-          }
-          const transfer=visibility*receiverCosine*emitterCosine*area/(PI*distanceSquared);
-          if(transfer<=0) continue;
-          const outgoing=previous.get(emitter.key);
-          for(let channel=0;channel<3;channel++) irradiance[channel]+=outgoing[channel]*transfer;
-          totalTransfer+=transfer;
+        for(const link of transport.get(receiver.key)||[]){
+          const outgoing=previous.get(link.key);
+          if(!outgoing) continue;
+          for(let channel=0;channel<3;channel++) irradiance[channel]+=outgoing[channel]*link.transfer;
         }
-        // The discrete cache must remain energy-conserving when sparse sample
-        // positions overlap in solid angle. Normalize only the aggregate
-        // coupling when its integrated geometric weight would exceed unity.
-        const conservativeScale=totalTransfer>1?1/totalTransfer:1;
-        const indirect=irradiance.map(value=>value*conservativeScale);
+        const indirect=irradiance;
         const accumulated=cumulativeIndirect.get(receiver.key);
         for(let channel=0;channel<3;channel++) accumulated[channel]+=indirect[channel];
         const nextOutgoing=receiver.emissive.map((value,channel)=>
