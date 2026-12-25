@@ -31,6 +31,10 @@ test("rain produces deterministic spatially distributed surface impacts",()=>{
   assert.deepEqual(a.velocity,b.velocity);
   assert.ok(a.foam.some(value=>value>0));
   assert.ok(a.pendingSplashEvents.length>0);
+  const direct=create();
+  direct.update(1/60,{rainIntensity:0},[{x:1,z:-2,impulse:-0.8,radius:0.3}]);
+  assert.equal(direct.totalImpacts,1);
+  assert.ok(direct.foam.some(value=>value>0));
   const events=a.consumeSplashEvents();
   assert.ok(events.every(event=>Number.isFinite(event.x)&&Number.isFinite(event.z)));
   assert.equal(a.consumeSplashEvents().length,0);
