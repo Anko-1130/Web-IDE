@@ -1,4 +1,7 @@
-import { mat4LookAt } from "./math.js";
+import { mat4LookAt, mat4Invert } from "./math.js";
+import { buildClusteredLightLists } from "./clustered-lighting.js";
+import { getLTCTables,LTC_TABLE_SIZE } from "./ltc-tables.js";
+import { floatToHalf } from "./half-float.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -19,6 +22,7 @@ const VERTEX_SHADER = [
 "layout(location=10) in vec4 aNormal3;",
 "out vec3 vWorldPosition;",
 "out vec3 vWorldNormal;",
+"out vec3 vViewNormal;",
 "out vec2 vUv;",
 "out vec4 vLightPosition0;",
 "out vec4 vLightPosition1;",
@@ -30,6 +34,7 @@ const VERTEX_SHADER = [
 "  vec4 world = model * vec4(aPosition, 1.0);",
 "  vWorldPosition = world.xyz;",
 "  vWorldNormal = normalize((normalMatrix * vec4(aNormal, 0.0)).xyz);",
+"  vViewNormal = normalize(mat3(uViewMatrix) * vWorldNormal);",
 "  vUv = aUv;",
 "  vLightPosition0 = uLightViewProjection[0] * world;",
 "  vLightPosition1 = uLightViewProjection[1] * world;",
@@ -42,8 +47,10 @@ const VERTEX_SHADER = [
 const FRAGMENT_SHADER = [
 "#version 300 es",
 "precision highp float;",
+"precision highp int;",
 "in vec3 vWorldPosition;",
 "in vec3 vWorldNormal;",
+"in vec3 vViewNormal;",
 "in vec2 vUv;",
 "in vec4 vLightPosition0;",
 "in vec4 vLightPosition1;",
@@ -51,6 +58,9 @@ const FRAGMENT_SHADER = [
 "in float vViewDepth;",
 "uniform vec4 uBaseColor;",
 "uniform vec4 uMaterial;",
+"uniform vec4 uEmissive;",
+"uniform vec4 uSurface;",
+"uniform vec4 uWeather;",
 "uniform vec3 uLightDirection;",
 "uniform vec3 uCameraPosition;",
 "uniform sampler2D uShadowMap;",
@@ -66,12 +76,193 @@ const FRAGMENT_SHADER = [
 "uniform float uPrefilterMaxMip;",
 "uniform sampler2D uBaseColorMap;",
 "uniform float uHasBaseColorMap;",
-"out vec4 outColor;",
+"uniform sampler2D uClusterLightData;",
+"uniform highp usampler2D uClusterRangeTexture;",
+"uniform highp usampler2D uClusterIndexTexture;",
+"uniform ivec4 uClusterGrid;",
+"uniform vec3 uClusterDepth;",
+"uniform int uClusterIndexTextureWidth;",
+"uniform sampler2D uWaterHeightField;",
+"uniform sampler2D uWaterFoamField;",
+"uniform vec4 uWaterOptics;",
+"uniform float uWaterDroplet;",
+"uniform sampler3D uRadianceCache;",
+"uniform vec4 uRadianceCacheParams;",
+"uniform vec4 uRadianceCacheOrigin;",
+"uniform vec4 uReflectionProbePosition;",
+"uniform vec4 uReflectionProbeBoundsMin;",
+"uniform vec4 uReflectionProbeBoundsMax;",
+"uniform sampler2D uPlanarReflectionTexture;",
+"uniform mat4 uPlanarViewProjection;",
+"uniform vec4 uCapturePlane;",
+"uniform float uPlanarCaptureMode;",
+"uniform float uPlanarReflectionWeight;",
+"uniform sampler2D uLtcMatrix;",
+"uniform sampler2D uLtcAmplitude;",
+"uniform sampler2D uAreaLightData;",
+"uniform int uAreaLightCount;",
+"uniform sampler2DArray uReflectionProbeArray;",
+"uniform sampler2D uReflectionProbeData;",
+"uniform int uReflectionProbeCount;",
+"uniform float uReflectionProbeMaxMip;",
+"layout(location=0) out vec4 outColor;",
+"layout(location=1) out vec4 outNormalData;",
+"layout(location=2) out vec4 outReflection;",
+"layout(location=3) out vec4 outOptics;",
+"const int WATER_FIELD_SIZE = 256;",
+"const float WATER_WORLD_SIZE = 64.0;",
 "const float PI = 3.14159265359;",
 "vec3 fresnelSchlick(float cosine, vec3 f0) { return f0 + (1.0 - f0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0); }",
+"vec3 fresnelSchlickRoughness(float cosine, vec3 f0, float roughness) { vec3 grazing=max(vec3(1.0-roughness),f0); return f0+(grazing-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0); }",
 "float distributionGGX(vec3 n, vec3 h, float roughness) { float a=roughness*roughness; float a2=a*a; float ndh=max(dot(n,h),0.0); float d=ndh*ndh*(a2-1.0)+1.0; return a2/max(PI*d*d,0.0001); }",
-"float geometrySchlickGGX(float ndv, float roughness) { float r=roughness+1.0; float k=(r*r)/8.0; return ndv/max(ndv*(1.0-k)+k,0.0001); }",
-"float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { return geometrySchlickGGX(max(dot(n,v),0.0),roughness)*geometrySchlickGGX(max(dot(n,l),0.0),roughness); }",
+"float geometrySmith(vec3 n, vec3 v, vec3 l, float roughness) { float ndv=max(dot(n,v),0.0),ndl=max(dot(n,l),0.0); float alpha=roughness*roughness,alphaSquared=alpha*alpha; float viewTerm=sqrt(ndl*ndl*(1.0-alphaSquared)+alphaSquared); float lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared); return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001); }",
+"float integrateLtcEdge(vec3 a,vec3 b) {",
+"  float cosine=clamp(dot(a,b),-1.0,1.0);",
+"  float sineSquared=max(1.0-cosine*cosine,0.0);",
+"  float thetaOverSine=sineSquared>1e-8?acos(cosine)/sqrt(sineSquared):1.0;",
+"  return cross(a,b).z*thetaOverSine;",
+"}",
+"float evaluateLtcPolygon(vec3 normal,vec3 viewDirection,vec3 worldPosition,vec3 points[4],mat3 inverseLtc,bool twoSided) {",
+"  vec3 tangentProjection=viewDirection-normal*dot(normal,viewDirection);",
+"  if(dot(tangentProjection,tangentProjection)<1e-8) {",
+"    vec3 fallback=abs(normal.z)>0.9?vec3(0,1,0):vec3(0,0,1);",
+"    tangentProjection=cross(fallback,normal);",
+"  }",
+"  vec3 t1=normalize(tangentProjection);",
+"  vec3 t2=normalize(cross(normal,t1));",
+"  mat3 transform=inverseLtc*transpose(mat3(t1,t2,normal));",
+"  vec3 transformed[4];",
+"  for(int i=0;i<4;i++) transformed[i]=transform*(points[i]-worldPosition);",
+"  vec3 clipped[8];",
+"  int count=0;",
+"  vec3 previous=transformed[3];",
+"  bool previousInside=previous.z>=0.0;",
+"  for(int i=0;i<4;i++) {",
+"    vec3 current=transformed[i];",
+"    bool currentInside=current.z>=0.0;",
+"    if(currentInside!=previousInside) {",
+"      float denominator=previous.z-current.z;",
+"      if(abs(denominator)>1e-10&&count<8) {",
+"        float t=clamp(previous.z/denominator,0.0,1.0);",
+"        clipped[count++]=mix(previous,current,t);",
+"      }",
+"    }",
+"    if(currentInside&&count<8) clipped[count++]=current;",
+"    previous=current;",
+"    previousInside=currentInside;",
+"  }",
+"  if(count<3) return 0.0;",
+"  vec3 unitVertices[8];",
+"  for(int i=0;i<8;i++) {",
+"    if(i>=count) break;",
+"    float magnitude=length(clipped[i]);",
+"    if(magnitude<1e-7) return 0.0;",
+"    unitVertices[i]=clipped[i]/magnitude;",
+"  }",
+"  float integral=0.0;",
+"  for(int i=0;i<8;i++) {",
+"    if(i>=count) break;",
+"    integral+=integrateLtcEdge(unitVertices[i],unitVertices[(i+1)%count]);",
+"  }",
+"  return twoSided?abs(integral):max(integral,0.0);",
+"}",
+"vec3 evaluateLtcAreaLights(vec3 normal,vec3 viewDirection,vec3 worldPosition,vec3 baseColor,float metallic,float roughness) {",
+"  if(uAreaLightCount<=0) return vec3(0.0);",
+"  float ndv=clamp(dot(normal,viewDirection),0.0,1.0);",
+"  vec2 lutUv=vec2(roughness,sqrt(max(1.0-ndv,0.0)))*(63.0/64.0)+vec2(0.5/64.0);",
+"  vec4 matrixFit=texture(uLtcMatrix,lutUv);",
+"  vec4 amplitudeFit=texture(uLtcAmplitude,lutUv);",
+"  mat3 inverseLtc=mat3(vec3(matrixFit.x,0.0,matrixFit.y),vec3(0.0,1.0,0.0),vec3(matrixFit.z,0.0,matrixFit.w));",
+"  mat3 identity=mat3(1.0);",
+"  vec3 f0=mix(vec3(0.04),baseColor,metallic);",
+"  vec3 diffuseWeight=(vec3(1.0)-f0)*(1.0-metallic);",
+"  vec3 specularMagnitude=f0*amplitudeFit.x+(vec3(1.0)-f0)*amplitudeFit.y;",
+"  vec3 result=vec3(0.0);",
+"  for(int lightIndex=0;lightIndex<uAreaLightCount;lightIndex++) {",
+"    int row=lightIndex*5;",
+"    vec4 centerIntensity=texelFetch(uAreaLightData,ivec2(0,row),0);",
+"    vec3 halfAxisX=texelFetch(uAreaLightData,ivec2(0,row+1),0).xyz;",
+"    vec3 halfAxisY=texelFetch(uAreaLightData,ivec2(0,row+2),0).xyz;",
+"    vec3 radiance=texelFetch(uAreaLightData,ivec2(0,row+3),0).rgb*centerIntensity.w;",
+"    bool twoSided=texelFetch(uAreaLightData,ivec2(0,row+4),0).x>0.5;",
+"    if(centerIntensity.w<=0.0||all(equal(radiance,vec3(0.0)))) continue;",
+"    vec3 corners[4];",
+"    corners[0]=centerIntensity.xyz-halfAxisX-halfAxisY;",
+"    corners[1]=centerIntensity.xyz+halfAxisX-halfAxisY;",
+"    corners[2]=centerIntensity.xyz+halfAxisX+halfAxisY;",
+"    corners[3]=centerIntensity.xyz-halfAxisX+halfAxisY;",
+"    float specularIntegral=evaluateLtcPolygon(normal,viewDirection,worldPosition,corners,inverseLtc,twoSided);",
+"    float diffuseIntegral=evaluateLtcPolygon(normal,viewDirection,worldPosition,corners,identity,twoSided);",
+"    result+=radiance*(specularIntegral*specularMagnitude+diffuseIntegral*baseColor*diffuseWeight/PI);",
+"  }",
+"  return result;",
+"}",
+"vec4 boxProjectReflectionDirection(vec3 worldPosition,vec3 reflectionDirection) {",
+"  if(uReflectionProbePosition.w<=0.0) return vec4(reflectionDirection,0.0);",
+"  vec3 boxMin=uReflectionProbeBoundsMin.xyz,boxMax=uReflectionProbeBoundsMax.xyz;",
+"  if(any(lessThan(worldPosition,boxMin))||any(greaterThan(worldPosition,boxMax))) return vec4(reflectionDirection,0.0);",
+"  vec3 direction=normalize(reflectionDirection);",
+"  vec3 safeDirection=vec3(abs(direction.x)>0.000001?direction.x:0.000001,abs(direction.y)>0.000001?direction.y:0.000001,abs(direction.z)>0.000001?direction.z:0.000001);",
+"  vec3 tMin=(boxMin-worldPosition)/safeDirection,tMax=(boxMax-worldPosition)/safeDirection;",
+"  float exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));",
+"  if(exitDistance<=0.0||exitDistance>1e20) return vec4(reflectionDirection,0.0);",
+"  vec3 hit=worldPosition+direction*exitDistance;",
+"  vec3 corrected=normalize(hit-uReflectionProbePosition.xyz);",
+"  float edgeDistance=min(min(min(worldPosition.x-boxMin.x,boxMax.x-worldPosition.x),min(worldPosition.y-boxMin.y,boxMax.y-worldPosition.y)),min(worldPosition.z-boxMin.z,boxMax.z-worldPosition.z));",
+"  float fade=smoothstep(0.0,max(uReflectionProbeBoundsMax.w,0.0001),edgeDistance);",
+"  return vec4(corrected,fade*uReflectionProbePosition.w);",
+"}",
+"vec4 boxProjectForProbe(vec3 worldPosition,vec3 reflectionDirection,vec3 probePosition,vec3 boundsMin,vec3 boundsMax,float fadeDistance) {",
+"  if(any(lessThan(worldPosition,boundsMin))||any(greaterThan(worldPosition,boundsMax))) return vec4(reflectionDirection,0.0);",
+"  vec3 direction=normalize(reflectionDirection);",
+"  vec3 safeDirection=vec3(abs(direction.x)>1e-6?direction.x:1e-6,abs(direction.y)>1e-6?direction.y:1e-6,abs(direction.z)>1e-6?direction.z:1e-6);",
+"  vec3 tMin=(boundsMin-worldPosition)/safeDirection,tMax=(boundsMax-worldPosition)/safeDirection;",
+"  float exitDistance=min(min(max(tMin.x,tMax.x),max(tMin.y,tMax.y)),max(tMin.z,tMax.z));",
+"  if(exitDistance<=0.0||exitDistance>1e20) return vec4(reflectionDirection,0.0);",
+"  vec3 hit=worldPosition+direction*exitDistance;",
+"  vec3 corrected=normalize(hit-probePosition);",
+"  float edgeDistance=min(min(min(worldPosition.x-boundsMin.x,boundsMax.x-worldPosition.x),min(worldPosition.y-boundsMin.y,boundsMax.y-worldPosition.y)),min(worldPosition.z-boundsMin.z,boundsMax.z-worldPosition.z));",
+"  return vec4(corrected,smoothstep(0.0,max(fadeDistance,0.0001),edgeDistance));",
+"}",
+"vec3 directionToCubeUv(vec3 direction) {",
+"  vec3 absolute=abs(direction);vec2 uv;float face;",
+"  if(absolute.x>=absolute.y&&absolute.x>=absolute.z) {",
+"    if(direction.x>=0.0){uv=vec2(-direction.z,-direction.y)/absolute.x;face=0.0;}",
+"    else{uv=vec2(direction.z,-direction.y)/absolute.x;face=1.0;}",
+"  } else if(absolute.y>=absolute.x&&absolute.y>=absolute.z) {",
+"    if(direction.y>=0.0){uv=vec2(direction.x,direction.z)/absolute.y;face=2.0;}",
+"    else{uv=vec2(direction.x,-direction.z)/absolute.y;face=3.0;}",
+"  } else {",
+"    if(direction.z>=0.0){uv=vec2(direction.x,-direction.y)/absolute.z;face=4.0;}",
+"    else{uv=vec2(-direction.x,-direction.y)/absolute.z;face=5.0;}",
+"  }",
+"  return vec3(uv*0.5+0.5,face);",
+"}",
+"vec4 evaluateReflectionProbes(vec3 worldPosition,vec3 reflectionDirection,float roughness) {",
+"  vec3 weightedRadiance=vec3(0.0);float totalWeight=0.0;",
+"  for(int probeIndex=0;probeIndex<uReflectionProbeCount;probeIndex++) {",
+"    vec4 positionIntensity=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3),0);",
+"    if(positionIntensity.w<=0.0) continue;",
+"    vec4 boundsMinFade=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+1),0);",
+"    vec3 boundsMax=texelFetch(uReflectionProbeData,ivec2(0,probeIndex*3+2),0).xyz;",
+"    vec4 projected=boxProjectForProbe(worldPosition,reflectionDirection,positionIntensity.xyz,boundsMinFade.xyz,boundsMax,boundsMinFade.w);",
+"    if(projected.w<=0.0) continue;",
+"    vec3 cube=directionToCubeUv(projected.xyz);",
+"    float layer=float(probeIndex*6+int(cube.z+0.5));",
+"    vec3 radiance=textureLod(uReflectionProbeArray,vec3(cube.xy,layer),roughness*uReflectionProbeMaxMip).rgb;",
+"    weightedRadiance+=radiance*projected.w*positionIntensity.w;",
+"    totalWeight+=projected.w;",
+"  }",
+"  if(totalWeight<=1e-5) return vec4(0.0);",
+"  return vec4(weightedRadiance/totalWeight,clamp(totalWeight,0.0,1.0));",
+"}",
+"float waterHeightAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterHeightField,wrapped,0).r; }",
+"float waterFoamAt(ivec2 coordinate) { ivec2 dimensions=ivec2(WATER_FIELD_SIZE); ivec2 wrapped=(coordinate%dimensions+dimensions)%dimensions; return texelFetch(uWaterFoamField,wrapped,0).r; }",
+"float hash21(vec2 p) { p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }",
+"float valueNoise(vec2 p) { vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y); }",
+"float puddleNoise(vec2 p) { float value=0.0,weight=0.5; for(int i=0;i<4;i++){ value+=valueNoise(p)*weight; p=p*2.03+vec2(17.1,9.2); weight*=0.5; } return value; }",
+"vec2 encodeOctahedral(vec3 n) { n /= max(abs(n.x)+abs(n.y)+abs(n.z),0.00001); vec2 p=n.xy; if(n.z<0.0) p=(1.0-abs(p.yx))*sign(p.xy); return p*0.5+0.5; }",
+"vec3 evaluatePbrDirect(vec3 n,vec3 v,vec3 l,vec3 baseColor,float metallic,float roughness,vec3 radiance) { float ndl=max(dot(n,l),0.0); if(ndl<=0.0) return vec3(0.0); float ndv=max(dot(n,v),0.001); vec3 h=normalize(v+l); vec3 f0=mix(vec3(0.04),baseColor,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0); float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness); vec3 specular=d*g*f; vec3 kd=(vec3(1.0)-f)*(1.0-metallic); float eAverage=clamp(1.0-0.28*roughness,0.0,1.0); float eView=clamp(1.0-0.5*roughness*roughness*(1.0-ndv),0.0,1.0); float eLight=clamp(1.0-0.5*roughness*roughness*(1.0-ndl),0.0,1.0); float eLoss=max(1.0-eAverage,0.0001); vec3 fAverage=f0+(vec3(1.0)-f0)/21.0; vec3 fMultiple=fAverage*fAverage*eLoss/max(vec3(1.0)-fAverage*(1.0-eAverage),vec3(0.0001)); vec3 multipleScatter=(vec3(1.0)-eView)*(vec3(1.0)-eLight)*fMultiple/(PI*eLoss); return (kd*baseColor/PI+specular+multipleScatter)*radiance*ndl; }",
 "vec3 aces(vec3 x) { const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14; return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0); }",
 "float sampleCascade(vec4 lightPosition, int cascade, vec3 n, vec3 l) {",
 "  vec3 projected = lightPosition.xyz / lightPosition.w * 0.5 + 0.5;",
@@ -109,33 +300,210 @@ const FRAGMENT_SHADER = [
 "  }",
 "  return 1.0;",
 "}",
+"float fogShadowVisibility(vec3 worldPosition,float viewDepth,vec3 lightDirection) {",
+"  vec4 world=vec4(worldPosition,1.0);",
+"  vec4 p0=uLightViewProjection[0]*world;",
+"  vec4 p1=uLightViewProjection[1]*world;",
+"  vec4 p2=uLightViewProjection[2]*world;",
+"  if(viewDepth<=uCascadeSplits.x) return sampleCascade(p0,0,lightDirection,lightDirection);",
+"  if(viewDepth<=uCascadeSplits.y) {",
+"    float current=sampleCascade(p1,1,lightDirection,lightDirection);",
+"    float blendStart=uCascadeSplits.x+(uCascadeSplits.y-uCascadeSplits.x)*0.94;",
+"    if(viewDepth>blendStart) return mix(sampleCascade(p0,0,lightDirection,lightDirection),current,smoothstep(blendStart,uCascadeSplits.y,viewDepth));",
+"    return current;",
+"  }",
+"  if(viewDepth<=uCascadeSplits.z) {",
+"    float current=sampleCascade(p2,2,lightDirection,lightDirection);",
+"    float blendStart=uCascadeSplits.y+(uCascadeSplits.z-uCascadeSplits.y)*0.94;",
+"    if(viewDepth>blendStart) return mix(sampleCascade(p1,1,lightDirection,lightDirection),current,smoothstep(blendStart,uCascadeSplits.z,viewDepth));",
+"    return current;",
+"  }",
+"  return 1.0;",
+"}",
+"vec3 integrateVolumetricFog(vec3 surfaceColor,vec3 worldPosition,float surfaceViewDepth) {",
+"  float baseDensity=max(uEnvironmentParams.x,0.0);",
+"  if(baseDensity<=0.000001) return surfaceColor;",
+"  vec3 ray=worldPosition-uCameraPosition;",
+"  float totalDistance=length(ray);",
+"  if(totalDistance<=0.0001) return surfaceColor;",
+"  vec3 viewDirection=ray/totalDistance;",
+"  vec3 lightDirection=normalize(-uLightDirection);",
+"  const float anisotropy=0.68;",
+"  float cosTheta=clamp(dot(lightDirection,viewDirection),-1.0,1.0);",
+"  float phaseDenominator=pow(max(1.0+anisotropy*anisotropy-2.0*anisotropy*cosTheta,0.001),1.5);",
+"  float phase=(1.0-anisotropy*anisotropy)/(12.5663706*phaseDenominator);",
+"  float stepLength=totalDistance/32.0;",
+"  float transmittance=1.0;",
+"  vec3 inScattering=vec3(0.0);",
+"  for(int stepIndex=0;stepIndex<32;stepIndex++) {",
+"    float fraction=(float(stepIndex)+0.5)/32.0;",
+"    vec3 samplePosition=uCameraPosition+viewDirection*(fraction*totalDistance);",
+"    float heightDensity=exp(clamp(-samplePosition.y*0.035,-5.0,5.0));",
+"    float density=baseDensity*heightDensity;",
+"    float opticalDepth=density*stepLength;",
+"    float segmentTransmittance=exp(-opticalDepth);",
+"    float sampleViewDepth=surfaceViewDepth*fraction;",
+"    float shadow=fogShadowVisibility(samplePosition,sampleViewDepth,lightDirection);",
+"    vec3 ambient=mix(uEnvironmentBottom,uEnvironmentTop,clamp(samplePosition.y*0.05+0.5,0.0,1.0))*max(uEnvironmentParams.y,0.08);",
+"    vec3 source=uFogColor*(ambient*0.35+vec3(1.8)*phase*12.5663706*shadow);",
+"    inScattering+=transmittance*(1.0-segmentTransmittance)*source;",
+"    transmittance*=segmentTransmittance;",
+"    if(transmittance<0.002) break;",
+"  }",
+"  return surfaceColor*transmittance+inScattering;",
+"}",
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
 "  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
-"  if (uMaterial.w > 0.5) { outColor=vec4(baseColor.rgb,baseColor.a); return; }",
-"  vec3 n=normalize(vWorldNormal); vec3 v=normalize(uCameraPosition-vWorldPosition);",
-"  vec3 l=normalize(-uLightDirection); vec3 h=normalize(v+l);",
-"  float metallic=clamp(uMaterial.x,0.0,1.0); float roughness=clamp(uMaterial.y,0.045,1.0);",
-"  float ndl=max(dot(n,l),0.0); float ndv=max(dot(n,v),0.001);",
-"  vec3 f0=mix(vec3(0.04),baseColor.rgb,metallic); vec3 f=fresnelSchlick(max(dot(h,v),0.0),f0);",
-"  float d=distributionGGX(n,h,roughness); float g=geometrySmith(n,v,l,roughness);",
-"  vec3 specular=(d*g*f)/max(4.0*ndv*max(ndl,0.001),0.001);",
-"  vec3 kd=(vec3(1.0)-f)*(1.0-metallic); vec3 direct=(kd*baseColor.rgb/PI+specular)*ndl*3.2; direct *= shadowVisibility(n,l);",
+"  if(uPlanarCaptureMode>0.5 && dot(vec4(vWorldPosition,1.0),uCapturePlane)<-0.001) discard;",
+"  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }
+"  vec3 n=normalize(vWorldNormal);",
+"  float metallic=clamp(uMaterial.x,0.0,1.0);",
+"  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
+"  float groundMask=smoothstep(0.88,0.995,max(n.y,0.0));",
+"  float puddleField=puddleNoise(vWorldPosition.xz*0.22);",
+"  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*max(uWeather.y,uWeather.z);",
+"  float wetness=clamp(uSurface.x*uWeather.z+puddleMask,0.0,1.0);",
+"  baseColor.rgb*=1.0-wetness*0.24;",
+"  float waterFilm=clamp(max(wetness,uWaterDroplet),0.0,1.0);",
+"  float filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));",
+"  float roughness=filmRoughness;",
+"  // Three traveling wave fields with distinct directions and wavelengths.",
+"  // Analytic derivatives perturb the normal without finite-difference texture reads.",
+"  vec2 ripplePosition=vWorldPosition.xz;",
+"  float waveA=dot(ripplePosition,normalize(vec2(0.83,0.56)))*8.2-uWeather.x*4.6;",
+"  float waveB=dot(ripplePosition,normalize(vec2(-0.42,0.91)))*13.7-uWeather.x*6.1;",
+"  float waveC=dot(ripplePosition,normalize(vec2(0.97,-0.24)))*21.3-uWeather.x*8.4;",
+"  float waveSlopeA=cos(waveA)*0.010;",
+"  float waveSlopeB=cos(waveB)*0.006;",
+"  float waveSlopeC=cos(waveC)*0.003;",
+"  float rippleStrength=puddleMask*uSurface.z*waterFilm;",
+"  vec2 rippleGradient=normalize(vec2(0.83,0.56))*waveSlopeA+normalize(vec2(-0.42,0.91))*waveSlopeB+normalize(vec2(0.97,-0.24))*waveSlopeC;",
+"  vec2 waterUv=fract(vWorldPosition.xz/WATER_WORLD_SIZE+0.5);",
+"  ivec2 waterPixel=ivec2(floor(waterUv*float(WATER_FIELD_SIZE)));",
+"  float waterLeft=waterHeightAt(waterPixel+ivec2(-1,0));",
+"  float waterRight=waterHeightAt(waterPixel+ivec2(1,0));",
+"  float waterDown=waterHeightAt(waterPixel+ivec2(0,-1));",
+"  float waterUp=waterHeightAt(waterPixel+ivec2(0,1));",
+"  vec2 simulatedWaterGradient=vec2(waterRight-waterLeft,waterUp-waterDown)*float(WATER_FIELD_SIZE)/(2.0*WATER_WORLD_SIZE);",
+"  float foamMask=clamp(waterFoamAt(waterPixel)*waterFilm,0.0,1.0);",
+"  baseColor.rgb=mix(baseColor.rgb,vec3(0.82,0.9,0.95),foamMask*0.72);",
+"  roughness=mix(roughness,0.86,foamMask*0.82);",
+"  n=normalize(n+vec3(rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,0.0,rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength));",
+"  vec3 v=normalize(uCameraPosition-vWorldPosition);",
+"  vec3 l=normalize(-uLightDirection);",
+"  float ndv=max(dot(n,v),0.001);",
+"  vec3 f0=mix(vec3(0.04),baseColor.rgb,metallic);",
+"  vec3 direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3(3.2))*shadowVisibility(n,l);",
+"  vec3 localDirect=vec3(0.0);",
+"  int tileX=clamp(int(gl_FragCoord.x)/uClusterGrid.w,0,uClusterGrid.x-1);",
+"  int tileY=clamp(int(gl_FragCoord.y)/uClusterGrid.w,0,uClusterGrid.y-1);",
+"  float viewDepth=clamp(vViewDepth,uClusterDepth.x,uClusterDepth.y);",
+"  int depthSlice=clamp(int(floor(log(viewDepth/uClusterDepth.x)*uClusterDepth.z)),0,uClusterGrid.z-1);",
+"  uvec2 clusterRange=texelFetch(uClusterRangeTexture,ivec2(tileX,tileY+depthSlice*uClusterGrid.y),0).rg;",
+"  uint firstLight=clusterRange.x;",
+"  uint endLight=firstLight+clusterRange.y;",
+"  for(uint item=firstLight;item<endLight;item++){",
+"    uint indexX=item%uint(uClusterIndexTextureWidth);",
+"    uint indexY=item/uint(uClusterIndexTextureWidth);",
+"    uint lightIndex=texelFetch(uClusterIndexTexture,ivec2(int(indexX),int(indexY)),0).r;",
+"    vec4 positionRadius=texelFetch(uClusterLightData,ivec2(0,int(lightIndex)),0);",
+"    vec4 colorIntensity=texelFetch(uClusterLightData,ivec2(1,int(lightIndex)),0);",
+"    vec4 directionType=texelFetch(uClusterLightData,ivec2(2,int(lightIndex)),0);",
+"    vec2 cone=texelFetch(uClusterLightData,ivec2(3,int(lightIndex)),0).xy;",
+"    vec3 toLight=positionRadius.xyz-vWorldPosition;",
+"    float distanceSquared=max(dot(toLight,toLight),0.0001);",
+"    float distanceToLight=sqrt(distanceSquared);",
+"    if(distanceToLight>=positionRadius.w) continue;",
+"    vec3 localL=toLight/distanceToLight;",
+"    float rangeRatio=distanceToLight/positionRadius.w;",
+"    float rangeWindow=pow(clamp(1.0-pow(rangeRatio,4.0),0.0,1.0),2.0);",
+"    float attenuation=rangeWindow/max(distanceSquared,0.01);",
+"    float spotFactor=directionType.w>0.5 ? smoothstep(cone.y,cone.x,dot(-localL,normalize(directionType.xyz))) : 1.0;",
+"    localDirect+=evaluatePbrDirect(n,v,localL,baseColor.rgb,metallic,roughness,colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor);",
+"  }",
+"  if(uRadianceCacheOrigin.w>0.5){",
+"    vec3 cacheDimensions=uRadianceCacheParams.yzw;",
+"    vec3 cacheUv=(vWorldPosition-uRadianceCacheOrigin.xyz)/(cacheDimensions*uRadianceCacheParams.x);",
+"    if(all(greaterThanEqual(cacheUv,vec3(0.0)))&&all(lessThanEqual(cacheUv,vec3(1.0)))){",
+"      vec4 cache=texture(uRadianceCache,cacheUv);",
+"      ambient+=baseColor.rgb*diffuseEnvironmentWeight*cache.rgb*(cache.a/PI);",
+"    }",
+"  }",
+"  vec3 areaDirect=evaluateLtcAreaLights(n,v,vWorldPosition,baseColor.rgb,metallic,roughness);",
 "  vec3 diffuseEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(n.y*0.5+0.5,0.0,1.0));",
-"  vec3 ambient=baseColor.rgb*diffuseEnvironment*0.34*(1.0-metallic);",
+"  vec3 ambient=baseColor.rgb*diffuseEnvironment*0.34;",
 "  vec3 reflected=reflect(-v,n);",
 "  vec3 specularEnvironment=mix(uEnvironmentBottom,uEnvironmentTop,clamp(reflected.y*0.5+0.5,0.0,1.0));",
-"  vec3 environmentFresnel=fresnelSchlick(ndv,f0);",
+"  vec3 environmentFresnel=fresnelSchlickRoughness(ndv,f0,roughness);",
+  "  vec3 diffuseEnvironmentWeight=(vec3(1.0)-environmentFresnel)*(1.0-metallic);",
+  "  ambient*=diffuseEnvironmentWeight;",
 "  specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uEnvironmentParams.y;",
 "  if (uEnvironmentReady > 0.5) {",
-"    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*(1.0-metallic);",
+"    ambient=texture(uIrradianceMap,n).rgb*baseColor.rgb*diffuseEnvironmentWeight;",
 "    specularEnvironment=textureLod(uPrefilterMap,reflected,roughness*uPrefilterMaxMip).rgb*environmentFresnel*uEnvironmentParams.y;",
+"    vec4 boxProjection=boxProjectReflectionDirection(vWorldPosition,reflected);",
+"    if(boxProjection.w>0.0&&uSurface.w>0.0){",
+"      vec3 localProbeRadiance=textureLod(uPrefilterMap,normalize(boxProjection.xyz),roughness*uPrefilterMaxMip).rgb;",
+"      float localProbeWeight=clamp(boxProjection.w*uSurface.w,0.0,1.0);",
+"      specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uEnvironmentParams.y,localProbeWeight);",
+"    }",
 "  }",
-"  vec3 color=direct+ambient+specularEnvironment;",
-"  float fogAmount=1.0-exp(-length(uCameraPosition-vWorldPosition)*uEnvironmentParams.x);",
-"  color=mix(color,uFogColor,clamp(fogAmount,0.0,0.86));",
+"  vec4 multiProbe=evaluateReflectionProbes(vWorldPosition,reflected,roughness);",
+"  if(multiProbe.a>0.0) specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uEnvironmentParams.y,clamp(multiProbe.a*uSurface.w,0.0,1.0));",
+"  vec4 planarClip=uPlanarViewProjection*vec4(vWorldPosition,1.0);",
+"  if(uPlanarCaptureMode<0.5 && uPlanarReflectionWeight>0.0 && planarClip.w>0.0001){",
+"    vec2 planarUv=vec2(planarClip.x/planarClip.w*0.5+0.5,0.5-planarClip.y/planarClip.w*0.5);",
+"    if(all(greaterThan(planarUv,vec2(0.001)))&&all(lessThan(planarUv,vec2(0.999)))){",
+"      vec3 planarRadiance=texture(uPlanarReflectionTexture,planarUv).rgb;",
+"      float planarEdge=min(min(planarUv.x,1.0-planarUv.x),min(planarUv.y,1.0-planarUv.y));",
+"      float planarConfidence=smoothstep(0.0,0.035,planarEdge);",
+"      specularEnvironment=mix(specularEnvironment,planarRadiance,clamp(uPlanarReflectionWeight*planarConfidence,0.0,1.0));",
+"    }",
+"  }",
+"  vec3 color=direct+localDirect+areaDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
+"  color=integrateVolumetricFog(color,vWorldPosition,vViewDepth);",
 "  outColor=vec4(color,baseColor.a);",
+"  vec3 reflectionNormal=normalize(mat3(uViewMatrix)*n);",
+  "  outNormalData=vec4(encodeOctahedral(reflectionNormal),roughness,baseColor.a<0.999?-1.0:metallic);",
+"  outReflection=vec4(specularEnvironment,1.0);",
+"  outOptics=vec4(uWaterOptics.rgb,uWaterOptics.a*waterFilm*(1.0-foamMask));",
 "}"
+].join("\n");
+
+const FROXEL_FRAGMENT = [
+"#version 300 es",
+"precision highp float;",
+"precision highp int;",
+"precision highp sampler3D;",
+"in vec2 vUv;",
+"layout(location=0) out vec4 outAccumulation;",
+"layout(location=1) out vec4 outFroxel;",
+"uniform sampler2D uCurrentDepth;",
+"uniform sampler2D uPreviousDepth;",
+"uniform sampler3D uPreviousVolume;",
+"uniform sampler2D uPreviousAccumulation;",
+"uniform sampler2D uShadowAtlas;",
+"uniform sampler2D uClusterLightData;",
+"uniform highp usampler2D uClusterRange;",
+"uniform highp usampler2D uClusterIndices;",
+"uniform mat4 uInverseProjection,uInverseView,uViewProjection,uPreviousViewProjection,uPreviousView;",
+"uniform mat4 uShadowViewProjection[3];",
+"uniform vec4 uFroxelParams,uClusterParams;",
+"uniform vec3 uCascadeSplits,uCameraPosition,uLightDirection,uFogColor,uEnvironmentTop,uEnvironmentBottom;",
+"uniform float uEnvironmentIntensity;",
+"uniform float uScatteringAlbedo;",
+"uniform vec2 uShadowTexel;",
+"uniform int uClusterIndexTextureWidth,uSlice,uHistoryValid;",
+"float linearDepth(float d){float z=d*2.0-1.0;return(2.0*uFroxelParams.x*uFroxelParams.y)/(uFroxelParams.y+uFroxelParams.x-z*(uFroxelParams.y-uFroxelParams.x));}",
+"vec3 reconstructWorld(vec2 uv,float d){vec4 r=uInverseProjection*vec4(uv*2.0-1.0,1.0,1.0);vec3 ray=r.xyz/max(abs(r.w),1e-8)*sign(r.w);vec3 p=ray*(d/max(-ray.z,1e-8));return(uInverseView*vec4(p,1.0)).xyz;}",
+"float phaseHGAnisotropy(float c,float g){g=clamp(g,-0.95,0.95);float q=max(1.0+g*g-2.0*g*clamp(c,-1.0,1.0),1e-5);return(1.0-g*g)/(12.5663706144*pow(q,1.5));}",
+"float phaseHG(float c){return phaseHGAnisotropy(c,0.68);}",
+"float multipleScatteringPhase(float c,float albedo){float a=clamp(albedo,0.0,0.95);float g=0.68;float first=(1.0-a)*phaseHGAnisotropy(c,g);float second=(1.0-a)*a*phaseHGAnisotropy(c,g*g);float third=(1.0-a)*a*a*phaseHGAnisotropy(c,g*g*g);return first+second+third+a*a*a/12.5663706144;}",
+"float shadowCSM(vec3 world,float depth){int c=depth<=uCascadeSplits.x?0:(depth<=uCascadeSplits.y?1:(depth<=uCascadeSplits.z?2:-1));if(c<0)return 1.0;vec4 clip=uShadowViewProjection[c]*vec4(world,1.0);if(clip.w<=0.0)return 1.0;vec3 n=clip.xyz/clip.w;vec2 uv=vec2(n.x*0.5+0.5,0.5-n.y*0.5);if(any(lessThan(uv,vec2(0.0)))||any(greaterThan(uv,vec2(1.0)))||n.z<0.0||n.z>1.0)return 1.0;uv.x=(uv.x+float(c))/3.0;float reference=n.z*0.5+0.5-0.0015;float sum=0.0;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){float d=texture(uShadowAtlas,uv+vec2(x,y)*uShadowTexel).r;sum+=reference<=d?1.0:0.0;}return sum/9.0;}",
+"float localVisibility(vec3 world,vec3 light){if(length(light-world)<0.05)return 1.0;for(int i=1;i<=4;i++){vec3 p=mix(world,light,float(i)/5.0);vec4 clip=uViewProjection*vec4(p,1.0);if(clip.w<=0.0)continue;vec3 n=clip.xyz/clip.w;vec2 uv=vec2(n.x*0.5+0.5,0.5-n.y*0.5);if(any(lessThanEqual(uv,vec2(0.001)))||any(greaterThanEqual(uv,vec2(0.999))))continue;float blocker=texture(uCurrentDepth,uv).r;if(blocker<n.z*0.5+0.5-0.0012)return 0.0;}return 1.0;}",
+"vec3 localLighting(vec3 world,vec3 viewDir,float depth){uvec2 tile=uvec2(gl_FragCoord.xy*8.0)/uint(uClusterParams.z);tile=min(tile,uvec2(uClusterParams.xy)-uvec2(1u));uint z=min(uint(log(max(depth,uFroxelParams.x)/uFroxelParams.x)/log(uFroxelParams.y/uFroxelParams.x)*uClusterParams.w),uint(uClusterParams.w)-1u);uvec2 range=texelFetch(uClusterRange,ivec2(int(tile.x),int(tile.y+z*uint(uClusterParams.y))),0).rg;vec3 sum=vec3(0.0);for(uint item=range.x;item<range.x+range.y;item++){uint x=item%uint(uClusterIndexTextureWidth),y=item/uint(uClusterIndexTextureWidth);uint index=texelFetch(uClusterIndices,ivec2(int(x),int(y)),0).r;vec4 pr=texelFetch(uClusterLightData,ivec2(0,int(index)),0);vec4 ci=texelFetch(uClusterLightData,ivec2(1,int(index)),0);vec4 dt=texelFetch(uClusterLightData,ivec2(2,int(index)),0);vec2 cone=texelFetch(uClusterLightData,ivec2(3,int(index)),0).xy;vec3 toLight=pr.xyz-world;float distance=length(toLight);if(pr.w<=0.0||distance>=pr.w)continue;vec3 L=toLight/max(distance,0.0001);float r=distance/pr.w;float attenuation=pow(max(0.0,1.0-pow(r,4.0)),2.0)/max(distance*distance,0.04);float spot=dt.w>0.5?smoothstep(cone.y,cone.x,dot(-L,normalize(dt.xyz))):1.0;sum+=ci.rgb*ci.a*attenuation*spot*localVisibility(world,pr.xyz)*multipleScatteringPhase(dot(-L,viewDir),clamp(uScatteringAlbedo,0.0,0.95))*12.5663706144;}return sum;}",
+"void main(){float nearD=uFroxelParams.x,farD=uFroxelParams.y;float logRange=log(farD/nearD);float d0=nearD*exp(logRange*float(uSlice)/64.0);float d1=nearD*exp(logRange*float(uSlice+1)/64.0);float depth=sqrt(d0*d1);float raw=texture(uCurrentDepth,vUv).r;float surface=raw<0.999999?linearDepth(raw):farD;vec3 world=reconstructWorld(vUv,depth);vec4 previous=uSlice==0?vec4(0.0,0.0,0.0,1.0):texture(uPreviousAccumulation,vUv);vec3 radiance=previous.rgb;float trans=previous.a;if(depth<=surface){float density=max(0.0,uFroxelParams.z)*exp(clamp(-world.y*0.035,-5.0,5.0));vec3 V=normalize(uCameraPosition-world);float scatteringAlbedo=clamp(uScatteringAlbedo,0.0,0.95);float sun=multipleScatteringPhase(dot(normalize(uLightDirection),V),scatteringAlbedo)*12.5663706144*1.8*shadowCSM(world,depth);vec3 ambient=mix(uEnvironmentBottom,uEnvironmentTop,clamp(world.y*0.05+0.5,0.0,1.0))*max(uEnvironmentIntensity,0.08);vec3 source=uFogColor*(ambient*0.35+vec3(sun)+localLighting(world,V,depth));float segmentT=exp(-min(80.0,density*(d1-d0)));radiance+=trans*(1.0-segmentT)*source;trans*=segmentT;}vec4 current=vec4(radiance,trans);if(uHistoryValid==1){vec4 clip=uPreviousViewProjection*vec4(world,1.0);if(clip.w>0.0001){vec3 ndc=clip.xyz/clip.w;vec2 oldUv=vec2(ndc.x*0.5+0.5,0.5-ndc.y*0.5);float oldDepthView=-(uPreviousView*vec4(world,1.0)).z;float oldZ=log(max(oldDepthView,nearD)/nearD)/logRange;if(all(greaterThan(oldUv,vec2(0.002)))&&all(lessThan(oldUv,vec2(0.998)))&&oldZ>=0.0&&oldZ<=1.0){float sceneOld=texture(uPreviousDepth,oldUv).r;if(sceneOld>=ndc.z*0.5+0.5-0.0015){vec4 old=texture(uPreviousVolume,vec3(oldUv,oldZ));vec3 oldRgb=clamp(old.rgb,max(vec3(0.0),radiance*0.5-0.015),radiance*1.5+0.015);float oldT=clamp(old.a,trans-0.12,trans+0.12);current=vec4(mix(radiance,oldRgb,uFroxelParams.w),mix(trans,oldT,uFroxelParams.w));}}}}outAccumulation=vec4(radiance,trans);outFroxel=current;}"
 ].join("\n");
 
 const POST_VERTEX = `#version 300 es
@@ -152,62 +520,237 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uSceneTexture;
 uniform sampler2D uDepthTexture;
+uniform sampler2D uNormalTexture;
+uniform sampler2D uReflectionTexture;
+uniform sampler2D uOpticsTexture;
+uniform sampler2D uHiZTexture;
+uniform int uHiZMaxMip;
+uniform vec2 uHiZScale;
+uniform sampler2D uHistoryTexture;
+uniform sampler2D uHistoryDepthTexture;
+uniform sampler3D uFroxelVolume;
+uniform mat4 uInverseViewMatrix;
+uniform mat4 uPreviousViewProjectionMatrix;
+uniform int uHistoryValid;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
 uniform float uFocusDistance;
-out vec4 outColor;
+uniform float uExposure;
+uniform mat4 uInverseProjectionMatrix;
+uniform mat4 uProjectionMatrix;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 outHistory;
+layout(location=2) out float outHistoryDepth;
 vec3 aces(vec3 x) {
   const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14;
   return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0);
 }
 float linearDepth(float depth) {
-  float z = depth * 2.0 - 1.0;
-  return (2.0 * uLensParams.x * uLensParams.y) /
-    (uLensParams.y + uLensParams.x - z * (uLensParams.y - uLensParams.x));
+  float z=depth*2.0-1.0;
+  return (2.0*uLensParams.x*uLensParams.y)/(uLensParams.y+uLensParams.x-z*(uLensParams.y-uLensParams.x));
 }
-vec3 sampleColor(vec2 uv) {
-  return texture(uSceneTexture, clamp(uv,vec2(0.001),vec2(0.999))).rgb;
+vec3 reconstructViewPosition(vec2 uv,float depth) {
+  vec4 view=uInverseProjectionMatrix*vec4(uv*2.0-1.0,depth*2.0-1.0,1.0);
+  return view.xyz/max(abs(view.w),0.00001)*sign(view.w);
+}
+vec3 decodeOctahedral(vec2 encoded) {
+  vec2 f=encoded*2.0-1.0;
+  vec3 n=vec3(f,1.0-abs(f.x)-abs(f.y));
+  if(n.z<0.0) n.xy=(1.0-abs(n.yx))*sign(n.xy);
+  return normalize(n);
+}
+vec3 sampleColor(vec2 uv) { return texture(uSceneTexture,clamp(uv,vec2(0.001),vec2(0.999))).rgb; }
+vec3 sampleFoggedColor(vec2 uv) {
+  vec2 safeUv=clamp(uv,vec2(0.001),vec2(0.999));
+  float depth=linearDepth(texture(uDepthTexture,safeUv).r);
+  float z=clamp(log(max(depth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  vec4 volume=texture(uFroxelVolume,vec3(safeUv,z));
+  return sampleColor(safeUv)*volume.a+volume.rgb;
+}
+vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
+  if(direction.z>=-0.015||roughness>=0.88) return vec4(0.0);
+  float previousT=0.08;
+  float rayT=0.12;
+  int mip=uHiZMaxMip;
+  float hitT=0.0;
+  vec2 hitUv=sourceUv;
+  bool hit=false;
+  for(int iteration=0;iteration<64;iteration++) {
+    vec3 rayPosition=origin+direction*rayT;
+    vec4 clip=uProjectionMatrix*vec4(rayPosition,1.0);
+    if(clip.w<=0.0001) break;
+    vec2 ndc=clip.xy/clip.w;
+    vec2 uv=vec2(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+    if(any(lessThanEqual(uv,vec2(0.002)))||any(greaterThanEqual(uv,vec2(0.998)))) break;
+    ivec2 paddedMipSize=textureSize(uHiZTexture,mip);
+    ivec2 mipSize=max(ivec2(1),ivec2(floor(vec2(paddedMipSize)*uHiZScale)));
+    ivec2 coordinate=clamp(ivec2(uv*vec2(mipSize)),ivec2(0),mipSize-1);
+    float sceneRaw=texelFetch(uHiZTexture,coordinate,mip).r;
+    float rayDepth=-rayPosition.z;
+    float surfaceDepth=linearDepth(sceneRaw);
+    float thickness=max(0.08,rayDepth*0.012);
+    if(sceneRaw<0.999999&&rayDepth>=surfaceDepth) {
+      if(mip>0) {
+        mip--;
+        continue;
+      }
+      if(rayDepth-surfaceDepth<=thickness&&rayT>0.25) {
+        float low=previousT,high=rayT;
+        for(int refine=0;refine<5;refine++) {
+          float middle=(low+high)*0.5;
+          vec3 middlePosition=origin+direction*middle;
+          vec4 middleClip=uProjectionMatrix*vec4(middlePosition,1.0);
+          vec2 middleNdc=middleClip.xy/middleClip.w;
+          vec2 middleUv=vec2(middleNdc.x*0.5+0.5,0.5-middleNdc.y*0.5);
+          float middleRaw=texture(uDepthTexture,middleUv).r;
+          vec3 sampledPosition=reconstructViewPosition(middleUv,middleRaw);
+          if(middleRaw<0.999999&&-middlePosition.z>=-sampledPosition.z) high=middle;
+          else low=middle;
+        }
+        vec3 refinedPosition=origin+direction*high;
+        vec4 refinedClip=uProjectionMatrix*vec4(refinedPosition,1.0);
+        vec2 refinedNdc=refinedClip.xy/refinedClip.w;
+        hitUv=vec2(refinedNdc.x*0.5+0.5,0.5-refinedNdc.y*0.5);
+        hitT=high;
+        hit=true;
+        break;
+      }
+      previousT=rayT;
+      rayT+=max(0.035,rayDepth*0.006);
+    } else {
+      previousT=rayT;
+      rayT+=max(0.06,rayDepth*0.008)*exp2(float(mip));
+      mip=min(uHiZMaxMip,mip+1);
+    }
+  }
+  if(!hit) return vec4(0.0);
+  float edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
+  float confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
+  return vec4(sampleFoggedColor(hitUv),confidence);
 }
 void main() {
-  vec2 texel = 1.0 / uResolution;
-  vec3 color = sampleColor(vUv);
-  float centerDepth = linearDepth(texture(uDepthTexture,vUv).r);
-  float occlusion = 0.0;
-  vec2 offsets[8] = vec2[8](
-    vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
-    vec2(0.707,0.707),vec2(-0.707,0.707),
-    vec2(0.707,-0.707),vec2(-0.707,-0.707)
-  );
-  for (int i=0;i<8;i++) {
-    float sampleDepth = linearDepth(texture(uDepthTexture,vUv+offsets[i]*texel*2.0).r);
-    float delta = centerDepth - sampleDepth;
-    occlusion += smoothstep(0.035,0.42,delta) * (1.0-smoothstep(1.2,8.0,abs(delta)));
+  vec2 texel=1.0/uResolution;
+  vec3 color=sampleColor(vUv);
+  vec4 optics=texture(uOpticsTexture,vUv);
+  float rawDepth=texture(uDepthTexture,vUv).r;
+  float centerDepth=linearDepth(rawDepth);
+  vec4 normalData=texture(uNormalTexture,vUv);
+  float roughness=normalData.z;
+  float metallic=normalData.w;
+  float froxelZ=clamp(log(max(centerDepth,0.08)/0.08)/log(180.0/0.08),0.0,1.0);
+  vec4 froxel=texture(uFroxelVolume,vec3(vUv,froxelZ));
+  color=color*froxel.a+froxel.rgb;
+  vec4 temporalReflection=vec4(0.0);
+  vec3 currentViewPosition=vec3(0.0);
+  vec3 currentViewNormal=vec3(0.0,0.0,1.0);
+  if(rawDepth<0.999999&&metallic>=0.0&&roughness<0.88) {
+    currentViewPosition=reconstructViewPosition(vUv,rawDepth);
+    currentViewNormal=decodeOctahedral(normalData.xy);
+    temporalReflection=traceSSR(vUv,currentViewPosition+currentViewNormal*0.035,
+      reflect(normalize(currentViewPosition),currentViewNormal),roughness);
+    if(uHistoryValid==1){
+      vec4 worldPosition=uInverseViewMatrix*vec4(currentViewPosition,1.0);
+      vec4 previousClip=uPreviousViewProjectionMatrix*worldPosition;
+      if(previousClip.w>0.0001){
+        vec3 previousNdc=previousClip.xyz/previousClip.w;
+        vec2 previousUv=vec2(previousNdc.x*0.5+0.5,0.5-previousNdc.y*0.5);
+        if(all(greaterThan(previousUv,vec2(0.002)))&&all(lessThan(previousUv,vec2(0.998)))){
+          float previousDepth=texture(uHistoryDepthTexture,previousUv).r;
+          float expectedDepth=previousNdc.z*0.5+0.5;
+          float depthAgreement=1.0-smoothstep(0.0015,0.018,abs(previousDepth-expectedDepth));
+          vec4 history=texture(uHistoryTexture,previousUv);
+          float historyWeight=clamp(history.a*depthAgreement*0.88,0.0,0.88);
+          if(depthAgreement>0.0&&history.a>0.001){
+            temporalReflection=vec4(mix(temporalReflection.rgb,history.rgb,historyWeight),
+              max(temporalReflection.a,historyWeight));
+          }
+        }
+      }
+    }
+    if(temporalReflection.a>0.0){
+      vec3 environmentSpecular=texture(uReflectionTexture,vUv).rgb;
+      vec3 viewDirection=normalize(-currentViewPosition);
+      float dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,currentViewNormal),0.0),5.0);
+      float reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));
+      vec3 screenSpecular=temporalReflection.rgb*reflectionFresnel;
+      color+=(screenSpecular-environmentSpecular)*temporalReflection.a;
+    }
   }
-  float ao = 1.0 - (occlusion / 8.0) * uPostParams.x;
-  vec3 bloom = vec3(0.0);
-  vec2 bloomOffsets[8] = vec2[8](
-    vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
-    vec2(1,1),vec2(-1,1),vec2(1,-1),vec2(-1,-1)
-  );
-  for (int i=0;i<8;i++) {
-    vec3 sampleValue = sampleColor(vUv+bloomOffsets[i]*texel*uLensParams.z);
-    float luminance = dot(sampleValue,vec3(0.2126,0.7152,0.0722));
-    bloom += sampleValue * smoothstep(uPostParams.w, uPostParams.w+0.25, luminance);
+  float occlusion=0.0;
+  vec2 offsets[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(0.707,0.707),vec2(-0.707,0.707),vec2(0.707,-0.707),vec2(-0.707,-0.707));
+  for(int i=0;i<8;i++) {
+    float sampleDepth=linearDepth(texture(uDepthTexture,clamp(vUv+offsets[i]*texel*2.0,vec2(0.001),vec2(0.999))).r);
+    float delta=centerDepth-sampleDepth;
+    occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
   }
-  bloom *= (1.0/8.0) * uPostParams.y;
-  float focusDelta = abs(centerDepth-uFocusDistance);
-  float blurAmount = clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
-  vec3 blurred = sampleColor(vUv+texel*vec2(2.0,0.0)) +
-                 sampleColor(vUv-texel*vec2(2.0,0.0)) +
-                 sampleColor(vUv+texel*vec2(0.0,2.0)) +
-                 sampleColor(vUv-texel*vec2(0.0,2.0));
-  blurred *= 0.25;
-  color = mix(color,blurred,blurAmount);
-  color = aces(color * ao + bloom);
-  color = pow(color,vec3(1.0/2.2));
-  outColor = vec4(color,1.0);
+  if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
+    vec3 waterPosition=reconstructViewPosition(vUv,rawDepth);
+    vec3 waterNormal=decodeOctahedral(normalData.xy);
+    vec2 refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+    vec2 refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
+    float behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
+    float minimumThickness=max(0.02,centerDepth*0.001);
+    for(int attempt=0;attempt<3;attempt++){
+      if(behindDepth<=centerDepth+minimumThickness){
+        refractOffset*=0.5;
+        refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
+        behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
+      }
+    }
+    float pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
+    float thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*2.0,0.035),pathLength);
+    vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
+    vec3 refracted=sampleFoggedColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
+    float waterF0=0.0204;
+    float fresnel=waterF0+(1.0-waterF0)*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
+    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
+  }
+  float ao=1.0-(occlusion/8.0)*uPostParams.x;
+  vec3 bloom=vec3(0.0);
+  vec2 bloomOffsets[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(1,1),vec2(-1,1),vec2(1,-1),vec2(-1,-1));
+  for(int i=0;i<8;i++) {
+    vec3 sampleValue=sampleFoggedColor(vUv+bloomOffsets[i]*texel*uLensParams.z);
+    float luminance=dot(sampleValue,vec3(0.2126,0.7152,0.0722));
+    bloom+=sampleValue*smoothstep(uPostParams.w,uPostParams.w+0.25,luminance);
+  }
+  bloom*=uPostParams.y/8.0;
+  float focusDelta=abs(centerDepth-uFocusDistance);
+  float blurAmount=clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
+  vec3 blurred=sampleFoggedColor(vUv+texel*vec2(2.0,0.0))+sampleFoggedColor(vUv-texel*vec2(2.0,0.0))+sampleFoggedColor(vUv+texel*vec2(0.0,2.0))+sampleFoggedColor(vUv-texel*vec2(0.0,2.0));
+  color=mix(color,blurred*0.25,blurAmount);
+  color=aces((color*ao+bloom)*max(uExposure,0.0001));
+  outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
+  outHistory=temporalReflection;
+  outHistoryDepth=rawDepth;
 }`;
+
+
+const HIZ_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSourceTexture;
+uniform int uCopyDepth;
+uniform int uSourceMip;
+layout(location=0) out vec4 outDepth;
+void main() {
+  if(uCopyDepth==1) {
+    float depth=textureLod(uSourceTexture,vUv,0.0).r;
+    outDepth=vec4(depth,0.0,0.0,1.0);
+    return;
+  }
+  ivec2 sourceSize=textureSize(uSourceTexture,uSourceMip);
+  vec2 texel=1.0/vec2(sourceSize);
+  float level=float(uSourceMip);
+  vec2 a=vUv+texel*vec2(-0.5,-0.5);
+  vec2 b=vUv+texel*vec2( 0.5,-0.5);
+  vec2 c=vUv+texel*vec2(-0.5, 0.5);
+  vec2 d=vUv+texel*vec2( 0.5, 0.5);
+  float minimumDepth=min(min(textureLod(uSourceTexture,a,level).r,textureLod(uSourceTexture,b,level).r),
+                         min(textureLod(uSourceTexture,c,level).r,textureLod(uSourceTexture,d,level).r));
+  outDepth=vec4(minimumDepth,0.0,0.0,1.0);
+}`;
+
 
 function compileShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -240,7 +783,29 @@ export class WebGL2Backend {
     this.materialTextures = new Map();
     this.whiteTexture = null;
     this.environmentReady = false;
-    this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, focusDistance: 12, focusRange: 5.5 };
+    this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, exposure: 1.0, focusDistance: 12, focusRange: 5.5 };
+    this.clusterLightTexture = null;
+    this.clusterRangeTexture = null;
+    this.clusterIndexTexture = null;
+    this.clusterTextureSizes = {
+      light: { width: 0, height: 0 },
+      range: { width: 0, height: 0 },
+      index: { width: 0, height: 0 }
+    };
+    this.clusterIndexTextureWidth = 0;
+    this.clusterTextureScratch = null;
+    this.ltcMatrixTexture=null;
+    this.ltcAmplitudeTexture=null;
+    this.areaLightTexture=null;
+    this.areaLightTextureHeight=0;
+    this.areaLightDataScratch=null;
+    this.reflectionProbeArrayTexture=null;
+    this.reflectionProbeArrayHeight=0;
+    this.reflectionProbeDataTexture=null;
+    this.reflectionProbeDataScratch=null;
+    this.reflectionProbeVersion=-1;
+    this.reflectionProbeCount=0;
+    this.reflectionProbeMaxMip=0;
   }
 
   async initialize() {
@@ -273,11 +838,60 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
+    gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
     gl.uniform1i(this.uniforms.uBaseColorMap,3);
+    gl.uniform1i(this.uniforms.uClusterLightData,4);
+    gl.uniform1i(this.uniforms.uClusterRangeTexture,5);
+    gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
+    gl.uniform1i(this.uniforms.uWaterHeightField,7);
+    gl.uniform1i(this.uniforms.uWaterFoamField,8);
+    gl.uniform1i(this.uniforms.uPlanarReflectionTexture,9);
+    gl.uniform1i(this.uniforms.uLtcMatrix,10);
+    gl.uniform1i(this.uniforms.uLtcAmplitude,11);
+    gl.uniform1i(this.uniforms.uAreaLightData,12);
+    gl.uniform1i(this.uniforms.uReflectionProbeArray,13);
+    gl.uniform1i(this.uniforms.uReflectionProbeData,14);
+    gl.uniform1i(this.uniforms.uRadianceCache,15);
+    const createClusterTexture = () => {
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    this.clusterLightTexture=createClusterTexture();
+    this.clusterRangeTexture=createClusterTexture();
+    this.clusterIndexTexture=createClusterTexture();
+    this.waterHeightTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
+    this.waterFoamTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
+    this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<16 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<16) {
+      throw new Error("WebGL2 requires at least sixteen fragment texture units for clustered lighting, water, LTC, reflection probes and radiance cache.");
+    }
+    if(gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)<6) throw new Error("WebGL2 requires at least six 2D-array texture layers for reflection probes.");
+    this.createRadianceCacheTexture();
+    this.createLTCTables();
+    this.createReflectionProbeResources();
     const createFallbackCube = color => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
@@ -310,9 +924,22 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uResolution","uPostParams","uLensParams","uFocusDistance"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix","uFroxelVolume"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    gl.useProgram(this.postProgram);
+    gl.uniform1i(this.postUniforms.uSceneTexture,0);
+    gl.uniform1i(this.postUniforms.uDepthTexture,1);
+    gl.uniform1i(this.postUniforms.uNormalTexture,2);
+    gl.uniform1i(this.postUniforms.uReflectionTexture,3);
+    gl.uniform1i(this.postUniforms.uOpticsTexture,4);
+    gl.uniform1i(this.postUniforms.uHiZTexture,5);
+    gl.uniform1i(this.postUniforms.uHistoryTexture,6);
+    gl.uniform1i(this.postUniforms.uHistoryDepthTexture,7);
+    gl.uniform1i(this.postUniforms.uFroxelVolume,8);
+    gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
+    this.createHiZProgram();
+    this.createFroxelProgram();
     this.createShadowTargets();
     this.shadowProgram = gl.createProgram();
     const shadowVertex = compileShader(gl, gl.VERTEX_SHADER, [
@@ -345,11 +972,228 @@ export class WebGL2Backend {
     return this;
   }
 
+  createRadianceCacheTexture() {
+    const gl=this.gl,size=32;
+    const maximum=gl.getParameter(gl.MAX_3D_TEXTURE_SIZE);
+    if(maximum<size) throw new Error("WebGL2 radiance cache requires MAX_3D_TEXTURE_SIZE of at least 32.");
+    this.radianceCacheTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D,this.radianceCacheTexture);
+    gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA16F,size,size,size);
+    gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
+    gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,size,size,size,gl.RGBA,gl.HALF_FLOAT,new Uint16Array(size*size*size*4));
+    gl.bindTexture(gl.TEXTURE_3D,null);
+    this.radianceCacheVersion=-1;
+  }
+
+  uploadRadianceCache(scene) {
+    const version=scene.radianceCacheVersion??0;
+    if(version===this.radianceCacheVersion) return;
+    const volume=scene.radianceCacheVolume;
+    const size=32,expected=size*size*size*4;
+    let half;
+    if(volume==null) half=new Uint16Array(expected);
+    else {
+      if(!(volume instanceof Float32Array)||volume.length!==expected) {
+        throw new TypeError("Radiance cache volume must be a 32x32x32 RGBA Float32Array.");
+      }
+      half=new Uint16Array(expected);
+      for(let index=0;index<expected;index++){
+        if(!Number.isFinite(volume[index])) throw new TypeError("Radiance cache volume must contain only finite values.");
+        if(Math.abs(volume[index])>65504) throw new RangeError("Radiance cache volume exceeds the RGBA16F transport range.");
+        half[index]=floatToHalf(volume[index]);
+      }
+    }
+    const gl=this.gl;
+    gl.bindTexture(gl.TEXTURE_3D,this.radianceCacheTexture);
+    gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,size,size,size,gl.RGBA,gl.HALF_FLOAT,half);
+    gl.bindTexture(gl.TEXTURE_3D,null);
+    this.radianceCacheVersion=version;
+  }
+
+  createLTCTables() {
+    const gl=this.gl;
+    const tables=getLTCTables();
+    const createTexture=data=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,LTC_TABLE_SIZE,LTC_TABLE_SIZE,0,gl.RGBA,gl.HALF_FLOAT,data);
+      return texture;
+    };
+    this.ltcMatrixTexture=createTexture(tables.matrix);
+    this.ltcAmplitudeTexture=createTexture(tables.amplitude);
+    this.areaLightTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    this.areaLightTextureHeight=1;
+    this.areaLightDataScratch=new Float32Array(4);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,1,0,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  updateAreaLights(scene) {
+    const gl=this.gl;
+    const lights=Array.isArray(scene.areaLights)?scene.areaLights:[];
+    const height=Math.max(1,lights.length*5);
+    if(height>this.maxClusterTextureSize){
+      throw new RangeError("Area-light texture exceeds WebGL2 MAX_TEXTURE_SIZE; no area lights were silently dropped.");
+    }
+    const requiredFloats=height*4;
+    if(!this.areaLightDataScratch||this.areaLightDataScratch.length!==requiredFloats){
+      this.areaLightDataScratch=new Float32Array(requiredFloats);
+    }else{
+      this.areaLightDataScratch.fill(0);
+    }
+    for(let index=0;index<lights.length;index++){
+      const light=lights[index],base=index*20;
+      this.areaLightDataScratch.set([light.position[0],light.position[1],light.position[2],light.intensity],base);
+      this.areaLightDataScratch.set([light.halfAxisX[0],light.halfAxisX[1],light.halfAxisX[2],0],base+4);
+      this.areaLightDataScratch.set([light.halfAxisY[0],light.halfAxisY[1],light.halfAxisY[2],0],base+8);
+      this.areaLightDataScratch.set([light.color[0],light.color[1],light.color[2],0],base+12);
+      this.areaLightDataScratch.set([light.twoSided?1:0,0,0,0],base+16);
+    }
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    if(height!==this.areaLightTextureHeight){
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,height,0,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+      this.areaLightTextureHeight=height;
+    }else{
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,1,height,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+    }
+  }
+
+  bindLtcResources(scene) {
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D,this.ltcMatrixTexture);
+    gl.activeTexture(gl.TEXTURE11);
+    gl.bindTexture(gl.TEXTURE_2D,this.ltcAmplitudeTexture);
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    gl.uniform1i(this.uniforms.uAreaLightCount,Array.isArray(scene.areaLights)?scene.areaLights.length:0);
+  }
+
+  createReflectionProbeResources() {
+    const gl=this.gl;
+    this.reflectionProbeFallbackTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.reflectionProbeFallbackTexture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA16F,1,1,6);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    const fallback=new Uint16Array(24);
+    for(let face=0;face<6;face++) fallback.set([0,0,0,floatToHalf(1)],face*4);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,1,1,6,gl.RGBA,gl.HALF_FLOAT,fallback);
+    this.reflectionProbeArrayTexture=this.reflectionProbeFallbackTexture;
+    this.reflectionProbeArrayHeight=1;
+    this.reflectionProbeDataTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    this.reflectionProbeDataScratch=new Float32Array(4);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,1,0,gl.RGBA,gl.FLOAT,this.reflectionProbeDataScratch);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  uploadReflectionProbeArray(probes) {
+    if(!probes.length) return this.reflectionProbeFallbackTexture;
+    const gl=this.gl;
+    const levels=probes[0].prefiltered;
+    const baseSize=levels[0].size;
+    const layers=probes.length*6;
+    if(layers>gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)) throw new RangeError("Reflection probe atlas exceeds WebGL2 MAX_ARRAY_TEXTURE_LAYERS; no probes were silently dropped.");
+    if(baseSize>this.maxClusterTextureSize) throw new RangeError("Reflection probe cubemap exceeds WebGL2 MAX_TEXTURE_SIZE.");
+    const texture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,texture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY,levels.length,gl.RGBA16F,baseSize,baseSize,layers);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,levels.length>1?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    for(let mip=0;mip<levels.length;mip++){
+      const size=levels[mip].size;
+      for(let probeIndex=0;probeIndex<probes.length;probeIndex++){
+        for(let face=0;face<6;face++){
+          const source=probes[probeIndex].prefiltered[mip].faces[face];
+          const half=new Uint16Array(source.length);
+          for(let component=0;component<source.length;component++) half[component]=floatToHalf(source[component]);
+          const layer=probeIndex*6+face;
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,mip,0,0,layer,size,size,1,gl.RGBA,gl.HALF_FLOAT,half);
+        }
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+    return texture;
+  }
+
+  updateReflectionProbes(scene) {
+    const version=scene.reflectionProbeVersion??0;
+    if(version===this.reflectionProbeVersion) return;
+    const gl=this.gl;
+    const probes=Array.isArray(scene.reflectionProbes)?scene.reflectionProbes:[];
+    const oldTexture=this.reflectionProbeArrayTexture;
+    const nextTexture=this.uploadReflectionProbeArray(probes);
+    this.reflectionProbeArrayTexture=nextTexture;
+    this.reflectionProbeCount=probes.length;
+    this.reflectionProbeMaxMip=probes.length?probes[0].prefiltered.length-1:0;
+    const requiredHeight=Math.max(1,probes.length*3);
+    const values=new Float32Array(requiredHeight*4);
+    for(let index=0;index<probes.length;index++){
+      const probe=probes[index],base=index*12;
+      values.set([...probe.position,probe.intensity],base);
+      values.set([...probe.boundsMin,probe.fadeDistance],base+4);
+      values.set([...probe.boundsMax,0],base+8);
+    }
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,requiredHeight,0,gl.RGBA,gl.FLOAT,values);
+    this.reflectionProbeDataScratch=values;
+    this.reflectionProbeDataHeight=requiredHeight;
+    this.reflectionProbeVersion=version;
+    if(oldTexture&&oldTexture!==this.reflectionProbeFallbackTexture) gl.deleteTexture(oldTexture);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  bindReflectionProbeResources() {
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE13);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.reflectionProbeArrayTexture||this.reflectionProbeFallbackTexture);
+    gl.activeTexture(gl.TEXTURE14);
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.uniform1i(this.uniforms.uReflectionProbeCount,this.reflectionProbeCount||0);
+    gl.uniform1f(this.uniforms.uReflectionProbeMaxMip,this.reflectionProbeMaxMip||0);
+  }
+
   createPostTargets() {
     const gl = this.gl;
     if (this.postFramebuffer) gl.deleteFramebuffer(this.postFramebuffer);
     if (this.sceneColorTexture) gl.deleteTexture(this.sceneColorTexture);
+    if (this.sceneNormalTexture) gl.deleteTexture(this.sceneNormalTexture);
+    if (this.sceneReflectionTexture) gl.deleteTexture(this.sceneReflectionTexture);
+    if (this.sceneOpticsTexture) gl.deleteTexture(this.sceneOpticsTexture);
     if (this.sceneDepthTexture) gl.deleteTexture(this.sceneDepthTexture);
+    if(this.planarFramebuffer) gl.deleteFramebuffer(this.planarFramebuffer);
+    if(this.planarReflectionTexture) gl.deleteTexture(this.planarReflectionTexture);
+    this.sceneOpticsTexture=null;
+    this.planarFramebuffer=gl.createFramebuffer();
+    this.planarReflectionTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.planarReflectionTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
     this.postFramebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.postFramebuffer);
     this.sceneColorTexture = gl.createTexture();
@@ -359,6 +1203,25 @@ export class WebGL2Backend {
     this.postColorFormat = gl.RGBA16F;
     gl.texImage2D(gl.TEXTURE_2D,0,this.postColorFormat,this.canvas.width,this.canvas.height,0,gl.RGBA,this.postColorFormat===gl.RGBA16F?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.sceneColorTexture,0);
+    this.sceneNormalTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneNormalTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.sceneNormalTexture,0);
+    this.sceneReflectionTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneReflectionTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.sceneReflectionTexture,0);
+    this.sceneOpticsTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT3,gl.TEXTURE_2D,this.sceneOpticsTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
     this.sceneDepthTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
@@ -369,6 +1232,348 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.bindTexture(gl.TEXTURE_2D,null);
     if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 HDR framebuffer is incomplete: "+status);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.planarReflectionTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.sceneNormalTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.sceneReflectionTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT3,gl.TEXTURE_2D,this.sceneOpticsTexture,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,this.sceneDepthTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    const planarStatus=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(planarStatus!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 planar reflection framebuffer is incomplete: "+planarStatus);
+    this.createHiZTargets();
+    this.createTemporalTargets();
+    this.createFroxelTargets();
+  }
+
+  createTemporalTargets() {
+    const gl=this.gl;
+    if(this.historyFramebuffers) for(const framebuffer of this.historyFramebuffers) gl.deleteFramebuffer(framebuffer);
+    if(this.temporalColorTexture) gl.deleteTexture(this.temporalColorTexture);
+    for(const texture of this.historyColorTextures||[]) gl.deleteTexture(texture);
+    for(const texture of this.historyDepthTextures||[]) gl.deleteTexture(texture);
+    this.temporalColorTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.temporalColorTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+    this.historyColorTextures=Array.from({length:2},()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,this.canvas.width,this.canvas.height,0,gl.RGBA,gl.HALF_FLOAT,null);
+      return texture;
+    });
+    this.historyDepthTextures=Array.from({length:2},()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,this.canvas.width,this.canvas.height,0,gl.RED,gl.FLOAT,null);
+      return texture;
+    });
+    this.historyFramebuffers=Array.from({length:2},(_,index)=>{
+      const framebuffer=gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.temporalColorTexture,0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,this.historyColorTextures[index],0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT2,gl.TEXTURE_2D,this.historyDepthTextures[index],0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
+      const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 temporal SSR framebuffer is incomplete: "+status);
+      return framebuffer;
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    this.historyReadIndex=0;
+    this.historyValid=false;
+    this.previousViewProjection=new Float32Array(16);
+    this.inverseViewScratch=new Float32Array(16);
+  }
+
+  createHiZTargets() {
+    const gl=this.gl;
+    if(this.hiZFramebuffer) gl.deleteFramebuffer(this.hiZFramebuffer);
+    if(this.hiZTexture) gl.deleteTexture(this.hiZTexture);
+    this.hiZFramebuffer=gl.createFramebuffer();
+    this.hiZTexture=gl.createTexture();
+    this.hiZWidth=2**Math.ceil(Math.log2(this.canvas.width));
+    this.hiZHeight=2**Math.ceil(Math.log2(this.canvas.height));
+    this.hiZMipLevels=Math.floor(Math.log2(Math.max(this.hiZWidth,this.hiZHeight)))+1;
+    const maximumTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(this.hiZWidth>maximumTextureSize||this.hiZHeight>maximumTextureSize) throw new RangeError("Hi-Z pyramid exceeds WebGL2 MAX_TEXTURE_SIZE.");
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST_MIPMAP_NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_BASE_LEVEL,0);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,this.hiZMipLevels-1);
+    for(let level=0;level<this.hiZMipLevels;level++){
+      const width=Math.max(1,this.hiZWidth>>level);
+      const height=Math.max(1,this.hiZHeight>>level);
+      gl.texImage2D(gl.TEXTURE_2D,level,gl.R32F,width,height,0,gl.RED,gl.FLOAT,null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.hiZFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    if(status!==gl.FRAMEBUFFER_COMPLETE) throw new Error("WebGL2 Hi-Z framebuffer is incomplete: "+status);
+  }
+
+  createHiZProgram() {
+    const gl=this.gl;
+    const vertex=compileShader(gl,gl.VERTEX_SHADER,POST_VERTEX);
+    const fragment=compileShader(gl,gl.FRAGMENT_SHADER,HIZ_FRAGMENT);
+    this.hiZProgram=gl.createProgram();
+    gl.attachShader(this.hiZProgram,vertex);
+    gl.attachShader(this.hiZProgram,fragment);
+    gl.linkProgram(this.hiZProgram);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if(!gl.getProgramParameter(this.hiZProgram,gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(this.hiZProgram)||"Hi-Z pyramid shader link failed");
+    }
+    this.hiZUniforms={
+      sourceTexture:gl.getUniformLocation(this.hiZProgram,"uSourceTexture"),
+      copyDepth:gl.getUniformLocation(this.hiZProgram,"uCopyDepth"),
+      sourceMip:gl.getUniformLocation(this.hiZProgram,"uSourceMip")
+    };
+  }
+
+
+  createFroxelProgram() {
+    const gl=this.gl;
+    if(this.froxelProgram) gl.deleteProgram(this.froxelProgram);
+    const program=gl.createProgram();
+    const vertex=compileShader(gl,gl.VERTEX_SHADER,POST_VERTEX);
+    const fragment=compileShader(gl,gl.FRAGMENT_SHADER,FROXEL_FRAGMENT);
+    gl.attachShader(program,vertex);
+    gl.attachShader(program,fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){
+      const message=gl.getProgramInfoLog(program)||"Froxel shader link failed.";
+      gl.deleteProgram(program);
+      throw new Error(message);
+    }
+    this.froxelProgram=program;
+    const names=[
+      "uCurrentDepth","uPreviousDepth","uPreviousVolume","uPreviousAccumulation",
+      "uShadowAtlas","uClusterLightData","uClusterRange","uClusterIndices",
+      "uInverseProjection","uInverseView","uViewProjection",
+      "uPreviousViewProjection","uPreviousView","uFroxelParams","uClusterParams",
+      "uCascadeSplits","uCameraPosition","uLightDirection","uFogColor",
+      "uEnvironmentTop","uEnvironmentBottom","uEnvironmentIntensity","uScatteringAlbedo","uShadowTexel",
+      "uClusterIndexTextureWidth","uSlice","uHistoryValid"
+    ];
+    this.froxelUniforms=Object.fromEntries(names.map(name=>[name,gl.getUniformLocation(program,name)]));
+    this.froxelUniforms.uShadowViewProjection=gl.getUniformLocation(program,"uShadowViewProjection[0]");
+    gl.useProgram(program);
+    const samplers=[
+      ["uCurrentDepth",0],["uPreviousDepth",1],["uPreviousVolume",2],["uPreviousAccumulation",3],
+      ["uShadowAtlas",4],["uClusterLightData",5],["uClusterRange",6],["uClusterIndices",7]
+    ];
+    for(const [name,unit] of samplers) gl.uniform1i(this.froxelUniforms[name],unit);
+    gl.useProgram(null);
+  }
+
+  createFroxelTargets() {
+    const gl=this.gl;
+    const existingTextures=[
+      ...(this.froxelVolumeTextures||[]),...(this.froxelAccumulationTextures||[])
+    ];
+    for(const texture of existingTextures) gl.deleteTexture(texture);
+    if(this.froxelFramebuffer) gl.deleteFramebuffer(this.froxelFramebuffer);
+    this.froxelWidth=Math.ceil(this.canvas.width/8);
+    this.froxelHeight=Math.ceil(this.canvas.height/8);
+    this.froxelDepth=64;
+    const volumeBytes=this.froxelWidth*this.froxelHeight*this.froxelDepth*8*2;
+    const accumulationBytes=this.froxelWidth*this.froxelHeight*8*2;
+    const totalBytes=volumeBytes+accumulationBytes;
+    if(!Number.isSafeInteger(totalBytes)||totalBytes>256*1024*1024){
+      throw new RangeError("Froxel resources exceed the fixed 256 MiB budget; the engine will not silently reduce volume quality.");
+    }
+    const max3d=gl.getParameter(gl.MAX_3D_TEXTURE_SIZE);
+    if(this.froxelWidth>max3d||this.froxelHeight>max3d||this.froxelDepth>max3d){
+      throw new RangeError("Froxel volume exceeds WebGL2 MAX_3D_TEXTURE_SIZE.");
+    }
+    const makeVolume=()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D,texture);
+      gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA16F,this.froxelWidth,this.froxelHeight,this.froxelDepth);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_WRAP_R,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    const makeAccumulation=()=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA16F,this.froxelWidth,this.froxelHeight);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      return texture;
+    };
+    this.froxelVolumeTextures=Array.from({length:2},makeVolume);
+    this.froxelAccumulationTextures=Array.from({length:2},makeAccumulation);
+    this.froxelFramebuffer=gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.froxelFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[0],0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if(status!==gl.FRAMEBUFFER_COMPLETE){
+      throw new Error("WebGL2 froxel framebuffer is incomplete: "+status);
+    }
+    this.froxelReadIndex=0;
+    this.froxelHistoryValid=false;
+    this.froxelPreviousViewMatrix=null;
+    this.froxelPreviousViewProjection=new Float32Array(16);
+    this.froxelPreviousCameraPosition=null;
+  }
+
+  renderFroxelVolume(scene,projection,inverseProjection,viewProjection,viewMatrix,cameraPosition,cascades) {
+    const gl=this.gl;
+    if(!this.froxelProgram||!this.froxelFramebuffer) return;
+    const grid=this.clusteredLighting.grid;
+    const depthSlices=this.clusteredLighting.depthSlices;
+    if(!Number.isInteger(depthSlices)||depthSlices<1) throw new RangeError("Froxel clustered-light depth slice count is invalid.");
+    if(!mat4Invert(this.froxelInverseViewScratch||(this.froxelInverseViewScratch=new Float32Array(16)),viewMatrix)){
+      throw new Error("Froxel injection requires an invertible view matrix.");
+    }
+    const previousView=this.froxelPreviousViewMatrix||viewMatrix;
+    const previousViewProjection=this.froxelHistoryValid?this.froxelPreviousViewProjection:viewProjection;
+    let translationDelta=Infinity,rotationDelta=Infinity;
+    if(this.froxelPreviousCameraPosition&&this.froxelPreviousViewMatrix){
+      translationDelta=Math.hypot(
+        cameraPosition[0]-this.froxelPreviousCameraPosition[0],
+        cameraPosition[1]-this.froxelPreviousCameraPosition[1],
+        cameraPosition[2]-this.froxelPreviousCameraPosition[2]
+      );
+      rotationDelta=0;
+      for(const index of [0,1,2,4,5,6,8,9,10]){
+        rotationDelta=Math.max(rotationDelta,Math.abs(viewMatrix[index]-this.froxelPreviousViewMatrix[index]));
+      }
+    }
+    let projectionDelta=Infinity;
+    if(this.froxelPreviousProjection){
+      projectionDelta=0;
+      for(let index=0;index<16;index++) projectionDelta=Math.max(projectionDelta,Math.abs(projection[index]-this.froxelPreviousProjection[index]));
+    }
+    const historyAccepted=this.froxelHistoryValid&&this.historyValid&&translationDelta<8.0&&rotationDelta<0.35&&projectionDelta<0.001;
+    const readVolume=this.froxelReadIndex;
+    const writeVolume=1-readVolume;
+    const readDepth=this.historyDepthTextures[this.historyReadIndex];
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(true,true,true,true);
+    gl.useProgram(this.froxelProgram);
+    gl.bindVertexArray(this.postVao);
+    const u=this.froxelUniforms;
+    gl.uniformMatrix4fv(u.uInverseProjection,false,inverseProjection);
+    gl.uniformMatrix4fv(u.uInverseView,false,this.froxelInverseViewScratch);
+    gl.uniformMatrix4fv(u.uViewProjection,false,viewProjection);
+    gl.uniformMatrix4fv(u.uPreviousViewProjection,false,previousViewProjection);
+    gl.uniformMatrix4fv(u.uPreviousView,false,previousView);
+    const packedCascades=new Float32Array(48);
+    for(let cascade=0;cascade<3;cascade++) packedCascades.set(cascades.matrices[cascade],cascade*16);
+    gl.uniformMatrix4fv(u.uShadowViewProjection,false,packedCascades);
+    gl.uniform4f(u.uFroxelParams,0.08,180,Math.max(0,scene.fogDensity??0),historyAccepted?0.88:0);
+    gl.uniform4f(u.uClusterParams,grid.tilesX,grid.tilesY,grid.tileSize,depthSlices);
+    gl.uniform3f(u.uCascadeSplits,cascades.splits[1],cascades.splits[2],cascades.splits[3]);
+    gl.uniform3fv(u.uCameraPosition,cameraPosition);
+    const lightDirection=scene.lightDirection||[0,-1,0];
+    gl.uniform3f(u.uLightDirection,lightDirection[0],lightDirection[1],lightDirection[2]);
+    gl.uniform3fv(u.uFogColor,scene.fogColor||[0.25,0.34,0.37]);
+    gl.uniform3fv(u.uEnvironmentTop,scene.environmentTop||[0.2,0.25,0.3]);
+    gl.uniform3fv(u.uEnvironmentBottom,scene.environmentBottom||[0.1,0.12,0.14]);
+    gl.uniform1f(u.uEnvironmentIntensity,scene.environmentIntensity??1);
+    gl.uniform1f(u.uScatteringAlbedo,Math.max(0,Math.min(0.95,scene.fogScatteringAlbedo??0.72)));
+    gl.uniform2f(u.uShadowTexel,1/(this.shadowSize*3),1/this.shadowSize);
+    gl.uniform1i(u.uClusterIndexTextureWidth,this.clusterIndexTextureWidth);
+    gl.uniform1i(u.uHistoryValid,historyAccepted?1:0);
+    const bind2d=(unit,texture)=>{
+      gl.activeTexture(gl.TEXTURE0+unit);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+    };
+    bind2d(0,this.sceneDepthTexture);
+    bind2d(1,readDepth);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D,this.froxelVolumeTextures[readVolume]);
+    bind2d(4,this.shadowTexture);
+    bind2d(5,this.clusterLightTexture);
+    bind2d(6,this.clusterRangeTexture);
+    bind2d(7,this.clusterIndexTexture);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.froxelFramebuffer);
+    gl.viewport(0,0,this.froxelWidth,this.froxelHeight);
+    let accumulationRead=0,accumulationWrite=1;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[accumulationRead],0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.clearBufferfv(gl.COLOR,0,new Float32Array([0,0,0,1]));
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+    for(let slice=0;slice<this.froxelDepth;slice++){
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.froxelAccumulationTextures[accumulationWrite],0);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,this.froxelVolumeTextures[writeVolume],0,slice);
+      if(slice===0&&gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+        throw new Error("WebGL2 froxel MRT framebuffer is incomplete.");
+      }
+      bind2d(3,this.froxelAccumulationTextures[accumulationRead]);
+      gl.uniform1i(u.uSlice,slice);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      const swap=accumulationRead;accumulationRead=accumulationWrite;accumulationWrite=swap;
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    this.froxelReadIndex=writeVolume;
+    this.froxelPreviousViewMatrix=new Float32Array(viewMatrix);
+    this.froxelPreviousProjection=new Float32Array(projection);
+    this.froxelPreviousViewProjection.set(viewProjection);
+    this.froxelPreviousCameraPosition=Array.from(cameraPosition);
+    this.froxelHistoryValid=true;
+  }
+
+  generateHiZPyramid() {
+    const gl=this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(true,true,true,true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.hiZFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.useProgram(this.hiZProgram);
+    gl.bindVertexArray(this.postVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.hiZUniforms.sourceTexture,0);
+    gl.uniform1i(this.hiZUniforms.copyDepth,1);
+    gl.uniform1i(this.hiZUniforms.sourceMip,0);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,0);
+    gl.viewport(0,0,this.hiZWidth,this.hiZHeight);
+    gl.clearColor(1.0,0.0,0.0,1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.uniform1i(this.hiZUniforms.copyDepth,0);
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    for(let level=1;level<this.hiZMipLevels;level++){
+      const width=Math.max(1,this.hiZWidth>>level);
+      const height=Math.max(1,this.hiZHeight>>level);
+      gl.uniform1i(this.hiZUniforms.sourceMip,level-1);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,level);
+      gl.viewport(0,0,width,height);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   }
 
   setPostProcessSettings(settings) {
@@ -511,16 +1716,210 @@ export class WebGL2Backend {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
   }
 
-  render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null) {
+  uploadClusterTexture(texture,kind,width,height,internalFormat,format,type,data) {
+    const gl=this.gl;
+    const size=this.clusterTextureSizes[kind];
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    if(size.width!==width||size.height!==height){
+      gl.texImage2D(gl.TEXTURE_2D,0,internalFormat,width,height,0,format,type,data);
+      size.width=width; size.height=height;
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,format,type,data);
+    }
+  }
+
+  uploadWaterHeightField(scene) {
+    const foam=scene.waterSurfaceFoam;
+    if(foam!=null){
+      if(!(foam instanceof Float32Array)||foam.length!==256*256) throw new TypeError("scene.waterSurfaceFoam must be a 256x256 Float32Array.");
+      const gl=this.gl;
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,gl.FLOAT,foam);
+    }
+    const data=scene.waterSurfaceHeight;
+    if(data==null) return;
+    if(!(data instanceof Float32Array)||data.length!==256*256) {
+      throw new TypeError("scene.waterSurfaceHeight must be a 256x256 Float32Array.");
+    }
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,256,gl.RED,gl.FLOAT,data);
+  }
+
+  updateClusteredLighting(scene,viewMatrix,projectionMatrix) {
+    const gl=this.gl;
+    const clustered=buildClusteredLightLists({
+      lights:Array.isArray(scene.lights)?scene.lights:[],
+      viewMatrix,projectionMatrix,
+      width:this.canvas.width,height:this.canvas.height,
+      near:0.08,far:180,tileSize:64,depthSlices:24
+    });
+    const lightCount=Math.max(1,clustered.lightCount);
+    if(lightCount>this.maxClusterTextureSize){
+      throw new RangeError("Cluster light-data texture exceeds WebGL2 MAX_TEXTURE_SIZE; no lights are silently discarded.");
+    }
+    const lightData=clustered.lightCount?clustered.lightData:new Float32Array(16);
+    const rangeWidth=clustered.grid.tilesX;
+    const rangeHeight=clustered.grid.tilesY*clustered.depthSlices;
+    if(rangeWidth>this.maxClusterTextureSize||rangeHeight>this.maxClusterTextureSize){
+      throw new RangeError("Cluster range texture exceeds WebGL2 MAX_TEXTURE_SIZE; lights will not be silently discarded.");
+    }
+    const rangeData=new Uint32Array(rangeWidth*rangeHeight*2);
+    for(let cluster=0;cluster<clustered.clusterCount;cluster++){
+      const offset=cluster*2;
+      rangeData[offset]=clustered.clusterOffsets[cluster];
+      rangeData[offset+1]=clustered.clusterOffsets[cluster+1]-clustered.clusterOffsets[cluster];
+    }
+    const indexWidth=Math.min(this.maxClusterTextureSize,Math.max(1,Math.ceil(Math.sqrt(Math.max(1,clustered.totalAssignments)))));
+    const indexHeight=Math.max(1,Math.ceil(clustered.totalAssignments/indexWidth));
+    if(indexHeight>this.maxClusterTextureSize){
+      throw new RangeError("Cluster index texture exceeds WebGL2 MAX_TEXTURE_SIZE; no cluster members were dropped.");
+    }
+    const indexData=new Uint32Array(indexWidth*indexHeight);
+    if(clustered.totalAssignments) indexData.set(clustered.lightIndices);
+    this.uploadClusterTexture(this.clusterLightTexture,"light",4,lightCount,gl.RGBA32F,gl.RGBA,gl.FLOAT,lightData);
+    this.uploadClusterTexture(this.clusterRangeTexture,"range",rangeWidth,rangeHeight,gl.RG32UI,gl.RG_INTEGER,gl.UNSIGNED_INT,rangeData);
+    this.uploadClusterTexture(this.clusterIndexTexture,"index",indexWidth,indexHeight,gl.R32UI,gl.RED_INTEGER,gl.UNSIGNED_INT,indexData);
+    this.clusterIndexTextureWidth=indexWidth;
+    this.clusteredLighting=clustered;
+    return clustered;
+  }
+
+  renderPlanarReflectionCapture(scene,colorBatches,viewProjection,viewMatrix,cameraPosition,projection,cascades) {
+    const gl=this.gl;
+    const planar=scene.planarReflection;
+    const camera=scene.planarReflectionCamera;
+    this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
+    if(!planar?.enabled||!camera) return false;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.cullFace(gl.FRONT);
+    gl.useProgram(this.program);
+    gl.uniformMatrix4fv(this.uniforms.uViewProjection,false,camera.viewProjection);
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix,false,camera.view);
+    gl.uniform3fv(this.uniforms.uCameraPosition,camera.position);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,camera.viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,camera.plane);
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,1);
+    gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D,this.whiteTexture);
+
+    this.updateClusteredLighting(scene,camera.view,projection);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+
+    const weather=scene.weather||{};
+    for(const batch of colorBatches){
+      if(batch.transparent) continue;
+      const resource=this.getResource(batch.geometry);
+      this.uploadInstances(resource,batch.instanceData.subarray(0,batch.instanceCount*32));
+      const material=batch.material;
+      const color=material.color||[1,1,1];
+      gl.uniform4f(this.uniforms.uBaseColor,color[0],color[1],color[2],material.opacity??1);
+      gl.uniform4f(this.uniforms.uMaterial,material.metalness||0,material.roughness??0.72,0,material.unlit?1:0);
+      const emissive=material.emissiveColor||[0,0,0];
+      gl.uniform4f(this.uniforms.uEmissive,emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0);
+      gl.uniform4f(this.uniforms.uSurface,material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,
+        Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
+      const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
+      gl.uniform4f(this.uniforms.uWaterOptics,
+        Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),
+        Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
+      const probe=scene.reflectionProbe;
+      gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
+      gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
+      gl.uniform4f(this.uniforms.uWeather,weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0);
+      const textureId=material.baseColorMap?.id||material.baseColorMap;
+      const textureResource=textureId?this.materialTextures.get(textureId):null;
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D,textureResource?.texture||this.whiteTexture);
+      gl.uniform1f(this.uniforms.uHasBaseColorMap,textureResource?1:0);
+      gl.bindVertexArray(resource.vao);
+      gl.drawArraysInstanced(resource.topology==="line-list"?gl.LINES:gl.TRIANGLES,0,resource.count,batch.instanceCount);
+      this.drawCalls++;
+    }
+    gl.bindVertexArray(null);
+    gl.cullFace(gl.BACK);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.postFramebuffer);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2,gl.COLOR_ATTACHMENT3]);
+    gl.viewport(0,0,this.canvas.width,this.canvas.height);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(this.uniforms.uViewProjection,false,viewProjection);
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix,false,viewMatrix);
+    gl.uniform3fv(this.uniforms.uCameraPosition,cameraPosition);
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,camera.viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,camera.plane);
+
+    this.updateClusteredLighting(scene,viewMatrix,projection);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D,this.planarReflectionTexture);
+    return true;
+  }
+
+  render(scene, viewProjection, cameraPosition, timeSeconds, cascades, visibleObjects = scene.objects, batches = null, postSettings = null, projection = null, inverseProjection = null, viewMatrix = null) {
     const gl = this.gl;
     if (!gl || !this.program) return;
     if (postSettings) this.postSettings = postSettings;
     this.drawCalls = 0;
     const colorBatches = batches?.colorBatches || visibleObjects.map(object => ({
-      geometry: object._resolvedGeometry || object.geometry, material: object,
+      geometry: object._resolvedGeometry || object.geometry, material: object, objects: [object],
       instanceCount: 1, instanceData: object._fallbackInstanceData || (object._fallbackInstanceData = new Float32Array(32))
     }));
     this.usedResources.clear();
+    if(!projection) throw new Error("Clustered lighting requires the current camera projection matrix.");
+    this.updateAreaLights(scene);
+    this.updateReflectionProbes(scene);
+    const cameraViewMatrix=viewMatrix||scene.cameraViewMatrix||this.viewMatrixScratch;
+    if(!viewMatrix&&!scene.cameraViewMatrix) mat4LookAt(cameraViewMatrix,cameraPosition,scene.cameraTarget||[0,0.85,0]);
+    this.updateClusteredLighting(scene,cameraViewMatrix,projection);
+    this.uploadWaterHeightField(scene);
+    this.uploadRadianceCache(scene);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterLightTexture);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterRangeTexture);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,this.clusterIndexTexture);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,this.waterHeightTexture);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D,this.waterFoamTexture);
+    gl.uniform4i(this.uniforms.uClusterGrid,
+      this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,
+      this.clusteredLighting.depthSlices,this.clusteredLighting.grid.tileSize);
+    gl.uniform3f(this.uniforms.uClusterDepth,
+      this.clusteredLighting.near,this.clusteredLighting.far,
+      this.clusteredLighting.depthSlices/Math.log(this.clusteredLighting.far/this.clusteredLighting.near));
+    gl.uniform1i(this.uniforms.uClusterIndexTextureWidth,this.clusterIndexTextureWidth);
     const shadowBatches = batches?.shadowBatches || [];
     // Instance transforms are identical for all three cascades. Upload each
     // shadow batch once, then reuse the same GPU stream for every cascade.
@@ -556,9 +1955,8 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uShadowMap, 0);
     gl.uniform2f(this.uniforms.uShadowTexel, 1 / (this.shadowSize * 3), 1 / this.shadowSize);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
-    const viewMatrix = scene.cameraViewMatrix || this.viewMatrixScratch;
-    if (!scene.cameraViewMatrix) mat4LookAt(viewMatrix, cameraPosition, scene.cameraTarget || [0, 0.85, 0]);
-    gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, viewMatrix);
+    const activeViewMatrix = cameraViewMatrix;
+    gl.uniformMatrix4fv(this.uniforms.uViewMatrix, false, activeViewMatrix);
     const packedCascades = this.cascadeMatrixScratch;
     for (let cascade = 0; cascade < 3; cascade++) packedCascades.set(cascades.matrices[cascade], cascade * 16);
     gl.uniformMatrix4fv(this.uniforms["uLightViewProjection[0]"], false, packedCascades);
@@ -577,7 +1975,20 @@ export class WebGL2Backend {
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_CUBE_MAP,this.prefilterTexture);
     gl.uniform1f(this.uniforms.uEnvironmentReady,this.environmentReady?1:0);
+    const cacheOrigin=scene.radianceCacheOrigin||[0,0,0];
+    gl.uniform4f(this.uniforms.uRadianceCacheParams,scene.radianceCacheCellSize||1,32,32,32);
+    gl.uniform4f(this.uniforms.uRadianceCacheOrigin,cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,scene.radianceCacheVolume instanceof Float32Array?1:0);
+    gl.activeTexture(gl.TEXTURE15);
+    gl.bindTexture(gl.TEXTURE_3D,this.radianceCacheTexture);
     gl.uniform1f(this.uniforms.uPrefilterMaxMip,this.prefilterMaxMip||0);
+    gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,scene.planarReflectionCamera?.viewProjection||viewProjection);
+    gl.uniform4fv(this.uniforms.uCapturePlane,scene.planarReflectionCamera?.plane||new Float32Array([0,1,0,0]));
+    gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
+    this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
+    this.renderPlanarReflectionCapture(scene,colorBatches,viewProjection,cameraViewMatrix,cameraPosition,projection,cascades);
+    this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
 
     for (const batch of colorBatches) {
       const resource = this.getResource(batch.geometry);
@@ -586,6 +1997,19 @@ export class WebGL2Backend {
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
       gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
+      const emissive = material.emissiveColor || [0,0,0];
+      gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
+      gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
+      gl.uniform1f(this.uniforms.uPlanarReflectionWeight,scene.planarReflection?.enabled?Math.max(0,Math.min(1,material.planarReflectionWeight??0))*scene.planarReflection.weight:0);
+      const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
+      gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
+      const probe=scene.reflectionProbe;
+      gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
+      gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
+      const weather = scene.weather || {};
+      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
       const textureId=material.baseColorMap?.id||material.baseColorMap;
       const textureResource=textureId?this.materialTextures.get(textureId):null;
       gl.activeTexture(gl.TEXTURE3);
@@ -595,17 +2019,37 @@ export class WebGL2Backend {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
+        // Transparent overlays contribute only to HDR color. They must not
+        // replace opaque normal/material or environment-reflection MRT data.
+        gl.colorMaski(1,false,false,false,false);
+        gl.colorMaski(2,false,false,false,false);
+        gl.colorMaski(3,false,false,false,false);
       } else {
         gl.disable(gl.BLEND);
         gl.depthMask(true);
+        gl.colorMaski(1,true,true,true,true);
+        gl.colorMaski(2,true,true,true,true);
+        gl.colorMaski(3,true,true,true,true);
       }
       gl.bindVertexArray(resource.vao);
       gl.drawArraysInstanced(resource.topology === "line-list" ? gl.LINES : gl.TRIANGLES, 0, resource.count, batch.instanceCount);
+      if (batch.transparent) {
+        gl.colorMaski(1,true,true,true,true);
+        gl.colorMaski(2,true,true,true,true);
+        gl.colorMaski(3,true,true,true,true);
+      }
       this.drawCalls++;
     }
     gl.depthMask(true);
     gl.bindVertexArray(null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    this.generateHiZPyramid();
+    if(!projection||!inverseProjection||!activeViewMatrix) throw new Error("Temporal SSR requires current camera matrices.");
+    this.renderFroxelVolume(scene,projection,inverseProjection,viewProjection,activeViewMatrix,cameraPosition,cascades);
+    if(!mat4Invert(this.inverseViewScratch,activeViewMatrix)) throw new Error("Temporal SSR requires an invertible view matrix.");
+    const writeIndex=1-this.historyReadIndex;
+    const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
     gl.viewport(0,0,this.canvas.width,this.canvas.height);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -615,6 +2059,28 @@ export class WebGL2Backend {
     gl.bindTexture(gl.TEXTURE_2D,this.sceneColorTexture);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneNormalTexture);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneReflectionTexture);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,this.sceneOpticsTexture);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,this.historyColorTextures[this.historyReadIndex]);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,this.historyDepthTextures[this.historyReadIndex]);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_3D,this.froxelVolumeTextures[this.froxelReadIndex]);
+    gl.uniform1i(this.postUniforms.uFroxelVolume,8);
+    gl.uniform1i(this.postUniforms.uHiZMaxMip,this.hiZMipLevels-1);
+    gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
+    gl.uniform1i(this.postUniforms.uHistoryValid,this.historyValid?1:0);
+    gl.uniformMatrix4fv(this.postUniforms.uInverseViewMatrix,false,this.inverseViewScratch);
+    gl.uniformMatrix4fv(this.postUniforms.uPreviousViewProjectionMatrix,false,previousViewProjection);
+    gl.uniformMatrix4fv(this.postUniforms.uInverseProjectionMatrix,false,inverseProjection);
+    gl.uniformMatrix4fv(this.postUniforms.uProjectionMatrix,false,projection);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
     gl.uniform2f(this.postUniforms.uResolution,this.canvas.width,this.canvas.height);
@@ -624,8 +2090,17 @@ export class WebGL2Backend {
     gl.uniform4f(this.postUniforms.uLensParams,0.08,180,
       this.postSettings.bloomRadius,this.postSettings.focusRange);
     gl.uniform1f(this.postUniforms.uFocusDistance,this.postSettings.focusDistance);
+    gl.uniform1f(this.postUniforms.uExposure,this.postSettings.exposure??1.0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
+    gl.blitFramebuffer(0,0,this.canvas.width,this.canvas.height,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    this.historyReadIndex=writeIndex;
+    this.historyValid=true;
+    this.previousViewProjection.set(viewProjection);
     gl.enable(gl.DEPTH_TEST);
     for (const [geometry, resource] of this.resources) {
       if (!this.usedResources.has(geometry)) {
@@ -645,11 +2120,39 @@ export class WebGL2Backend {
       this.gl.deleteVertexArray(resource.vao);
     }
     this.resources.clear();
+    if(this.clusterLightTexture) this.gl.deleteTexture(this.clusterLightTexture);
+    if(this.clusterRangeTexture) this.gl.deleteTexture(this.clusterRangeTexture);
+    if(this.clusterIndexTexture) this.gl.deleteTexture(this.clusterIndexTexture);
+    if(this.waterHeightTexture) this.gl.deleteTexture(this.waterHeightTexture);
+    if(this.waterFoamTexture) this.gl.deleteTexture(this.waterFoamTexture);
+    if(this.radianceCacheTexture) this.gl.deleteTexture(this.radianceCacheTexture);
+    if(this.ltcMatrixTexture) this.gl.deleteTexture(this.ltcMatrixTexture);
+    if(this.ltcAmplitudeTexture) this.gl.deleteTexture(this.ltcAmplitudeTexture);
+    if(this.areaLightTexture) this.gl.deleteTexture(this.areaLightTexture);
+    if(this.reflectionProbeArrayTexture&&this.reflectionProbeArrayTexture!==this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeArrayTexture);
+    if(this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeFallbackTexture);
+    if(this.reflectionProbeDataTexture) this.gl.deleteTexture(this.reflectionProbeDataTexture);
+    for(const texture of this.froxelVolumeTextures||[]) this.gl.deleteTexture(texture);
+    for(const texture of this.froxelAccumulationTextures||[]) this.gl.deleteTexture(texture);
+    if(this.froxelFramebuffer) this.gl.deleteFramebuffer(this.froxelFramebuffer);
+    if(this.froxelProgram) this.gl.deleteProgram(this.froxelProgram);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
     if(this.postFramebuffer) this.gl.deleteFramebuffer(this.postFramebuffer);
+    for(const framebuffer of this.historyFramebuffers||[]) this.gl.deleteFramebuffer(framebuffer);
+    if(this.hiZFramebuffer) this.gl.deleteFramebuffer(this.hiZFramebuffer);
+    if(this.hiZTexture) this.gl.deleteTexture(this.hiZTexture);
+    if(this.hiZProgram) this.gl.deleteProgram(this.hiZProgram);
     if(this.sceneColorTexture) this.gl.deleteTexture(this.sceneColorTexture);
+    if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
+    if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
+    if(this.sceneOpticsTexture) this.gl.deleteTexture(this.sceneOpticsTexture);
+    if(this.planarFramebuffer) this.gl.deleteFramebuffer(this.planarFramebuffer);
+    if(this.planarReflectionTexture) this.gl.deleteTexture(this.planarReflectionTexture);
+    if(this.temporalColorTexture) this.gl.deleteTexture(this.temporalColorTexture);
+    for(const texture of this.historyColorTextures||[]) this.gl.deleteTexture(texture);
+    for(const texture of this.historyDepthTextures||[]) this.gl.deleteTexture(texture);
     if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
     if(this.postProgram) this.gl.deleteProgram(this.postProgram);
     if(this.postVao) this.gl.deleteVertexArray(this.postVao);

@@ -7,6 +7,7 @@ const FIXED_SETTINGS = Object.freeze({
   sampleCount: 8,
   bloomThreshold: 1.12,
   bloomRadius: 1.6,
+  exposure: 1.0,
   focusDistance: 12,
   focusRange: 5.5
 });
