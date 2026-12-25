@@ -11,7 +11,7 @@ const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
 test("froxel lattice is a fixed 8-pixel by 64 logarithmic depth grid",()=>{
   const grid=createFroxelGrid(1921,1081);
   assert.deepEqual([grid.width,grid.height,grid.depth,grid.tileSize],[241,136,64,8]);
-  const first=froxelSliceDepth(grid,0,true),last=froxelSliceDepth(grid,63,true);
+  const first=froxelSliceDepth(grid,0,true),last=froxelSliceDepth(grid,64,true);
   assert.ok(Math.abs(first-grid.near)<1e-9);
   assert.ok(Math.abs(last-grid.far)<1e-8);
   assert.equal(froxelSliceForDepth(grid,grid.near),0);
@@ -24,7 +24,7 @@ test("froxel depth partition is monotonic and approximately uniform in log space
   const grid=createFroxelGrid(1280,720);
   let previous=grid.near;
   let previousStep=0;
-  for(let slice=0;slice<64;slice++){
+  for(let slice=0;slice<=64;slice++){
     const next=froxelSliceDepth(grid,slice,true);
     assert.ok(next>previous);
     const step=Math.log(next/previous);
