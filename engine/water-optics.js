@@ -69,14 +69,14 @@ export class WaterDropletSystem {
           (a.position[1]-b.position[1])**2+(a.position[2]-b.position[2])**2;
         if(distanceSquared>Math.max(thresholdSquared,(a.radius+b.radius)**2*0.36)) continue;
         const volumeA=a.radius**3,volumeB=b.radius**3,total=volumeA+volumeB;
+        const mergedRadius=Math.cbrt(total);
+        if(mergedRadius>0.12) continue;
         const inverse=1/total;
         for(let axis=0;axis<3;axis++){
           a.position[axis]=(a.position[axis]*volumeA+b.position[axis]*volumeB)*inverse;
           a.velocity[axis]=(a.velocity[axis]*volumeA+b.velocity[axis]*volumeB)*inverse;
           a.surfaceVelocity[axis]=(a.surfaceVelocity[axis]*volumeA+b.surfaceVelocity[axis]*volumeB)*inverse;
         }
-        const mergedRadius=Math.cbrt(total);
-        if(mergedRadius>0.12) continue;
         a.radius=mergedRadius;
         a.age=Math.min(a.age,b.age);
         a.lifetime=Math.max(a.lifetime,b.lifetime);
