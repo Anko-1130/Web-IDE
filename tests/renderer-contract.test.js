@@ -637,3 +637,62 @@ test("WebGL2 froxel sampler and post sampler bindings do not collide with LTC or
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uReflectionProbeData,14\)/);
   assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<15/);
 });
+
+test("world-space Radiance Cache is sampled by both material backends and updated by the renderer",async()=>{
+  const [webgpu,webgl,renderer]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js"),readEngineFile("renderer.js")
+  ]);
+  assert.match(webgpu,/@group\(0\) @binding\(13\) var radianceCacheTexture: texture_3d/);
+  assert.match(webgpu,/radianceCacheSampler/);
+  assert.match(webgpu,/textureSampleLevel\(radianceCacheTexture/);
+  assert.match(webgpu,/minBindingSize:768/);
+  assert.match(webgpu,/createRadianceCacheResources\(\)/);
+  assert.match(webgpu,/uploadRadianceCache\(scene\)/);
+  assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,0,0,0\],188\)/);
+  assert.match(webgl,/uniform sampler3D uRadianceCache/);
+  assert.match(webgl,/texture\(uRadianceCache,cacheUv\)/);
+  assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F,32,32,32\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uRadianceCache,15\)/);
+  assert.match(webgl,/uploadRadianceCache\(scene\)/);
+  assert.match(renderer,/new WorldRadianceCache/);
+  assert.match(renderer,/setRadianceCacheSamples\(/);
+  assert.match(renderer,/refreshRadianceCache\(/);
+  assert.match(renderer,/exportIrradianceVolume/);
+});
+
+test("water droplet materials activate optical transmission in both backends",async()=>{
+  const [webgpu,webgl,renderer]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js"),readEngineFile("renderer.js")
+  ]);
+  assert.match(webgpu,/waterParams: vec4<f32>/);
+  assert.match(webgpu,/max\(wetness,uniforms\.waterParams\.x\)/);
+  assert.match(webgl,/uniform float uWaterDroplet/);
+  assert.match(webgl,/max\(wetness,uWaterDroplet\)/);
+  assert.match(renderer,/waterDroplet:true/);
+  assert.match(renderer,/spawnWaterDroplet\(/);
+  assert.match(renderer,/updateWaterDropletEffects\(/);
+  assert.match(renderer,/waterSurface\.addImpact\(drip\.x,drip\.z,drip\.impulse,drip\.radius\)/);
+});
+
+test("water refraction rejects foreground depth and gates Beer-Lambert transmission",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  for(const source of [webgpu,webgl]){
+    assert.match(source,/behindDepth<=centerDepth\+minimumThickness/);
+    assert.match(source,/refractOffset\*=0\.5/);
+    assert.match(source,/thicknessConfidence=smoothstep/);
+    assert.match(source,/exp\(-max\(optics\.rgb/);
+    assert.match(source,/1\.0-fresnel\).*thicknessConfidence/);
+  }
+});
+
+test("WebGL2 froxel uses the same bounded multi-scattering phase orders as WebGPU",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/froxelMultipleScatteringPhase/);
+  assert.match(webgl,/multipleScatteringPhase/);
+  assert.match(webgl,/phaseHGAnisotropy\(c,g\*g\*g\)/);
+  assert.match(webgl,/translationDelta<8\.0&&rotationDelta<0\.35/);
+});
