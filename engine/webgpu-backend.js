@@ -460,6 +460,7 @@ fn evaluateReflectionProbes(worldPosition:vec3<f32>,reflectionDirection:vec3<f32
   for(var probeIndex=0u;probeIndex<count;probeIndex=probeIndex+1u){
     let base=1u+probeIndex*3u;
     let positionIntensity=reflectionProbeData[base];
+    if(positionIntensity.w<=0.0){continue;}
     let boundsMinFade=reflectionProbeData[base+1u];
     let boundsMax=reflectionProbeData[base+2u].xyz;
     let projected=boxProjectForProbe(worldPosition,reflectionDirection,positionIntensity.xyz,boundsMinFade.xyz,boundsMax,boundsMinFade.w);
