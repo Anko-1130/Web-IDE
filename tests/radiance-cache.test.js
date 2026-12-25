@@ -89,3 +89,19 @@ test("radiance cache exports deterministic RGBA world volume and clears state",(
   assert.equal(cache.cells.size,0);
   assert.deepEqual(cache.sampleRadiance([0.5,0.5,0.5]),[0,0,0]);
 });
+
+test("GPU irradiance volume exports the accumulated indirect contribution from every bounce",()=>{
+  const cache=opposingPair(0);
+  cache.update({bounceCount:4});
+  const volume=cache.exportIrradianceVolume({origin:[0,0,0],width:2,height:1,depth:1});
+  assert.equal(volume.length,8);
+  assert.ok(volume[0]>0,"the emissive cell receives indirect transport from the opposing surface");
+  assert.ok(volume[4]>0,"the receiving cell receives the first-bounce irradiance");
+  assert.equal(volume[3],1);
+  assert.equal(volume[7],1);
+  const oneBounce=opposingPair(0);
+  oneBounce.update({bounceCount:1});
+  const first=oneBounce.exportIrradianceVolume({origin:[0,0,0],width:2,height:1,depth:1});
+  assert.ok(volume[0]>first[0],"later bounces must contribute to the exported irradiance field");
+});
+
