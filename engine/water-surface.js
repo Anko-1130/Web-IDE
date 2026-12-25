@@ -230,6 +230,7 @@ export class WaterSurfaceSimulation {
     const windX = weather.windX ?? 0;
     const windZ = weather.windZ ?? 0;
     if (!finite(windX) || !finite(windZ)) throw new TypeError("Wind components must be finite.");
+    if(Math.abs(windX)>18||Math.abs(windZ)>18) throw new RangeError("Water wind components must be within the rain system range [-18, 18].");
     this.windX=windX;
     this.windZ=windZ;
     if(rainImpactEvents!==null&&!Array.isArray(rainImpactEvents)) {
