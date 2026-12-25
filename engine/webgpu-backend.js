@@ -658,7 +658,7 @@ struct FroxelUniforms {
 @group(1) @binding(0) var<storage,read> froxelLightData:array<vec4<f32>>;
 
 fn froxelReconstructViewDepth(uv:vec2<f32>,rawDepth:f32)->f32 {
-  let clip=vec4<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,rawDepth*2.0-1.0,1.0);
+  let clip=vec4<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,rawDepth,1.0);
   let view=froxelUniforms.inverseProjection*clip;
   if(abs(view.w)<1e-8){return froxelUniforms.depthFog.y;}
   return max(0.0001,-view.z/view.w);
