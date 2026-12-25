@@ -1,6 +1,7 @@
 import { floatToHalf } from "./half-float.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
 import { WATER_FIELD_SIZE } from "./water-surface.js";
+import { mat4Invert } from "./math.js";
 
 const WGSL = `
 const WATER_FIELD_SIZE: u32 = 256u;
@@ -440,7 +441,9 @@ struct PostUniforms {
   params: vec4<f32>,
   lens: vec4<f32>,
   depth: vec4<f32>,
-  hizScale: vec4<f32>
+  hizScale: vec4<f32>,
+  inverseView: mat4x4<f32>,
+  previousViewProjection: mat4x4<f32>
 };
 @group(0) @binding(0) var sceneTexture: texture_2d<f32>;
 @group(0) @binding(1) var depthTexture: texture_depth_2d;
@@ -450,6 +453,8 @@ struct PostUniforms {
 @group(0) @binding(5) var reflectionTexture: texture_2d<f32>;
 @group(0) @binding(6) var opticsTexture: texture_2d<f32>;
 @group(0) @binding(7) var hiZTexture: texture_2d<f32>;
+@group(0) @binding(8) var historyTexture: texture_2d<f32>;
+@group(0) @binding(9) var historyDepthTexture: texture_2d<f32>;
 struct FullscreenOutput { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> };
 @vertex fn fullscreenVertex(@builtin(vertex_index) index:u32)->FullscreenOutput{
   var out:FullscreenOutput;
@@ -548,7 +553,12 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
   let confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
   return vec4<f32>(colorAt(hitUv),confidence);
 }
-@fragment fn fullscreenFragment(input:FullscreenOutput)->@location(0) vec4<f32>{
+struct PostOutput {
+  @location(0) color: vec4<f32>,
+  @location(1) history: vec4<f32>,
+  @location(2) historyDepth: f32
+};
+@fragment fn fullscreenFragment(input:FullscreenOutput)->PostOutput{
   let dimensions=textureDimensions(sceneTexture);
   let dimensionsF=vec2<f32>(dimensions);
   let texel=1.0/dimensionsF;
@@ -558,17 +568,43 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
   let normalData=textureLoad(normalTexture,vec2<i32>(input.position.xy),0);
   let roughness=normalData.z;
   let metallic=normalData.w;
+  var temporalReflection=vec4<f32>(0.0);
+  var currentViewPosition=vec3<f32>(0.0);
+  var currentViewNormal=vec3<f32>(0.0,0.0,1.0);
   if(metallic>=0.0&&roughness<0.88&&rawDepth<0.999999){
-    let viewPosition=reconstructViewPosition(input.uv,rawDepth);
-    let viewNormal=decodeOctahedral(normalData.xy);
-    let reflection=traceSSR(input.uv,viewPosition+viewNormal*0.035,reflect(normalize(viewPosition),viewNormal),roughness,dimensions);
-    if(reflection.a>0.0){
+    currentViewPosition=reconstructViewPosition(input.uv,rawDepth);
+    currentViewNormal=decodeOctahedral(normalData.xy);
+    temporalReflection=traceSSR(input.uv,currentViewPosition+currentViewNormal*0.035,
+      reflect(normalize(currentViewPosition),currentViewNormal),roughness,dimensions);
+    if(settings.depth.z>0.5){
+      let worldPosition=settings.inverseView*vec4<f32>(currentViewPosition,1.0);
+      let previousClip=settings.previousViewProjection*worldPosition;
+      if(previousClip.w>0.0001){
+        let previousNdc=previousClip.xyz/previousClip.w;
+        let previousUv=vec2<f32>(previousNdc.x*0.5+0.5,0.5-previousNdc.y*0.5);
+        if(all(previousUv>vec2<f32>(0.002))&&all(previousUv<vec2<f32>(0.998))){
+          let previousCoord=clamp(vec2<i32>(previousUv*dimensionsF),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
+          let previousDepth=textureLoad(historyDepthTexture,previousCoord,0).r;
+          let expectedDepth=previousNdc.z*0.5+0.5;
+          let depthAgreement=1.0-smoothstep(0.0015,0.018,abs(previousDepth-expectedDepth));
+          let history=textureLoad(historyTexture,previousCoord,0);
+          let historyWeight=clamp(history.a*depthAgreement*0.88,0.0,0.88);
+          if(depthAgreement>0.0&&history.a>0.001){
+            temporalReflection=vec4<f32>(
+              mix(temporalReflection.rgb,history.rgb,historyWeight),
+              max(temporalReflection.a,historyWeight)
+            );
+          }
+        }
+      }
+    }
+    if(temporalReflection.a>0.0){
       let environmentSpecular=textureSample(reflectionTexture,postSampler,input.uv).rgb;
-      let viewDirection=normalize(-viewPosition);
-      let dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,viewNormal),0.0),5.0);
+      let viewDirection=normalize(-currentViewPosition);
+      let dielectricFresnel=0.04+0.96*pow(1.0-max(dot(viewDirection,currentViewNormal),0.0),5.0);
       let reflectionFresnel=mix(dielectricFresnel,1.0,clamp(metallic,0.0,1.0));
-      let screenSpecular=reflection.rgb*reflectionFresnel;
-      color+=(screenSpecular-environmentSpecular)*reflection.a;
+      let screenSpecular=temporalReflection.rgb*reflectionFresnel;
+      color+=(screenSpecular-environmentSpecular)*temporalReflection.a;
     }
   }
   var occlusion=0.0;
@@ -614,7 +650,11 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(0.0,2.0)).rgb)*0.25;
   color=mix(color,blur,blurAmount);
   color=aces((color*ao+bloom)*max(settings.depth.y,0.0001));
-  return vec4<f32>(pow(color,vec3<f32>(1.0/2.2)),1.0);
+  var output:PostOutput;
+  output.color=vec4<f32>(pow(color,vec3<f32>(1.0/2.2)),1.0);
+  output.history=temporalReflection;
+  output.historyDepth=rawDepth;
+  return output;
 }
 
 `;
@@ -665,7 +705,7 @@ export class WebGPUBackend {
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
-    this.postUniformScratch = new Float32Array(48);
+    this.postUniformScratch = new Float32Array(80);
     this.localLightOverflowReported = false;
   }
 
@@ -1040,7 +1080,7 @@ export class WebGPUBackend {
     });
     this.hiZView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:this.hiZMipLevelCount});
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
-    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:320,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.postBindGroup=this.device.createBindGroup({
       layout:this.postBindGroupLayout,
       entries:[
@@ -1061,11 +1101,13 @@ export class WebGPUBackend {
       {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:192}},
+      {binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:320}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}}
+      {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
     ]});
     const module=this.device.createShaderModule({code:POST_WGSL});
     const info=await module.getCompilationInfo();
@@ -1074,7 +1116,9 @@ export class WebGPUBackend {
     this.postPipeline=this.device.createRenderPipeline({
       layout:this.device.createPipelineLayout({bindGroupLayouts:[this.postBindGroupLayout]}),
       vertex:{module,entryPoint:"fullscreenVertex"},
-      fragment:{module,entryPoint:"fullscreenFragment",targets:[{format:this.format}]},
+      fragment:{module,entryPoint:"fullscreenFragment",targets:[
+        {format:this.format},{format:"rgba16float"},{format:"r32float"}
+      ]},
       primitive:{topology:"triangle-list"}
     });
   }
