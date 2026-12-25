@@ -18,7 +18,7 @@ test("creates mirrored camera, view and projection-view matrices",()=>{
   mat4Perspective(projection,Math.PI/3,1.5,0.08,180);
   const reflected=createPlanarReflectionCamera(view,projection,[0,1,0,0]);
   assert.ok(reflected.position[1]<0);
-  assert.ok(reflected.forward[1]<0);
+  assert.ok(reflected.forward[1]>0);
   assert.equal(reflected.view.length,16);
   assert.equal(reflected.viewProjection.length,16);
   assert.ok(reflected.view.every(Number.isFinite));
