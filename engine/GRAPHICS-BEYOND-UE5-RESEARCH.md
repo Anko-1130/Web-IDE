@@ -116,3 +116,29 @@ A feature is not graphically superior merely because it exists or runs faster. T
 - Latest confirmed GitHub Actions run: **61 tests passed, 0 failed**.
 - Tests cover deterministic CPU algorithms, clustered light membership/overflow boundaries, backend resource and shader-source contracts, volumetric integration source contracts, shallow-water numerical stability and the shared water-texture path.
 - These tests do not establish runtime GPU shader compilation or perceptual superiority over UE5. No such superiority claim is made until same-condition captures are produced and compared against a converged reference.
+
+
+## 5. Rendering frontier audit — 2026-12-25
+
+This audit distinguishes implemented shader mathematics from a complete renderer feature. A helper, uniform, texture allocation or shader branch alone is not counted as completion.
+
+| Requested capability | Current verified code state | Remaining completion work |
+|---|---|---|
+| Multiple-scattering GGX | A multiple-scattering energy-compensation term is present in the direct-light BRDF in WGSL and GLSL. | Verify its normalization against a numerical hemispherical reference; apply consistent compensation to all IBL and area-light paths; test grazing angles and high metallic/low roughness cases. |
+| LTC area lights | Not implemented. | Generate and license/provenance-track fitted LTC matrix and amplitude LUTs; implement polygon horizon clipping and edge integration; connect rectangular emitters and material BRDF to both backends; validate against high-sample integration. |
+| Multiple-bounce GI | Not implemented. | Build a world-space radiance cache with visibility-aware updates, multi-bounce energy transport, disocclusion handling and a converged reference comparison. |
+| Hi-Z SSR | Implemented in WebGPU and WebGL2: hierarchical depth construction and mip traversal exist. | Validate conservative depth reduction, odd/non-power-of-two dimensions, edge padding, thickness, and missed-hit behavior against a ray-traced reference. |
+| Temporal SSR | Implemented in both backends with previous view-projection, history color/depth and depth agreement. | Add robust normal/roughness/material disocclusion tests, camera cuts, object motion rejection, neighborhood clamping and confidence-aware history validation. |
+| Planar Reflection capture | Real mirrored-camera capture pass is implemented in WebGL2, including clip-plane discard and reflected culling. | Implement equivalent WebGPU capture, separate capture resources and correct per-capture clustered-light data; test multiple planes, resize, clipping and recursion prevention. |
+| Reflection Probe box projection | Box-projection math exists in CPU and both shader paths. | Current render path exposes a single probe descriptor and reuses the global environment cubemap; add independently captured/stored probe cubemaps, multiple-probe selection/blending, mip handling and per-probe validity. |
+| Water refraction / absorption | Screen-space refraction offset and depth-difference Beer–Lambert absorption are present in both post paths. | Validate foreground rejection, disocclusion, depth discontinuities, total internal reflection handling and physically meaningful thickness/IOR inputs. |
+| Water foam / splashes / rain coupling | Shallow-water field, foam evolution, rain particle impact events and splash geometry are connected in the renderer. | Add foam advection/decay validation, splash-to-impact visual coherence, droplets on camera/vehicles/surfaces and robust non-periodic scene-boundary handling. |
+| Froxel volume / temporal reprojection | Not implemented; current atmosphere is a 32-segment per-fragment single-scattering view-ray integration. | Add 3D froxel injection/integration, history reprojection with depth/volume rejection, camera-cut invalidation and stable compositing in both backends. |
+| Multiple scattering atmosphere | Not implemented. | Add energy-conserving multi-scattering approximation or precomputed transport, validated against high-sample volumetric reference. |
+| Point/Spot volumetric shadows | Not implemented. | Add local-light shadow representations and inject visibility into volumetric transport; point-light cube shadows and spot projections require separate resource and filtering paths. |
+| Light Shafts | Not implemented as a distinct transport/post effect. | Add physically grounded volumetric source integration and temporal stability rather than a screen-space radial-blur substitute. |
+
+### Validation
+- The latest GitHub Actions run after correcting the mirrored-camera expectation passed **73/73 tests**.
+- The corrected test now expects a camera above the reflecting plane looking downward to mirror below the plane and look upward; the previous assertion had the reflected forward direction reversed.
+- Repository tests do not replace real GPU shader compilation or reference-image comparison. The renderer feature-completion policy remains repository-level automated validation; physical-device testing is optional.
