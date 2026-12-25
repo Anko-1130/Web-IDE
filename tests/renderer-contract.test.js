@@ -306,3 +306,29 @@ test("multiple-scattering GGX and water optics use a dedicated HDR MRT on both b
   assert.match(renderer,/updateWaterSplashEffects/);
   assert.match(renderer,/weather-water-splash/);
 });
+
+
+test("both backends build a padded min-depth Hi-Z pyramid and consume it in SSR", async () => {
+  const [webgpu,webgl] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/const HIZ_WGSL/);
+  assert.match(webgpu,/texture_storage_2d<r32float,write>/);
+  assert.match(webgpu,/fn copyDepth/);
+  assert.match(webgpu,/fn reduceMin/);
+  assert.match(webgpu,/createHiZPipelines\(\)/);
+  assert.match(webgpu,/encodeHiZPyramid\(encoder\)/);
+  assert.match(webgpu,/textureNumLevels\(hiZTexture\)/);
+  assert.match(webgpu,/textureLoad\(hiZTexture,coord,u32\(mip\)\)/);
+  assert.match(webgpu,/hiZWidth=2\*\*Math\.ceil\(Math\.log2\(this\.canvas\.width\)\)/);
+  assert.match(webgl,/const HIZ_FRAGMENT/);
+  assert.match(webgl,/createHiZTargets\(\)/);
+  assert.match(webgl,/generateHiZPyramid\(\)/);
+  assert.match(webgl,/uniform sampler2D uHiZTexture/);
+  assert.match(webgl,/uHiZMaxMip/);
+  assert.match(webgl,/texelFetch\(uHiZTexture,coordinate,mip\)/);
+  assert.match(webgl,/textureLod\(uSourceTexture/);
+  assert.match(webgl,/hiZWidth=2\*\*Math\.ceil\(Math\.log2\(this\.canvas\.width\)\)/);
+  assert.match(webgl,/gl\.R32F/);
+});
