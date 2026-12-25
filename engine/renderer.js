@@ -1,6 +1,6 @@
 import {
   extractFrustumPlanes, sphereIntersectsFrustum,
-  mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, clamp
+  mat4LookAt, mat4Multiply, mat4Orthographic, mat4Perspective, mat4Invert, clamp
 } from "./math.js";
 import { createDefaultScene } from "./scene.js";
 import { WebGL2Backend } from "./webgl2-backend.js";
@@ -10,6 +10,14 @@ import { buildDirectionalCascades } from "./shadow-cascades.js";
 import { getPostProcessSettings } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
+import { createRainStreakGeometry, createWaterSplashGeometry, createSphere } from "./geometry.js";
+import { RainSystem } from "./weather.js";
+import { WaterSurfaceSimulation } from "./water-surface.js";
+import { WaterDropletSystem } from "./water-optics.js";
+import { validateReflectionProbe,validateReflectionProbes } from "./reflection-probes.js";
+import { validateAreaLight } from "./ltc-area-lights.js";
+import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
+import { WorldRadianceCache } from "./radiance-cache.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -23,6 +31,71 @@ export class EngineRenderer {
     this.onCanvas = callbacks.onCanvas || (() => {});
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
+    this.scene.reflectionProbe = null;
+    this.scene.planarReflection = null;
+    this.rainSystem = new RainSystem(createRainStreakGeometry());
+    this.waterSurface = new WaterSurfaceSimulation();
+    this.waterDropletSystem=new WaterDropletSystem({capacity:128});
+    this.waterDropletSurfaceResolver=null;
+    this.waterDropletGeometry=createSphere(12,8);
+    this.waterDropletObjects=Array.from({length:128},(_,index)=>({
+      name:"Surface water droplet "+index,
+      geometry:this.waterDropletGeometry,
+      position:[0,-1000,0],
+      scale:[0,0,0],
+      color:[0.96,0.985,1.0],
+      metalness:0,
+      roughness:0.045,
+      opacity:1,
+      wetness:0,
+      puddleStrength:0,
+      rippleStrength:0,
+      waterDroplet:true,
+      transmission:1,
+      waterAbsorptionColor:[0.025,0.008,0.003],
+      castShadow:false,
+      instanceBatchGroup:"water-droplets"
+    }));
+    this.radianceCache = new WorldRadianceCache({
+      cellSize:1,maxCells:8192,neighborRadius:1,maxBounces:4,temporalWeight:0.55
+    });
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheBounceCount=4;
+    this.radianceCacheUpdateInterval=0.25;
+    this.radianceCacheAccumulator=0;
+    this.radianceCacheOrigin=[-16,-16,-16];
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheOrigin=this.radianceCacheOrigin;
+    this.scene.radianceCacheCellSize=1;
+    this.scene.radianceCacheVersion=0;
+    this.scene.waterSurfaceHeight = this.waterSurface.height;
+    this.scene.waterSurfaceFoam = this.waterSurface.foam;
+    this.waterSplashGeometry=createWaterSplashGeometry();
+    this.waterSplashStates=new Array(96).fill(null);
+    this.waterSplashCursor=0;
+    this.waterSplashObjects=this.waterSplashStates.map((_,index)=>({
+      name:"Rain impact splash "+index,
+      geometry:this.waterSplashGeometry,
+      position:[0,-1000,0],
+      scale:[0,0,0],
+      color:[0.72,0.86,0.93],
+      metalness:0,
+      roughness:0.18,
+      opacity:0,
+      unlit:true,
+      instanceBatchGroup:"weather-water-splash",
+      castShadow:false,
+      rotationY:0
+    }));
+    this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
+    this.scene.weather = {
+      timeSeconds: 0,
+      rainIntensity: this.rainSystem.rainIntensity,
+      windX: this.rainSystem.windX,
+      windZ: this.rainSystem.windZ,
+      surfaceWetness: 0
+    };
     this.backend = null;
     this.batcher = new RenderBatcher();
     this.textureManager = null;
@@ -63,6 +136,7 @@ export class EngineRenderer {
     this.frameId = 0;
     this.running = false;
     this.lastTime = 0;
+    this.lastFrameTimestamp = 0;
     this.frameCount = 0;
     this.fps = 0;
     this.frameMs = 0;
@@ -79,6 +153,7 @@ export class EngineRenderer {
     this.view = new Float32Array(16);
     this.scene.cameraViewMatrix = this.view;
     this.projection = new Float32Array(16);
+    this.inverseProjection = new Float32Array(16);
     this.viewProjection = new Float32Array(16);
     this.frustumPlanes = Array.from({ length: 6 }, () => new Float32Array(4));
     this.visibleObjects = [];
@@ -328,7 +403,18 @@ export class EngineRenderer {
 
     const fov = Math.PI / 3.2;
     mat4Perspective(this.projection, fov, aspect, 0.08, 180);
+    if (!mat4Invert(this.inverseProjection, this.projection)) {
+      throw new Error("Camera projection matrix is singular; screen-space reflections cannot reconstruct view positions.");
+    }
     mat4Multiply(this.viewProjection, this.projection, this.view);
+    if(this.scene.planarReflection?.enabled){
+      const planar=this.scene.planarReflection;
+      this.scene.planarReflectionCamera=createPlanarReflectionCamera(
+        this.view,this.projection,planar.plane
+      );
+    }else{
+      this.scene.planarReflectionCamera=null;
+    }
     extractFrustumPlanes(this.viewProjection, this.frustumPlanes);
     this.cascadeData = buildDirectionalCascades(
       this.camera, aspect, light,
@@ -345,6 +431,7 @@ export class EngineRenderer {
   updateVisibleObjects() {
     this.visibleObjects.length = 0;
     for (const object of this.scene.objects) {
+      if (object.instanceBatchGroup === "weather-rain" && this.rainSystem.rainIntensity <= 0) continue;
       const scaleX = Math.abs(object.scale[0]);
       const scaleY = Math.abs(object.scale[1]);
       const scaleZ = Math.abs(object.scale[2]);
@@ -364,6 +451,69 @@ export class EngineRenderer {
     }
   }
 
+  updateWaterDropletEffects(deltaSeconds) {
+    const halfExtent=this.waterSurface.worldSize*0.5;
+    this.waterDropletSystem.update(deltaSeconds,{
+      resolveSurface:this.waterDropletSurfaceResolver,
+      surfaceHeightAt:(worldX,worldZ)=>{
+        if(Math.abs(worldX)>halfExtent||Math.abs(worldZ)>halfExtent) return null;
+        return -0.035+this.waterSurface.getHeightAt(worldX,worldZ);
+      }
+    });
+    const active=this.waterDropletSystem.getActiveDroplets();
+    for(let index=0;index<this.waterDropletObjects.length;index++){
+      const object=this.waterDropletObjects[index],drop=active[index];
+      if(!drop){
+        object.scale[0]=object.scale[1]=object.scale[2]=0;
+        object.position[1]=-1000;
+        continue;
+      }
+      object.position[0]=drop.position[0];
+      object.position[1]=drop.position[1];
+      object.position[2]=drop.position[2];
+      object.scale[0]=drop.radius*1.7;
+      object.scale[1]=drop.radius*1.7;
+      object.scale[2]=drop.radius*1.7;
+      object.rotationY=(drop.id%31)*0.201;
+    }
+    for(const drip of this.waterDropletSystem.consumeDripEvents()){
+      this.waterSurface.addImpact(drip.x,drip.z,drip.impulse,drip.radius);
+    }
+  }
+
+  updateWaterSplashEffects(deltaSeconds) {
+    const impacts=this.waterSurface.consumeSplashEvents();
+    const newImpactIds=new Set();
+    for(const impact of impacts) {
+      const slot=this.waterSplashCursor++%this.waterSplashObjects.length;
+      this.waterSplashStates[slot]={...impact,age:impact.age||0};
+      newImpactIds.add(impact.id);
+    }
+    for(let index=0;index<this.waterSplashObjects.length;index++) {
+      const state=this.waterSplashStates[index];
+      const object=this.waterSplashObjects[index];
+      if(!state||state.age>=state.lifetime) {
+        object.opacity=0;
+        object.scale[0]=object.scale[1]=object.scale[2]=0;
+        continue;
+      }
+      if(!newImpactIds.has(state.id)) state.age+=deltaSeconds;
+      const phase=Math.max(0,Math.min(1,state.age/state.lifetime));
+      const envelope=Math.sin(Math.PI*phase);
+      const radius=state.radius*(0.8+phase*2.2);
+      object.position[0]=state.x;
+      object.position[1]=-0.035+this.waterSurface.getHeightAt(state.x,state.z)+
+        Math.sin(phase*Math.PI)*Math.min(0.22,Math.abs(state.impulse)*0.22);
+      object.position[2]=state.z;
+      object.scale[0]=radius;
+      object.scale[1]=Math.max(0.05,Math.abs(state.impulse)*0.65*envelope);
+      object.scale[2]=radius;
+      object.opacity=0.62*envelope;
+      object.rotationY=(state.id%17)*0.369+phase*0.8;
+      if(phase>=1) this.waterSplashStates[index]=null;
+    }
+  }
+
   frame(now) {
     if (!this.running) return;
     if (document.hidden || !this.sceneVisible || !this.isSceneVisible()) { this.stopLoop(); return; }
@@ -377,11 +527,37 @@ export class EngineRenderer {
     this.lastTime = now;
     const start = performance.now();
     this.updateCamera();
+    const deltaSeconds = this.lastFrameTimestamp > 0
+      ? Math.min(0.1, Math.max(0, (now - this.lastFrameTimestamp) * 0.001))
+      : 0;
+    this.lastFrameTimestamp = now;
+    const waterHalfExtent=this.waterSurface.worldSize*0.5;
+    const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition, (worldX,worldZ)=>{
+      if(Math.abs(worldX)>waterHalfExtent||Math.abs(worldZ)>waterHalfExtent) return null;
+      return -0.035+this.waterSurface.getHeightAt(worldX,worldZ);
+    });
+    const rainImpacts=this.rainSystem.consumeImpactEvents();
+    this.waterSurface.update(deltaSeconds, {
+      rainIntensity:this.rainSystem.rainIntensity,
+      windX:this.rainSystem.windX,
+      windZ:this.rainSystem.windZ
+    },rainImpacts);
+    this.updateWaterDropletEffects(deltaSeconds);
+    this.updateWaterSplashEffects(deltaSeconds);
+    this.updateRadianceCache(deltaSeconds);
+    this.scene.waterSurfaceHeight = this.waterSurface.height;
+    this.scene.waterSurfaceFoam = this.waterSurface.foam;
+    this.scene.weather.timeSeconds = this.rainSystem.elapsed;
+    this.scene.weather.rainIntensity = this.rainSystem.rainIntensity;
+    this.scene.weather.windX = this.rainSystem.windX;
+    this.scene.weather.windZ = this.rainSystem.windZ;
+    this.scene.weather.surfaceWetness = wetness;
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
     this.backend.render(
       this.scene, this.viewProjection, this.cameraPosition, seconds,
-      this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings
+      this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings,
+      this.projection, this.inverseProjection, this.view
     );
     this.frameMs = performance.now() - start;
     this.frameCount++;
@@ -401,6 +577,117 @@ export class EngineRenderer {
         renderScale: 1
       });
     }
+  }
+
+
+  setRadianceCacheSamples(samples,{visibilityTest=null,bounceCount=4,updateInterval=0.25,origin=[-16,-16,-16]}={}) {
+    if(!Array.isArray(samples)) throw new TypeError("Radiance cache samples must be an array.");
+    if(typeof visibilityTest!=="function") throw new TypeError("Radiance cache rendering requires a visibilityTest callback to prevent unoccluded light leaks.");
+    if(!Number.isInteger(bounceCount)||bounceCount<1||bounceCount>4) throw new RangeError("Radiance cache bounceCount must be in [1, 4].");
+    if(!Number.isFinite(updateInterval)||updateInterval<0.05||updateInterval>5) throw new RangeError("Radiance cache updateInterval must be in [0.05, 5] seconds.");
+    if(!origin||origin.length<3||![origin[0],origin[1],origin[2]].every(Number.isFinite)) throw new TypeError("Radiance cache origin must contain three finite coordinates.");
+    this.radianceCacheSamples=samples.slice();
+    this.radianceCacheVisibilityTest=visibilityTest;
+    this.radianceCacheBounceCount=bounceCount;
+    this.radianceCacheUpdateInterval=updateInterval;
+    const cellSize=this.radianceCache.cellSize;
+    this.radianceCacheOrigin=origin.slice(0,3).map(value=>Math.floor(value/cellSize)*cellSize);
+    this.radianceCacheAccumulator=0;
+    return this.refreshRadianceCache();
+  }
+
+  refreshRadianceCache() {
+    if(!this.radianceCacheSamples) return 0;
+    const count=this.radianceCache.accumulateSurfaceSamples(this.radianceCacheSamples);
+    this.radianceCache.update({
+      bounceCount:this.radianceCacheBounceCount,
+      visibilityTest:this.radianceCacheVisibilityTest
+    });
+    this.scene.radianceCacheVolume=this.radianceCache.exportIrradianceVolume({
+      origin:this.radianceCacheOrigin,width:32,height:32,depth:32
+    });
+    this.scene.radianceCacheOrigin=this.radianceCacheOrigin;
+    this.scene.radianceCacheCellSize=this.radianceCache.cellSize;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+    return count;
+  }
+
+  updateRadianceCache(deltaSeconds) {
+    if(!this.radianceCacheSamples) return;
+    this.radianceCacheAccumulator+=Math.max(0,Math.min(0.1,deltaSeconds));
+    if(this.radianceCacheAccumulator<this.radianceCacheUpdateInterval) return;
+    this.radianceCacheAccumulator%=this.radianceCacheUpdateInterval;
+    this.refreshRadianceCache();
+  }
+
+  clearRadianceCache() {
+    this.radianceCache.clear();
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheAccumulator=0;
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+  }
+
+  spawnWaterDroplet(options) {
+    return this.waterDropletSystem.spawn(options);
+  }
+
+  setWaterDropletSurfaceResolver(resolver=null) {
+    if(resolver!==null&&typeof resolver!=="function") throw new TypeError("Water droplet surface resolver must be a function or null.");
+    this.waterDropletSurfaceResolver=resolver;
+  }
+
+  clearWaterDroplets() {
+    this.waterDropletSystem.clear();
+    for(const object of this.waterDropletObjects){
+      object.scale[0]=object.scale[1]=object.scale[2]=0;
+      object.position[1]=-1000;
+    }
+  }
+
+  setAreaLights(areaLights = []) {
+    if(!Array.isArray(areaLights)) throw new TypeError("Area lights must be supplied as an array.");
+    this.scene.areaLights=areaLights.map(validateAreaLight);
+    return this.scene.areaLights;
+  }
+
+  setReflectionProbes(probes = []) {
+    this.scene.reflectionProbes=validateReflectionProbes(probes);
+    this.scene.reflectionProbeVersion=(this.scene.reflectionProbeVersion||0)+1;
+    return this.scene.reflectionProbes;
+  }
+
+  setReflectionProbe(probe = null) {
+    this.scene.reflectionProbe = probe == null ? null : validateReflectionProbe(probe);
+    return this.scene.reflectionProbe;
+  }
+
+  setPlanarReflection(settings = null) {
+    if(settings==null){
+      this.scene.planarReflection=null;
+      this.scene.planarReflectionCamera=null;
+      return null;
+    }
+    const plane=normalizePlanarReflectionPlane(settings.plane||[0,1,0,0]);
+    const weight=settings.weight??1;
+    if(!Number.isFinite(weight)||weight<0||weight>1) throw new RangeError("Planar reflection weight must be in [0, 1].");
+    this.scene.planarReflection={enabled:settings.enabled!==false,plane,weight};
+    this.scene.planarReflectionCamera=null;
+    return this.scene.planarReflection;
+  }
+
+  setWeather(settings = {}) {
+    this.rainSystem.setWeather(settings);
+    const state = this.rainSystem.getState();
+    Object.assign(this.scene.weather, {
+      timeSeconds: state.elapsed,
+      rainIntensity: state.rainIntensity,
+      windX: state.windX,
+      windZ: state.windZ,
+      surfaceWetness: state.surfaceWetness
+    });
+    return state;
   }
 
   async loadEnvironmentHDR(url, options = {}) {
@@ -474,6 +761,8 @@ export class EngineRenderer {
   dispose() {
     this.disposed = true;
     this.stopLoop();
+    this.waterDropletSystem?.clear();
+    this.radianceCache?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);

@@ -88,3 +88,49 @@ export function createPyramid() {
   for (const p of bottom[1]) data.push(...p, ...bottom[0], p[0]*0.5+0.5, p[2]*0.5+0.5);
   return { vertices: new Float32Array(data), count: data.length / 8, topology: "triangle-list", boundsRadius: Math.sqrt(3) };
 }
+
+/** Two-sided vertical quad used for rain streak instances. */
+export function createRainStreakGeometry() {
+  const data = [];
+  const planes = [
+    { normal: [0,0,1], positions: [[-0.5,-0.5,0],[0.5,-0.5,0],[0.5,0.5,0],[-0.5,-0.5,0],[0.5,0.5,0],[-0.5,0.5,0]] },
+    { normal: [0,0,-1], positions: [[-0.5,0.5,0],[0.5,0.5,0],[0.5,-0.5,0],[-0.5,0.5,0],[0.5,-0.5,0],[-0.5,-0.5,0]] },
+    { normal: [1,0,0], positions: [[0,-0.5,-0.5],[0,-0.5,0.5],[0,0.5,0.5],[0,-0.5,-0.5],[0,0.5,0.5],[0,0.5,-0.5]] },
+    { normal: [-1,0,0], positions: [[0,0.5,0.5],[0,-0.5,0.5],[0,-0.5,-0.5],[0,0.5,0.5],[0,-0.5,-0.5],[0,0.5,-0.5]] }
+  ];
+  for (const plane of planes) {
+    for (const position of plane.positions) {
+      data.push(...position,...plane.normal,position[0]+0.5,position[1]+0.5);
+    }
+  }
+  return {
+    vertices: new Float32Array(data),
+    count: data.length / 8,
+    topology: "triangle-list",
+    boundsRadius: Math.sqrt(3) / 2
+  };
+}
+
+/** Radial translucent spray ribbons emitted by a rain/water impact. */
+export function createWaterSplashGeometry(segments = 10) {
+  if(!Number.isInteger(segments)||segments<4||segments>32) {
+    throw new RangeError("Water splash segments must be an integer in [4, 32].");
+  }
+  const faces=[];
+  for(let i=0;i<segments;i++) {
+    const angle=(i/segments)*Math.PI*2;
+    const radial=[Math.cos(angle),0,Math.sin(angle)];
+    const tangent=[-radial[2],0,radial[0]];
+    const nextAngle=((i+1)/segments)*Math.PI*2;
+    const nextRadial=[Math.cos(nextAngle),0,Math.sin(nextAngle)];
+    const inner=0.025,outer=0.13+(i%3)*0.025,halfWidth=0.012;
+    const baseLeft=[radial[0]*inner-tangent[0]*halfWidth,0,radial[2]*inner-tangent[2]*halfWidth];
+    const baseRight=[radial[0]*inner+tangent[0]*halfWidth,0,radial[2]*inner+tangent[2]*halfWidth];
+    const tipLeft=[radial[0]*outer-tangent[0]*halfWidth*0.35,0.12+(i%2)*0.045,radial[2]*outer-tangent[2]*halfWidth*0.35];
+    const tipRight=[radial[0]*outer+tangent[0]*halfWidth*0.35,0.12+(i%2)*0.045,radial[2]*outer+tangent[2]*halfWidth*0.35];
+    let normal=[-radial[2],0,radial[0]];
+    if(i%2) normal=normal.map(value=>-value);
+    faces.push([normal,[baseLeft,baseRight,tipRight,baseLeft,tipRight,tipLeft]]);
+  }
+  return packTriangles(faces);
+}

@@ -25,7 +25,12 @@ function materialKey(object) {
     Number(object.roughness ?? 0.72).toPrecision(7),
     color.map(value => Number(value).toPrecision(7)).join(","),
     map,
-    object.opacity === undefined ? 1 : Number(object.opacity).toPrecision(7)
+    object.opacity === undefined ? 1 : Number(object.opacity).toPrecision(7),
+    (object.emissiveColor || [0,0,0]).map(value => Number(value).toPrecision(7)).join(","),
+    Number(object.emissiveIntensity || 0).toPrecision(7),
+    Number(object.wetness || 0).toPrecision(7),
+    Number(object.puddleStrength || 0).toPrecision(7),
+    Number(object.rippleStrength || 0).toPrecision(7)
   ].join("|");
 }
 
@@ -73,7 +78,9 @@ export class RenderBatcher {
         object.position[1] - cameraPosition[1],
         object.position[2] - cameraPosition[2]
       ) : 0;
-      const key = transparent ? keyBase + "|transparent|" + objectId(object) : keyBase;
+      const key = transparent
+        ? keyBase + "|transparent|" + (object.instanceBatchGroup ? "group:" + object.instanceBatchGroup : objectId(object))
+        : keyBase;
       let record = this.records.get(key);
       if (!record) {
         record = {
@@ -122,8 +129,9 @@ export class RenderBatcher {
       let offset = 0;
       for (const object of record.objects) {
         const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale), offset);
-        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale), offset + 16);
+        const rotationZ = (object.rotationZ || 0) + (object.rotationSpeedZ || 0) * timeSeconds;
+        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
+        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
         offset += 32;
       }
       this.active.push(record);
@@ -140,8 +148,9 @@ export class RenderBatcher {
       let offset = 0;
       for (const object of record.objects) {
         const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
-        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale), offset);
-        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale), offset + 16);
+        const rotationZ = (object.rotationZ || 0) + (object.rotationSpeedZ || 0) * timeSeconds;
+        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
+        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
         offset += 32;
       }
       this.shadowActive.push(record);
