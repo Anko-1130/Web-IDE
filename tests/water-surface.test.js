@@ -78,3 +78,51 @@ test("height sampling is periodic, bilinear and clear resets all solver state",(
   assert.equal(sim.elapsed,0);
   assert.equal(sim.worldSize,32);
 });
+
+
+test("foam advection is deterministic and responds to the same wind contract as rain",()=>{
+  const a=create(),b=create(),still=create();
+  for(const sim of [a,b,still]) sim.addImpact(0,0,-1,1.1);
+  a.update(1/60,{rainIntensity:0,windX:8,windZ:-3});
+  b.update(1/60,{rainIntensity:0,windX:8,windZ:-3});
+  still.update(1/60,{rainIntensity:0,windX:0,windZ:0});
+  assert.deepEqual(a.foam,b.foam);
+  assert.deepEqual(a.flowX,b.flowX);
+  assert.deepEqual(a.flowZ,b.flowZ);
+  assert.notDeepEqual(a.foam,still.foam);
+  assert.ok(a.foam.every(value=>Number.isFinite(value)&&value>=0&&value<=1));
+  assert.ok(a.flowX.every(value=>Number.isFinite(value)&&Math.abs(value)<=a.waveSpeed*1.5+1e-6));
+  assert.ok(a.flowZ.every(value=>Number.isFinite(value)&&Math.abs(value)<=a.waveSpeed*1.5+1e-6));
+});
+
+test("surface flow and wind preserve periodic foam advection across world boundaries",()=>{
+  const sim=create();
+  sim.addImpact(15.65,0,-1,1.0);
+  for(let step=0;step<8;step++) sim.update(0.25,{rainIntensity:0,windX:18,windZ:0});
+  assert.ok(sim.foam.some(value=>value>0));
+  assert.ok(sim.foam.every(value=>Number.isFinite(value)&&value>=0&&value<=1));
+  assert.ok(sim.flowX.every(Number.isFinite));
+  assert.ok(sim.flowZ.every(Number.isFinite));
+  assert.ok(sim.sampleFoamAt(-16.0,0)>=0&&sim.sampleFoamAt(-16.0,0)<=1);
+  assert.equal(sim.sampleFoamAt(-16,0),sim.sampleFoamAt(16,0));
+});
+
+test("water surface clear resets advection velocity and wind state",()=>{
+  const sim=create();
+  sim.addImpact(0,0,-1,0.9);
+  sim.update(1/10,{rainIntensity:0,windX:7,windZ:-4});
+  assert.ok(sim.flowX.some(value=>value!==0)||sim.flowZ.some(value=>value!==0));
+  sim.clear();
+  assert.ok(sim.flowX.every(value=>value===0));
+  assert.ok(sim.flowZ.every(value=>value===0));
+  assert.ok(sim.nextFlowX.every(value=>value===0));
+  assert.ok(sim.nextFlowZ.every(value=>value===0));
+  assert.equal(sim.windX,0);
+  assert.equal(sim.windZ,0);
+});
+
+test("water wind rejects unbounded finite values to protect periodic backtracing",()=>{
+  const sim=create();
+  assert.throws(()=>sim.update(1/60,{windX:1e12}),/within the rain system range/);
+  assert.throws(()=>sim.update(1/60,{windZ:-19}),/within the rain system range/);
+});
