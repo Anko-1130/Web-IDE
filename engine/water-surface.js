@@ -69,6 +69,10 @@ export class WaterSurfaceSimulation {
     this.velocity = new Float32Array(size * size);
     this.nextHeight = new Float32Array(size * size);
     this.nextVelocity = new Float32Array(size * size);
+    this.foam = new Float32Array(size * size);
+    this.nextFoam = new Float32Array(size * size);
+    this.pendingSplashEvents = [];
+    this.splashSequence = 0;
     this.elapsed = 0;
     this.accumulator = 0;
     this.rainImpactAccumulator = 0;
@@ -99,9 +103,21 @@ export class WaterSurfaceSimulation {
         const weight = Math.exp(-distanceSquared * inverseVariance);
         const x = wrap(Math.round(centerX) + dx, this.size);
         const y = wrap(Math.round(centerY) + dz, this.size);
-        this.velocity[y * this.size + x] += impulse * weight;
+        const index = y * this.size + x;
+        this.velocity[index] += impulse * weight;
+        this.foam[index] = Math.min(1, this.foam[index] + Math.min(1, Math.abs(impulse) * weight * 0.34));
       }
     }
+    this.pendingSplashEvents.push({
+      id:++this.splashSequence,
+      x:worldX,
+      z:worldZ,
+      impulse,
+      radius,
+      age:0,
+      lifetime:0.42 + Math.min(0.22, Math.abs(impulse) * 0.12)
+    });
+    if(this.pendingSplashEvents.length>512) this.pendingSplashEvents.splice(0,this.pendingSplashEvents.length-512);
     this.totalImpacts++;
     return true;
   }
@@ -125,6 +141,8 @@ export class WaterSurfaceSimulation {
     const velocity = this.velocity;
     const nextHeight = this.nextHeight;
     const nextVelocity = this.nextVelocity;
+    const foam = this.foam;
+    const nextFoam = this.nextFoam;
     const c2 = this.waveSpeed * this.waveSpeed;
     const inverseCellSquared = 1 / (this.cellSize * this.cellSize);
     const damping = this.damping;
@@ -141,17 +159,26 @@ export class WaterSurfaceSimulation {
         const acceleration = c2 * laplacian * inverseCellSquared - damping * velocity[index];
         const nextSpeed = velocity[index] + acceleration * dt;
         const nextValue = height[index] + nextSpeed * dt;
-        if (!finite(nextSpeed) || !finite(nextValue)) {
+        const foamNeighbours = foam[west] + foam[east] + foam[northRow + x] + foam[southRow + x];
+        const foamDiffusion = (foamNeighbours - 4 * foam[index]) * 0.075;
+        const crestFoam = Math.min(0.12, Math.abs(laplacian) * 0.018 + Math.abs(nextSpeed) * 0.0015);
+        const nextFoamValue = Math.max(0, Math.min(1,
+          foam[index] * Math.exp(-1.15 * dt) + crestFoam * dt + foamDiffusion * dt
+        ));
+        if (!finite(nextSpeed) || !finite(nextValue) || !finite(nextFoamValue)) {
           throw new RangeError("Water surface solver became non-finite; simulation step was rejected.");
         }
         nextVelocity[index] = nextSpeed;
         nextHeight[index] = nextValue;
+        nextFoam[index] = nextFoamValue;
       }
     }
     this.height = nextHeight;
     this.velocity = nextVelocity;
+    this.foam = nextFoam;
     this.nextHeight = height;
     this.nextVelocity = velocity;
+    this.nextFoam = foam;
     this.elapsed += dt;
   }
 
@@ -167,6 +194,8 @@ export class WaterSurfaceSimulation {
     const windZ = weather.windZ ?? 0;
     if (!finite(windX) || !finite(windZ)) throw new TypeError("Wind components must be finite.");
     this.injectRainImpacts(deltaSeconds, rainIntensity);
+    for(const event of this.pendingSplashEvents) event.age += deltaSeconds;
+    this.pendingSplashEvents=this.pendingSplashEvents.filter(event=>event.age<event.lifetime);
     this.accumulator += deltaSeconds;
     let steps = 0;
     while (this.accumulator + 1e-12 >= this.fixedStep) {
@@ -179,9 +208,24 @@ export class WaterSurfaceSimulation {
       steps,
       impacts: this.totalImpacts,
       activeEnergy: this.energy(),
+      activeFoam: this.foam.reduce((sum,value)=>sum+value,0),
+      pendingSplashCount:this.pendingSplashEvents.length,
       windX,
       windZ
     };
+  }
+
+  consumeSplashEvents() {
+    const events=this.pendingSplashEvents.slice();
+    this.pendingSplashEvents.length=0;
+    return events;
+  }
+
+  sampleFoamAt(worldX,worldZ) {
+    if(!finite(worldX)||!finite(worldZ)) throw new TypeError("Foam sample coordinates must be finite.");
+    const x=wrap(Math.floor((worldX/this.worldSize+0.5)*this.size),this.size);
+    const y=wrap(Math.floor((worldZ/this.worldSize+0.5)*this.size),this.size);
+    return this.foam[y*this.size+x];
   }
 
   energy() {
@@ -216,6 +260,9 @@ export class WaterSurfaceSimulation {
     this.velocity.fill(0);
     this.nextHeight.fill(0);
     this.nextVelocity.fill(0);
+    this.foam.fill(0);
+    this.nextFoam.fill(0);
+    this.pendingSplashEvents.length=0;
     this.accumulator = 0;
     this.rainImpactAccumulator = 0;
     this.totalImpacts = 0;
