@@ -110,3 +110,12 @@ test("rain surface sampler rejects invalid contracts",()=>{
   assert.throws(()=>rain.update(0,[0,0,0],{}),/function or null/);
   assert.throws(()=>rain.update(0,[0,0,0],()=>NaN),/finite height or null/);
 });
+
+test("camera teleports cannot fabricate rain-water collision events",()=>{
+  const rain=new RainSystem(createRainStreakGeometry(),{count:1,seed:0xabc125,rainIntensity:1});
+  rain.offsets[0]=0;rain.offsets[1]=1;rain.offsets[2]=0;rain.offsets[3]=10;
+  rain.setWeather({rainIntensity:1,windX:0,windZ:0});
+  rain.update(0,[0,0,0],()=>0);
+  rain.update(0.1,[0,-10,0],()=>0);
+  assert.equal(rain.consumeImpactEvents().length,0);
+});
