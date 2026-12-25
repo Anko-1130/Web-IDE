@@ -523,6 +523,8 @@ test("WebGPU froxel volume performs 3D scattering, CSM sampling and temporal dep
   assert.ok(compute.includes("@compute @workgroup_size(4,4,1)"));
   assert.ok(compute.includes("texture_storage_3d<rgba16float,write>"));
   assert.ok(compute.includes("froxelDirectionalVisibility"));
+  assert.ok(compute.includes("froxelMultipleScatteringPhase"));
+  assert.ok(compute.includes("let scatteringAlbedo="));
   assert.ok(compute.includes("textureSampleCompare(shadowTexture"));
   assert.ok(compute.includes("froxelLocalLightVisibility"));
   assert.ok(compute.includes("directionType.w>0.5"));
@@ -543,6 +545,7 @@ test("WebGPU froxel volume performs 3D scattering, CSM sampling and temporal dep
     "encodeFroxels(sceneEncoder",
     "this.froxelViews[1-readIndex]",
     "froxelSampler",
+    "forwardAgreement>0.9063078",
     "color=color*froxel.a+froxel.rgb",
     "...(this.froxelTextures||[])"
   ]) assert.ok(webgpu.includes(token),"missing froxel lifecycle/integration contract: "+token);
