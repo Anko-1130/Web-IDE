@@ -282,7 +282,7 @@ export class WaterSurfaceSimulation {
   energy() {
     let total = 0;
     for (let i = 0; i < this.height.length; i++) {
-      total += this.velocity[i] * this.velocity[i] + this.flowX[i]*this.flowX[i] + this.flowZ[i]*this.flowZ[i] +
+      total += this.velocity[i] * this.velocity[i] +
         this.waveSpeed * this.waveSpeed * this.height[i] * this.height[i] /
         (this.cellSize * this.cellSize);
     }
