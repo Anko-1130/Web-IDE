@@ -31,6 +31,9 @@ struct SceneUniforms {
   reflectionProbePosition: vec4<f32>,
   reflectionProbeBoundsMin: vec4<f32>,
   reflectionProbeBoundsMax: vec4<f32>,
+  planarViewProjection: mat4x4<f32>,
+  capturePlane: vec4<f32>,
+  planarParams: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -43,6 +46,8 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(7) var baseColorSampler: sampler;
 @group(0) @binding(8) var waterHeightField: texture_2d<f32>;
 @group(0) @binding(9) var waterFoamField: texture_2d<f32>;
+@group(0) @binding(10) var planarReflectionTexture: texture_2d<f32>;
+@group(0) @binding(11) var planarReflectionSampler: sampler;
 @group(1) @binding(0) var<uniform> shadowUniforms: ShadowUniforms;
 @group(2) @binding(0) var<storage,read> lightData: array<vec4<f32>>;
 @group(2) @binding(1) var<storage,read> clusterOffsets: array<u32>;
@@ -312,6 +317,7 @@ fn waterFieldAt(coordinate:vec2<i32>)->f32 {
 
 @fragment
 fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->SceneOutput {
+  if(uniforms.planarParams.x>0.5 && dot(vec4<f32>(input.worldPosition,1.0),uniforms.capturePlane)<-0.001){discard;}
   var baseColor=uniforms.baseColor;
   if(uniforms.material.w>0.5){
     let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);
@@ -423,6 +429,20 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
     let localProbeWeight=clamp(boxProjection.w*uniforms.surfaceParams.w,0.0,1.0);
     specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uniforms.environmentParams.y,localProbeWeight);
+  }
+  if(uniforms.planarParams.x<0.5&&uniforms.planarParams.y>0.0){
+    let planarClip=uniforms.planarViewProjection*vec4<f32>(input.worldPosition,1.0);
+    if(planarClip.w>0.0001){
+      let planarNdc=planarClip.xy/planarClip.w;
+      let planarUv=vec2<f32>(planarNdc.x*0.5+0.5,0.5-planarNdc.y*0.5);
+      if(all(planarUv>vec2<f32>(0.001))&&all(planarUv<vec2<f32>(0.999))){
+        let planarEdge=min(min(planarUv.x,1.0-planarUv.x),min(planarUv.y,1.0-planarUv.y));
+        let planarConfidence=smoothstep(0.0,0.035,planarEdge);
+        let planarRadiance=textureSample(planarReflectionTexture,planarReflectionSampler,planarUv).rgb;
+        let planarWeight=clamp(uniforms.planarParams.y*planarConfidence,0.0,1.0);
+        specularEnvironment=mix(specularEnvironment,planarRadiance*environmentFresnel*uniforms.environmentParams.y,planarWeight);
+      }
+    }
   }
   var color=direct+localDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
   color=integrateVolumetricFog(color,input.worldPosition,input.viewDepth);
@@ -928,6 +948,9 @@ export class WebGPUBackend {
     this.device.queue.writeTexture({texture:this.whiteTexture},whiteData,{bytesPerRow:4,rowsPerImage:1},{width:1,height:1});
     this.whiteView=this.whiteTexture.createView();
     this.whiteSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
+    this.planarFallbackTexture=this.device.createTexture({size:{width:1,height:1},format:"rgba8unorm",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    this.device.queue.writeTexture({texture:this.planarFallbackTexture},new Uint8Array([0,0,0,255]),{bytesPerRow:4,rowsPerImage:1},{width:1,height:1,depthOrArrayLayers:1});
+    this.planarFallbackView=this.planarFallbackTexture.createView();
   }
 
   uploadCubeMap(levels) {
@@ -979,7 +1002,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:624}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:720}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -988,7 +1011,9 @@ export class WebGPUBackend {
       {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
-      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}}
+      {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:10,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:11,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}}
     ]});
     this.emptyBindGroupLayout=this.device.createBindGroupLayout({entries:[]});
     this.emptyBindGroup=this.device.createBindGroup({layout:this.emptyBindGroupLayout,entries:[]});
@@ -1035,14 +1060,14 @@ export class WebGPUBackend {
         shaderLocation:index+3,offset:index*16,format:"float32x4"
       }))
     }];
-    const makePipeline=(topology,transparent=false)=>this.device.createRenderPipeline({
+    const makePipeline=(topology,transparent=false,capture=false)=>this.device.createRenderPipeline({
       layout:mainLayout,
       vertex:{module,entryPoint:"vertexMain",buffers:[...geometryBuffer,...instanceBuffer]},
       fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba16float",blend:transparent?{
         color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha",operation:"add"},
         alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha",operation:"add"}
       }:undefined},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF},{format:"rgba16float",writeMask:transparent?0:0xF}]},
-      primitive:{topology,cullMode:topology==="triangle-list"?"back":"none"},
+      primitive:{topology,cullMode:topology==="triangle-list"?(capture?"front":"back"):"none"},
       depthStencil:{format:"depth24plus",depthWriteEnabled:!transparent,depthCompare:"less-equal"}
     });
     this.pipelines={
@@ -1051,6 +1076,7 @@ export class WebGPUBackend {
       "transparent-triangle-list":makePipeline("triangle-list",true),
       "transparent-line-list":makePipeline("line-list",true)
     };
+    this.capturePipelines={"triangle-list":makePipeline("triangle-list",false,true),"line-list":makePipeline("line-list",false,true)};
     this.shadowPipeline=this.device.createRenderPipeline({
       layout:shadowLayout,
       vertex:{module,entryPoint:"shadowVertexMain",buffers:[...geometryBuffer,...instanceBuffer]},
@@ -1075,6 +1101,7 @@ export class WebGPUBackend {
     if(this.sceneNormalTexture) this.retireTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.retireTexture(this.sceneReflectionTexture);
     if(this.sceneOpticsTexture) this.retireTexture(this.sceneOpticsTexture);
+    if(this.planarCaptureTexture) this.retireTexture(this.planarCaptureTexture);
     for(const texture of this.historyColorTextures||[]) this.retireTexture(texture);
     for(const texture of this.historyDepthTextures||[]) this.retireTexture(texture);
     this.historyValid=false;
@@ -1104,6 +1131,8 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
     this.depthView=this.depthTexture.createView();
+    this.planarCaptureTexture=this.device.createTexture({size:{width:this.canvas.width,height:this.canvas.height},format:"rgba16float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    this.planarCaptureView=this.planarCaptureTexture.createView();
     this.hiZWidth=2**Math.ceil(Math.log2(this.canvas.width));
     this.hiZHeight=2**Math.ceil(Math.log2(this.canvas.height));
     this.hiZMipLevelCount=Math.floor(Math.log2(Math.max(this.hiZWidth,this.hiZHeight)))+1;
@@ -1145,6 +1174,7 @@ export class WebGPUBackend {
         {binding:9,resource:this.historyDepthViews[readIndex]}
       ]
     }));
+    for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
   }
 
   async createPostPipeline() {
@@ -1217,7 +1247,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:624}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:720}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -1226,7 +1256,26 @@ export class WebGPUBackend {
         {binding:6,resource:textureAsset?.view||this.whiteView},
         {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
         {binding:8,resource:this.waterFieldView},
-        {binding:9,resource:this.waterFoamView}
+        {binding:9,resource:this.waterFoamView},
+        {binding:10,resource:this.planarCaptureView||this.planarFallbackView},
+        {binding:11,resource:this.environmentSampler}
+      ]
+    });
+    resource.captureBindGroup=this.device.createBindGroup({
+      layout:this.mainBindGroupLayout,
+      entries:[
+        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:720}},
+        {binding:1,resource:this.shadowArrayView},
+        {binding:2,resource:this.shadowSampler},
+        {binding:3,resource:this.irradianceView},
+        {binding:4,resource:this.environmentSampler},
+        {binding:5,resource:this.prefilterView},
+        {binding:6,resource:textureAsset?.view||this.whiteView},
+        {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
+        {binding:8,resource:this.waterFieldView},
+        {binding:9,resource:this.waterFoamView},
+        {binding:10,resource:this.planarFallbackView},
+        {binding:11,resource:this.environmentSampler}
       ]
     });
   }
@@ -1237,12 +1286,14 @@ export class WebGPUBackend {
     const geometry=batch.geometry;
     if(resource&&resource.geometry!==geometry){
       this.retireResource(resource.uniformBuffer);
+      this.retireResource(resource.captureUniformBuffer);
       this.retireResource(resource.instanceBuffer);
       this.batchResources.delete(batch.key);
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:624,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:720,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const captureUniformBuffer=this.device.createBuffer({size:720,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
@@ -1250,8 +1301,8 @@ export class WebGPUBackend {
       });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
-        key:batch.key,geometry,uniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
-        uniformScratch:new Float32Array(156)
+        key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
+        uniformScratch:new Float32Array(180),captureUniformScratch:new Float32Array(180)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -1267,8 +1318,11 @@ export class WebGPUBackend {
     return resource;
   }
 
-  writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,material) {
-    const data=resource.uniformScratch;
+  writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,material,captureSettings=null) {
+    const capture=captureSettings!==null;
+    if(capture){viewProjection=captureSettings.camera.viewProjection;viewMatrix=captureSettings.camera.view;cameraPosition=captureSettings.camera.position;}
+    const buffer=capture?resource.captureUniformBuffer:resource.uniformBuffer;
+    const data=capture?resource.captureUniformScratch:resource.uniformScratch;
     data.set(viewProjection,0);
     data.set(viewMatrix,16);
     const color=material.color||[1,1,1];
@@ -1304,7 +1358,11 @@ export class WebGPUBackend {
     }else{
       data.fill(0,144,156);
     }
-    this.device.queue.writeBuffer(resource.uniformBuffer,0,data);
+    const planarCamera=scene.planarReflectionCamera;
+    if(planarCamera){data.set(planarCamera.viewProjection,156);data.set(planarCamera.plane,172);}else{data.fill(0,156,176);}
+    const planarWeight=!capture&&scene.planarReflection?.enabled?scene.planarReflection.weight*Math.max(0,Math.min(1,material.planarReflectionWeight??0)):0;
+    data.set([capture?1:0,planarWeight,0,0],176);
+    this.device.queue.writeBuffer(buffer,0,data);
   }
 
   createClusterBindGroup() {
@@ -1458,7 +1516,47 @@ export class WebGPUBackend {
       pass.end();
     }
 
-    const scenePass=encoder.beginRenderPass({
+    let sceneEncoder=encoder;
+    if(scene.planarReflection?.enabled&&scene.planarReflectionCamera&&this.planarCaptureView){
+      this.device.queue.submit([encoder.finish()]);
+      const captureCamera=scene.planarReflectionCamera;
+      this.clusteredLighting=this.updateClusteredLighting(scene,captureCamera.view,captureCamera.projection||projection);
+      const captureSettings={camera:captureCamera};
+      for(const batch of colorBatches){
+        if(batch.transparent) continue;
+        const resource=this.getBatchResource(batch);
+        this.writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,batch.material,captureSettings);
+      }
+      const captureEncoder=this.device.createCommandEncoder();
+      const capturePass=captureEncoder.beginRenderPass({
+        colorAttachments:[
+          {view:this.planarCaptureView,clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
+          {view:this.sceneNormalView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
+          {view:this.sceneReflectionView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
+          {view:this.sceneOpticsView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"}
+        ],
+        depthStencilAttachment:{view:this.depthView,depthClearValue:1,depthLoadOp:"clear",depthStoreOp:"store"}
+      });
+      for(const batch of colorBatches){
+        if(batch.transparent) continue;
+        const resource=this.getBatchResource(batch);
+        const geometry=this.getGeometryResource(batch.geometry);
+        capturePass.setPipeline(this.capturePipelines[geometry.topology]||this.capturePipelines["triangle-list"]);
+        capturePass.setBindGroup(0,resource.captureBindGroup);
+        capturePass.setBindGroup(1,this.emptyBindGroup);
+        capturePass.setBindGroup(2,this.clusterBindGroup);
+        capturePass.setVertexBuffer(0,geometry.buffer);
+        capturePass.setVertexBuffer(1,resource.instanceBuffer);
+        capturePass.draw(geometry.count,batch.instanceCount);
+        this.drawCalls++;
+      }
+      capturePass.end();
+      this.device.queue.submit([captureEncoder.finish()]);
+      this.clusteredLighting=this.updateClusteredLighting(scene,viewMatrix,projection);
+      sceneEncoder=this.device.createCommandEncoder();
+    }
+
+    const scenePass=sceneEncoder.beginRenderPass({
       colorAttachments:[
         {view:this.sceneColorView,clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
         {view:this.sceneNormalView,clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
@@ -1484,7 +1582,7 @@ export class WebGPUBackend {
       this.drawCalls++;
     }
     scenePass.end();
-    this.encodeHiZPyramid(encoder);
+    this.encodeHiZPyramid(sceneEncoder);
 
     const postValues=this.postUniformScratch;
     postValues.set(inverseProjection,0);
@@ -1510,7 +1608,7 @@ export class WebGPUBackend {
     postValues.set(previousViewProjection,64);
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const writeIndex=1-this.historyReadIndex;
-    const finalPass=encoder.beginRenderPass({
+    const finalPass=sceneEncoder.beginRenderPass({
       colorAttachments:[
         {view:this.context.getCurrentTexture().createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"},
         {view:this.historyColorViews[writeIndex],clearValue:{r:0,g:0,b:0,a:0},loadOp:"clear",storeOp:"store"},
@@ -1521,13 +1619,14 @@ export class WebGPUBackend {
     finalPass.setBindGroup(0,this.postBindGroups[this.historyReadIndex]);
     finalPass.draw(3);
     finalPass.end();
-    this.device.queue.submit([encoder.finish()]);
+    this.device.queue.submit([sceneEncoder.finish()]);
     this.historyReadIndex=writeIndex;
     this.historyValid=true;
     this.previousViewProjection.set(viewProjection);
     for(const [key,resource] of this.batchResources) {
       if(!this.usedBatchResources.has(key)) {
         this.retireResource(resource.uniformBuffer);
+        this.retireResource(resource.captureUniformBuffer);
         this.retireResource(resource.instanceBuffer);
         this.batchResources.delete(key);
       }
@@ -1545,7 +1644,7 @@ export class WebGPUBackend {
     if(!device) return;
     const resources=[];
     for(const resource of this.batchResources.values()){
-      resources.push(resource.uniformBuffer,resource.instanceBuffer);
+      resources.push(resource.uniformBuffer,resource.captureUniformBuffer,resource.instanceBuffer);
     }
     for(const resource of this.geometryResources.values()) resources.push(resource.buffer);
     resources.push(...(this.shadowUniformBuffers||[]));
@@ -1553,7 +1652,7 @@ export class WebGPUBackend {
       this.depthTexture,this.sceneColorTexture,this.sceneNormalTexture,this.sceneReflectionTexture,this.sceneOpticsTexture,this.hiZTexture,...(this.historyColorTextures||[]),...(this.historyDepthTextures||[]),this.shadowTexture,
       this.irradianceTexture,this.prefilterTexture,this.whiteTexture,
       this.clusterLightBuffer,this.clusterOffsetBuffer,this.clusterIndexBuffer,
-      this.waterFieldTexture,this.waterFoamTexture,this.postUniformBuffer
+      this.waterFieldTexture,this.waterFoamTexture,this.planarCaptureTexture,this.planarFallbackTexture,this.postUniformBuffer
     );
     this.batchResources.clear();
     this.geometryResources.clear();
