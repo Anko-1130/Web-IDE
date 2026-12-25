@@ -511,3 +511,42 @@ test("independent reflection probe cubemaps are uploaded and box blended on both
   assert.match(webgl,/MAX_ARRAY_TEXTURE_LAYERS/);
   assert.match(webgl,/updateReflectionProbes\(scene\)/);
 });
+
+
+test("WebGPU froxel volume performs 3D scattering, CSM sampling and temporal depth rejection",async()=>{
+  const webgpu=await readEngineFile("webgpu-backend.js");
+  const compute=webgpu.match(/const FROXEL_WGSL = `([\\s\\S]*?)`;/)?.[1];
+  assert.ok(compute,"dedicated froxel compute shader must exist");
+  const bindings=[...compute.matchAll(/@group\\((\\d+)\\) @binding\\((\\d+)\\)/g)].map(m=>m[1]+":"+m[2]);
+  assert.equal(new Set(bindings).size,bindings.length,"froxel shader binding indices must be unique");
+  assert.match(compute,/@compute @workgroup_size\\(4,4,1\\)/);
+  assert.match(compute,/texture_storage_3d<rgba16float,write>/);
+  assert.match(compute,/froxelDirectionalVisibility/);
+  assert.match(compute,/textureSampleCompare\\(shadowTexture/);
+  assert.match(compute,/froxelLocalLightVisibility/);
+  assert.match(compute,/directionType\\.w>0\\.5/);
+  assert.match(compute,/previousViewProjection/);
+  assert.match(compute,/previousDepthTexture/);
+  assert.match(compute,/visiblePreviously/);
+  assert.match(compute,/textureSampleLevel\\(previousVolume/);
+  assert.match(webgpu,/maxTextureDimension3D/);
+  assert.match(webgpu,/bytes>256\\*1024\\*1024/);
+  assert.match(webgpu,/this\\.froxelWidth=Math\\.ceil\\(this\\.canvas\\.width\\/8\\)/);
+  assert.match(webgpu,/this\\.froxelDepth=64/);
+  assert.match(webgpu,/await this\\.createFroxelPipeline\\(\\)/);
+  assert.match(webgpu,/encodeFroxels\\(sceneEncoder/);
+  assert.match(webgpu,/this\\.froxelViews\\[1-readIndex\\]/);
+  assert.match(webgpu,/froxelSampler/);
+  assert.match(webgpu,/color=color\\*froxel\\.a\\+froxel\\.rgb/);
+  assert.doesNotMatch(webgpu,/unlit\\.color=vec4<f32>\\(integrateVolumetricFog/);
+});
+
+test("WGSL scene and froxel resources do not contain duplicate group-binding declarations",async()=>{
+  const webgpu=await readEngineFile("webgpu-backend.js");
+  for(const shaderName of ["WGSL","FROXEL_WGSL","POST_WGSL"]){
+    const match=webgpu.match(new RegExp("const "+shaderName+" = \\x60([\\\\s\\\\S]*?)\\x60;"));
+    assert.ok(match,"missing shader source "+shaderName);
+    const shaderBindings=[...match[1].matchAll(/@group\\((\\d+)\\) @binding\\((\\d+)\\)/g)].map(m=>m[1]+":"+m[2]);
+    assert.equal(new Set(shaderBindings).size,shaderBindings.length,shaderName+" has duplicate resource bindings");
+  }
+});
