@@ -638,6 +638,7 @@ struct FroxelUniforms {
   lightViewProjection2:mat4x4<f32>,
   cameraPosition:vec4<f32>,
   grid:vec4<u32>,
+  clusterParams:vec4<u32>,
   historyFlags:vec4<u32>,
   depthFog:vec4<f32>,
   lightDirection:vec4<f32>,
@@ -656,6 +657,8 @@ struct FroxelUniforms {
 @group(0) @binding(6) var shadowTexture:texture_depth_2d_array;
 @group(0) @binding(7) var shadowSampler:sampler_comparison;
 @group(1) @binding(0) var<storage,read> froxelLightData:array<vec4<f32>>;
+@group(1) @binding(1) var<storage,read> froxelClusterOffsets:array<u32>;
+@group(1) @binding(2) var<storage,read> froxelClusterIndices:array<u32>;
 
 fn froxelReconstructViewDepth(uv:vec2<f32>,rawDepth:f32)->f32 {
   let clip=vec4<f32>(uv.x*2.0-1.0,1.0-uv.y*2.0,rawDepth,1.0);
@@ -768,7 +771,14 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
       let ambient=mix(froxelUniforms.environmentBottom.rgb,froxelUniforms.environmentTop.rgb,
         clamp(worldPosition.y*0.05+0.5,0.0,1.0))*max(froxelUniforms.environmentParams.x,0.08);
       var localIllumination=vec3<f32>(0.0);
-      for(var lightIndex=0u;lightIndex<froxelUniforms.grid.w;lightIndex=lightIndex+1u){
+      let clusterX=min((id.x*8u+4u)/froxelUniforms.clusterParams.z,froxelUniforms.clusterParams.x-1u);
+      let clusterY=min((id.y*8u+4u)/froxelUniforms.clusterParams.z,froxelUniforms.clusterParams.y-1u);
+      let clusterZ=min(u32(log(max(sampleDepth,nearDepth)/nearDepth)/logRange*f32(froxelUniforms.clusterParams.w)),froxelUniforms.clusterParams.w-1u);
+      let clusterIndex=(clusterZ*froxelUniforms.clusterParams.y+clusterY)*froxelUniforms.clusterParams.x+clusterX;
+      let firstLight=froxelClusterOffsets[clusterIndex];
+      let endLight=froxelClusterOffsets[clusterIndex+1u];
+      for(var assignment=firstLight;assignment<endLight;assignment=assignment+1u){
+        let lightIndex=froxelClusterIndices[assignment];
         let base=lightIndex*4u;
         let positionRadius=froxelLightData[base];
         let colorIntensity=froxelLightData[base+1u];
@@ -1637,8 +1647,8 @@ export class WebGPUBackend {
       magFilter:"linear",minFilter:"linear",mipmapFilter:"nearest",
       addressModeU:"clamp-to-edge",addressModeV:"clamp-to-edge",addressModeW:"clamp-to-edge"
     });
-    this.froxelUniformBuffer=this.device.createBuffer({size:672,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    this.froxelUniformScratch=new Float32Array(168);
+    this.froxelUniformBuffer=this.device.createBuffer({size:688,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.froxelUniformScratch=new Float32Array(172);
     this.froxelUniformU32=new Uint32Array(this.froxelUniformScratch.buffer);
     this.froxelPreviousViewMatrix=null;
     this.froxelPreviousCameraPosition=null;
@@ -1651,7 +1661,7 @@ export class WebGPUBackend {
     const errors=compilation.messages.filter(message=>message.type==="error");
     if(errors.length) throw new Error("Froxel WGSL compilation failed: "+errors.map(error=>error.message).join("\\n"));
     this.froxelBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"uniform",minBindingSize:672}},
+      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"uniform",minBindingSize:688}},
       {binding:1,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"depth",viewDimension:"2d"}},
       {binding:2,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
       {binding:3,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"float",viewDimension:"3d"}},
@@ -1661,7 +1671,9 @@ export class WebGPUBackend {
       {binding:7,visibility:GPUShaderStage.COMPUTE,sampler:{type:"comparison"}}
     ]});
     this.froxelLightBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"read-only-storage",minBindingSize:16}}
+      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"read-only-storage",minBindingSize:16}},
+      {binding:1,visibility:GPUShaderStage.COMPUTE,buffer:{type:"read-only-storage",minBindingSize:4}},
+      {binding:2,visibility:GPUShaderStage.COMPUTE,buffer:{type:"read-only-storage",minBindingSize:4}}
     ]});
     const layout=this.device.createPipelineLayout({bindGroupLayouts:[this.froxelBindGroupLayout,this.froxelLightBindGroupLayout]});
     this.froxelComputePipeline=this.device.createComputePipeline({
@@ -1702,16 +1714,17 @@ export class WebGPUBackend {
     for(let cascade=0;cascade<3;cascade++) data.set(cascades.matrices[cascade],80+cascade*16);
     data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],0],128);
     this.froxelUniformU32.set([this.froxelWidth,this.froxelHeight,this.froxelDepth,this.clusteredLighting.lightCount],132);
-    this.froxelUniformU32.set([historyAccepted?1:0,0,0,0],136);
-    data.set([0.08,180,Math.max(0,scene.fogDensity??0),historyAccepted?0.88:0],140);
+    this.froxelUniformU32.set([this.clusteredLighting.grid.tilesX,this.clusteredLighting.grid.tilesY,this.clusteredLighting.grid.tileSize,this.clusteredLighting.depthSlices],136);
+    this.froxelUniformU32.set([historyAccepted?1:0,0,0,0],140);
+    data.set([0.08,180,Math.max(0,scene.fogDensity??0),historyAccepted?0.88:0],144);
     const direction=scene.lightDirection||[0,-1,0];
     const directionLength=Math.hypot(direction[0],direction[1],direction[2])||1;
-    data.set([direction[0]/directionLength,direction[1]/directionLength,direction[2]/directionLength,0.68],144);
-    data.set([...(scene.fogColor||[0.25,0.34,0.37]),1],148);
-    data.set([...(scene.environmentTop||[0.2,0.25,0.3]),1],152);
-    data.set([...(scene.environmentBottom||[0.1,0.12,0.14]),1],156);
-    data.set([scene.environmentIntensity??1,0,0,0],160);
-    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],164);
+    data.set([direction[0]/directionLength,direction[1]/directionLength,direction[2]/directionLength,0.68],148);
+    data.set([...(scene.fogColor||[0.25,0.34,0.37]),1],152);
+    data.set([...(scene.environmentTop||[0.2,0.25,0.3]),1],156);
+    data.set([...(scene.environmentBottom||[0.1,0.12,0.14]),1],160);
+    data.set([scene.environmentIntensity??1,0,0,0],164);
+    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],168);
     this.device.queue.writeBuffer(this.froxelUniformBuffer,0,data);
     const bindGroup=this.device.createBindGroup({
       layout:this.froxelBindGroupLayout,
@@ -1728,7 +1741,11 @@ export class WebGPUBackend {
     });
     const lightBindGroup=this.device.createBindGroup({
       layout:this.froxelLightBindGroupLayout,
-      entries:[{binding:0,resource:{buffer:this.clusterLightBuffer,offset:0,size:this.clusterLightBuffer.size}}]
+      entries:[
+        {binding:0,resource:{buffer:this.clusterLightBuffer,offset:0,size:this.clusterLightBuffer.size}},
+        {binding:1,resource:{buffer:this.clusterOffsetBuffer,offset:0,size:this.clusterOffsetBuffer.size}},
+        {binding:2,resource:{buffer:this.clusterIndexBuffer,offset:0,size:this.clusterIndexBuffer.size}}
+      ]
     });
     const pass=encoder.beginComputePass({label:"Froxel media injection and temporal scattering integration"});
     pass.setPipeline(this.froxelComputePipeline);
