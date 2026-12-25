@@ -156,4 +156,4 @@ The branch has moved beyond the earlier audit snapshot:
 - Water foam advection follows surface flow and wind. Individual rain particles now emit water impacts only when their world-space trajectories cross the sampled water surface; camera teleports suppress false crossings. Impacts feed the existing shallow-water and splash paths.
 - World-space Radiance Cache / multiple-bounce GI and dedicated water/vehicle droplet materials are still not implemented. Dedicated light-space Point/Spot volumetric shadow maps and Light Shafts also remain open.
 
-The automated suite passed at commit `5da1adff01587b5856f5d515f5cc0af34938a061`: **101 passed, 0 failed**. This is repository-level validation, not a claim of runtime GPU shader compilation or perceptual superiority.
+The automated suite passed at commit `5da1adff01587b5856f5d515f5cc0af34938a061`: **102 passed, 0 failed**. This is repository-level validation, not a claim of runtime GPU shader compilation or perceptual superiority.
