@@ -10,7 +10,7 @@ import { buildDirectionalCascades } from "./shadow-cascades.js";
 import { getPostProcessSettings } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
-import { createRainStreakGeometry } from "./geometry.js";
+import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.js";
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
 
@@ -29,7 +29,25 @@ export class EngineRenderer {
     this.rainSystem = new RainSystem(createRainStreakGeometry());
     this.waterSurface = new WaterSurfaceSimulation();
     this.scene.waterSurfaceHeight = this.waterSurface.height;
-    this.scene.objects.push(...this.rainSystem.objects);
+    this.scene.waterSurfaceFoam = this.waterSurface.foam;
+    this.waterSplashGeometry=createWaterSplashGeometry();
+    this.waterSplashStates=new Array(96).fill(null);
+    this.waterSplashCursor=0;
+    this.waterSplashObjects=this.waterSplashStates.map((_,index)=>({
+      name:"Rain impact splash "+index,
+      geometry:this.waterSplashGeometry,
+      position:[0,-1000,0],
+      scale:[0,0,0],
+      color:[0.72,0.86,0.93],
+      metalness:0,
+      roughness:0.18,
+      opacity:0,
+      unlit:true,
+      instanceBatchGroup:"weather-water-splash",
+      castShadow:false,
+      rotationY:0
+    }));
+    this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects);
     this.scene.weather = {
       timeSeconds: 0,
       rainIntensity: this.rainSystem.rainIntensity,
@@ -384,6 +402,37 @@ export class EngineRenderer {
     }
   }
 
+  updateWaterSplashEffects(deltaSeconds) {
+    const impacts=this.waterSurface.consumeSplashEvents();
+    for(const impact of impacts) {
+      const slot=this.waterSplashCursor++%this.waterSplashObjects.length;
+      this.waterSplashStates[slot]={...impact,age:impact.age||0};
+    }
+    for(let index=0;index<this.waterSplashObjects.length;index++) {
+      const state=this.waterSplashStates[index];
+      const object=this.waterSplashObjects[index];
+      if(!state||state.age>=state.lifetime) {
+        object.opacity=0;
+        object.scale[0]=object.scale[1]=object.scale[2]=0;
+        continue;
+      }
+      state.age+=deltaSeconds;
+      const phase=Math.max(0,Math.min(1,state.age/state.lifetime));
+      const envelope=Math.sin(Math.PI*phase);
+      const radius=state.radius*(0.8+phase*2.2);
+      object.position[0]=state.x;
+      object.position[1]=-0.035+this.waterSurface.getHeightAt(state.x,state.z)+
+        Math.sin(phase*Math.PI)*Math.min(0.22,Math.abs(state.impulse)*0.22);
+      object.position[2]=state.z;
+      object.scale[0]=radius;
+      object.scale[1]=Math.max(0.05,Math.abs(state.impulse)*0.65*envelope);
+      object.scale[2]=radius;
+      object.opacity=0.62*envelope;
+      object.rotationY=(state.id%17)*0.369+phase*0.8;
+      if(phase>=1) this.waterSplashStates[index]=null;
+    }
+  }
+
   frame(now) {
     if (!this.running) return;
     if (document.hidden || !this.sceneVisible || !this.isSceneVisible()) { this.stopLoop(); return; }
@@ -402,12 +451,15 @@ export class EngineRenderer {
       : 0;
     this.lastFrameTimestamp = now;
     const wetness = this.rainSystem.update(deltaSeconds, this.cameraPosition);
+    const rainImpacts=this.rainSystem.consumeImpactEvents();
     this.waterSurface.update(deltaSeconds, {
       rainIntensity:this.rainSystem.rainIntensity,
       windX:this.rainSystem.windX,
       windZ:this.rainSystem.windZ
-    });
+    },rainImpacts);
+    this.updateWaterSplashEffects(deltaSeconds);
     this.scene.waterSurfaceHeight = this.waterSurface.height;
+    this.scene.waterSurfaceFoam = this.waterSurface.foam;
     this.scene.weather.timeSeconds = this.rainSystem.elapsed;
     this.scene.weather.rainIntensity = this.rainSystem.rainIntensity;
     this.scene.weather.windX = this.rainSystem.windX;
