@@ -410,9 +410,11 @@ const HIZ_WGSL = `
 
 @compute @workgroup_size(8,8,1)
 fn copyDepth(@builtin(global_invocation_id) id:vec3<u32>) {
-  let dimensions=textureDimensions(sourceDepth);
-  if(id.x>=dimensions.x||id.y>=dimensions.y){return;}
-  let value=textureLoad(sourceDepth,vec2<i32>(id.xy),0);
+  let targetDimensions=textureDimensions(targetLevel);
+  if(id.x>=targetDimensions.x||id.y>=targetDimensions.y){return;}
+  let sourceDimensions=textureDimensions(sourceDepth);
+  let valid=id.x<sourceDimensions.x&&id.y<sourceDimensions.y;
+  let value=select(1.0,textureLoad(sourceDepth,vec2<i32>(id.xy),0),valid);
   textureStore(targetLevel,vec2<i32>(id.xy),vec4<f32>(value,0.0,0.0,1.0));
 }
 
@@ -739,7 +741,7 @@ export class WebGPUBackend {
     const basePass=encoder.beginComputePass();
     basePass.setPipeline(this.hiZBasePipeline);
     basePass.setBindGroup(0,baseGroup);
-    basePass.dispatchWorkgroups(Math.ceil(this.canvas.width/8),Math.ceil(this.canvas.height/8));
+    basePass.dispatchWorkgroups(Math.ceil(this.hiZWidth/8),Math.ceil(this.hiZHeight/8));
     basePass.end();
 
     for(let mip=1;mip<this.hiZMipLevelCount;mip++){
@@ -752,8 +754,8 @@ export class WebGPUBackend {
           {binding:2,resource:targetView}
         ]
       });
-      const width=Math.max(1,this.canvas.width>>mip);
-      const height=Math.max(1,this.canvas.height>>mip);
+      const width=Math.max(1,this.hiZWidth>>mip);
+      const height=Math.max(1,this.hiZHeight>>mip);
       const pass=encoder.beginComputePass();
       pass.setPipeline(this.hiZReducePipeline);
       pass.setBindGroup(0,group);
@@ -1025,9 +1027,12 @@ export class WebGPUBackend {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
     });
     this.depthView=this.depthTexture.createView();
-    this.hiZMipLevelCount=Math.floor(Math.log2(Math.max(this.canvas.width,this.canvas.height)))+1;
+    this.hiZWidth=2**Math.ceil(Math.log2(this.canvas.width));
+    this.hiZHeight=2**Math.ceil(Math.log2(this.canvas.height));
+    this.hiZMipLevelCount=Math.floor(Math.log2(Math.max(this.hiZWidth,this.hiZHeight)))+1;
+    if(this.hiZWidth>this.device.limits.maxTextureDimension2D||this.hiZHeight>this.device.limits.maxTextureDimension2D) throw new RangeError("Hi-Z pyramid exceeds WebGPU texture dimensions.");
     this.hiZTexture=this.device.createTexture({
-      size:{width:this.canvas.width,height:this.canvas.height,depthOrArrayLayers:1},
+      size:{width:this.hiZWidth,height:this.hiZHeight,depthOrArrayLayers:1},
       mipLevelCount:this.hiZMipLevelCount,format:"r32float",
       usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING
     });
