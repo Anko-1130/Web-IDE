@@ -1,5 +1,6 @@
 import { mat4LookAt, mat4Invert } from "./math.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
+import { getLTCTables,LTC_TABLE_SIZE } from "./ltc-tables.js";
 
 const VERTEX_SHADER = [
 "#version 300 es",
@@ -674,6 +675,11 @@ export class WebGL2Backend {
     };
     this.clusterIndexTextureWidth = 0;
     this.clusterTextureScratch = null;
+    this.ltcMatrixTexture=null;
+    this.ltcAmplitudeTexture=null;
+    this.areaLightTexture=null;
+    this.areaLightTextureHeight=0;
+    this.areaLightDataScratch=null;
   }
 
   async initialize() {
@@ -706,7 +712,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uEmissive", "uSurface", "uWeather"
+      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uEmissive", "uSurface", "uWeather"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -718,6 +724,9 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uWaterHeightField,7);
     gl.uniform1i(this.uniforms.uWaterFoamField,8);
     gl.uniform1i(this.uniforms.uPlanarReflectionTexture,9);
+    gl.uniform1i(this.uniforms.uLtcMatrix,10);
+    gl.uniform1i(this.uniforms.uLtcAmplitude,11);
+    gl.uniform1i(this.uniforms.uAreaLightData,12);
     const createClusterTexture = () => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -746,10 +755,11 @@ export class WebGL2Backend {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,256,256,0,gl.RED,gl.FLOAT,new Float32Array(256*256));
     this.maxClusterTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     if(this.maxClusterTextureSize<256) throw new Error("WebGL2 water height field requires a texture size of at least 256.");
-    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<10 ||
-       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<10) {
-      throw new Error("WebGL2 requires at least ten fragment texture units for clustered lighting, water and planar reflections.");
+    if(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS)<13 ||
+       gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)<13) {
+      throw new Error("WebGL2 requires at least thirteen fragment texture units for clustered lighting, water, planar reflections and LTC area lights.");
     }
+    this.createLTCTables();
     const createFallbackCube = color => {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_CUBE_MAP,texture);
@@ -826,6 +836,76 @@ export class WebGL2Backend {
     gl.cullFace(gl.BACK);
     gl.clearColor(0, 0, 0, 0);
     return this;
+  }
+
+  createLTCTables() {
+    const gl=this.gl;
+    const tables=getLTCTables();
+    const createTexture=data=>{
+      const texture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,LTC_TABLE_SIZE,LTC_TABLE_SIZE,0,gl.RGBA,gl.HALF_FLOAT,data);
+      return texture;
+    };
+    this.ltcMatrixTexture=createTexture(tables.matrix);
+    this.ltcAmplitudeTexture=createTexture(tables.amplitude);
+    this.areaLightTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    this.areaLightTextureHeight=1;
+    this.areaLightDataScratch=new Float32Array(4);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,1,0,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  updateAreaLights(scene) {
+    const gl=this.gl;
+    const lights=Array.isArray(scene.areaLights)?scene.areaLights:[];
+    const height=Math.max(1,lights.length*5);
+    if(height>this.maxClusterTextureSize){
+      throw new RangeError("Area-light texture exceeds WebGL2 MAX_TEXTURE_SIZE; no area lights were silently dropped.");
+    }
+    const requiredFloats=height*4;
+    if(!this.areaLightDataScratch||this.areaLightDataScratch.length!==requiredFloats){
+      this.areaLightDataScratch=new Float32Array(requiredFloats);
+    }else{
+      this.areaLightDataScratch.fill(0);
+    }
+    for(let index=0;index<lights.length;index++){
+      const light=lights[index],base=index*20;
+      this.areaLightDataScratch.set([light.position[0],light.position[1],light.position[2],light.intensity],base);
+      this.areaLightDataScratch.set([light.halfAxisX[0],light.halfAxisX[1],light.halfAxisX[2],0],base+4);
+      this.areaLightDataScratch.set([light.halfAxisY[0],light.halfAxisY[1],light.halfAxisY[2],0],base+8);
+      this.areaLightDataScratch.set([light.color[0],light.color[1],light.color[2],0],base+12);
+      this.areaLightDataScratch.set([light.twoSided?1:0,0,0,0],base+16);
+    }
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    if(height!==this.areaLightTextureHeight){
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,height,0,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+      this.areaLightTextureHeight=height;
+    }else{
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,1,height,gl.RGBA,gl.FLOAT,this.areaLightDataScratch);
+    }
+    gl.uniform1i(this.uniforms.uAreaLightCount,lights.length);
+  }
+
+  bindLtcResources(scene) {
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D,this.ltcMatrixTexture);
+    gl.activeTexture(gl.TEXTURE11);
+    gl.bindTexture(gl.TEXTURE_2D,this.ltcAmplitudeTexture);
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D,this.areaLightTexture);
+    gl.uniform1i(this.uniforms.uAreaLightCount,Array.isArray(scene.areaLights)?scene.areaLights.length:0);
   }
 
   createPostTargets() {
@@ -1244,6 +1324,7 @@ export class WebGL2Backend {
     const gl=this.gl;
     const planar=scene.planarReflection;
     const camera=scene.planarReflectionCamera;
+    this.bindLtcResources(scene);
     if(!planar?.enabled||!camera) return false;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
@@ -1346,6 +1427,7 @@ export class WebGL2Backend {
     }));
     this.usedResources.clear();
     if(!projection) throw new Error("Clustered lighting requires the current camera projection matrix.");
+    this.updateAreaLights(scene);
     const cameraViewMatrix=viewMatrix||scene.cameraViewMatrix||this.viewMatrixScratch;
     if(!viewMatrix&&!scene.cameraViewMatrix) mat4LookAt(cameraViewMatrix,cameraPosition,scene.cameraTarget||[0,0.85,0]);
     this.updateClusteredLighting(scene,cameraViewMatrix,projection);
@@ -1427,7 +1509,9 @@ export class WebGL2Backend {
     gl.uniformMatrix4fv(this.uniforms.uPlanarViewProjection,false,scene.planarReflectionCamera?.viewProjection||viewProjection);
     gl.uniform4fv(this.uniforms.uCapturePlane,scene.planarReflectionCamera?.plane||new Float32Array([0,1,0,0]));
     gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
+    this.bindLtcResources(scene);
     this.renderPlanarReflectionCapture(scene,colorBatches,viewProjection,cameraViewMatrix,cameraPosition,projection,cascades);
+    this.bindLtcResources(scene);
 
     for (const batch of colorBatches) {
       const resource = this.getResource(batch.geometry);
@@ -1559,6 +1643,9 @@ export class WebGL2Backend {
     if(this.clusterIndexTexture) this.gl.deleteTexture(this.clusterIndexTexture);
     if(this.waterHeightTexture) this.gl.deleteTexture(this.waterHeightTexture);
     if(this.waterFoamTexture) this.gl.deleteTexture(this.waterFoamTexture);
+    if(this.ltcMatrixTexture) this.gl.deleteTexture(this.ltcMatrixTexture);
+    if(this.ltcAmplitudeTexture) this.gl.deleteTexture(this.ltcAmplitudeTexture);
+    if(this.areaLightTexture) this.gl.deleteTexture(this.areaLightTexture);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
