@@ -1598,6 +1598,124 @@ export class WebGPUBackend {
     for(const resource of this.batchResources.values()) this.rebuildBatchBindGroup(resource);
   }
 
+
+  createFroxelTargets() {
+    for(const texture of this.froxelTextures||[]) this.retireTexture(texture);
+    this.froxelWidth=Math.ceil(this.canvas.width/8);
+    this.froxelHeight=Math.ceil(this.canvas.height/8);
+    this.froxelDepth=64;
+    const bytes=this.froxelWidth*this.froxelHeight*this.froxelDepth*8*2;
+    if(!Number.isSafeInteger(bytes)||bytes>256*1024*1024){
+      throw new RangeError("Froxel history exceeds the fixed 256 MiB volume budget; the engine will not silently reduce volume quality.");
+    }
+    const max3d=this.device.limits.maxTextureDimension3D;
+    if(this.froxelWidth>max3d||this.froxelHeight>max3d||this.froxelDepth>max3d){
+      throw new RangeError("Froxel volume exceeds WebGPU maxTextureDimension3D.");
+    }
+    this.froxelTextures=Array.from({length:2},()=>this.device.createTexture({
+      size:{width:this.froxelWidth,height:this.froxelHeight,depthOrArrayLayers:this.froxelDepth},
+      dimension:"3d",format:"rgba16float",
+      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING
+    }));
+    this.froxelViews=this.froxelTextures.map(texture=>texture.createView({dimension:"3d"}));
+    this.froxelSampler=this.device.createSampler({
+      magFilter:"linear",minFilter:"linear",mipmapFilter:"nearest",
+      addressModeU:"clamp-to-edge",addressModeV:"clamp-to-edge",addressModeW:"clamp-to-edge"
+    });
+    this.froxelUniformBuffer=this.device.createBuffer({size:672,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.froxelUniformScratch=new Float32Array(168);
+    this.froxelUniformU32=new Uint32Array(this.froxelUniformScratch.buffer);
+    this.froxelPreviousViewMatrix=null;
+    this.froxelPreviousCameraPosition=null;
+    this.froxelHistoryValid=false;
+  }
+
+  async createFroxelPipeline() {
+    const module=this.device.createShaderModule({code:FROXEL_WGSL});
+    const compilation=await module.getCompilationInfo();
+    const errors=compilation.messages.filter(message=>message.type==="error");
+    if(errors.length) throw new Error("Froxel WGSL compilation failed: "+errors.map(error=>error.message).join("\\n"));
+    this.froxelBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"uniform",minBindingSize:672}},
+      {binding:1,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"depth",viewDimension:"2d"}},
+      {binding:2,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
+      {binding:3,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"float",viewDimension:"3d"}},
+      {binding:4,visibility:GPUShaderStage.COMPUTE,sampler:{type:"filtering"}},
+      {binding:5,visibility:GPUShaderStage.COMPUTE,storageTexture:{access:"write-only",format:"rgba16float",viewDimension:"3d"}},
+      {binding:6,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:"depth",viewDimension:"2d-array"}},
+      {binding:7,visibility:GPUShaderStage.COMPUTE,sampler:{type:"comparison"}}
+    ]});
+    this.froxelLightBindGroupLayout=this.device.createBindGroupLayout({entries:[
+      {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:"read-only-storage",minBindingSize:16}}
+    ]});
+    const layout=this.device.createPipelineLayout({bindGroupLayouts:[this.froxelBindGroupLayout,this.froxelLightBindGroupLayout]});
+    this.froxelComputePipeline=this.device.createComputePipeline({
+      layout,compute:{module,entryPoint:"injectAndIntegrateFroxels"}
+    });
+  }
+
+  encodeFroxels(encoder,scene,projection,inverseProjection,viewProjection,viewMatrix,cameraPosition,cascades) {
+    const readIndex=this.historyReadIndex,writeIndex=1-readIndex;
+    const inverseView=new Float32Array(16);
+    if(!mat4Invert(inverseView,viewMatrix)) throw new Error("Froxel injection requires an invertible view matrix.");
+    const previousView=this.froxelPreviousViewMatrix||viewMatrix;
+    const previousViewProjection=this.historyValid?this.previousViewProjection:viewProjection;
+    const previousCamera=this.froxelPreviousCameraPosition||cameraPosition;
+    const cameraDelta=Math.hypot(
+      cameraPosition[0]-previousCamera[0],
+      cameraPosition[1]-previousCamera[1],
+      cameraPosition[2]-previousCamera[2]
+    );
+    const historyAccepted=this.historyValid&&this.froxelHistoryValid&&cameraDelta<8.0;
+    const data=this.froxelUniformScratch;
+    data.fill(0);
+    data.set(inverseProjection,0);
+    data.set(inverseView,16);
+    data.set(viewProjection,32);
+    data.set(previousViewProjection,48);
+    data.set(previousView,64);
+    for(let cascade=0;cascade<3;cascade++) data.set(cascades.matrices[cascade],80+cascade*16);
+    data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],0],128);
+    this.froxelUniformU32.set([this.froxelWidth,this.froxelHeight,this.froxelDepth,this.clusteredLighting.lightCount],132);
+    this.froxelUniformU32.set([historyAccepted?1:0,0,0,0],136);
+    data.set([0.08,180,Math.max(0,scene.fogDensity??0),historyAccepted?0.88:0],140);
+    const direction=scene.lightDirection||[0,-1,0];
+    const directionLength=Math.hypot(direction[0],direction[1],direction[2])||1;
+    data.set([direction[0]/directionLength,direction[1]/directionLength,direction[2]/directionLength,0.68],144);
+    data.set([...(scene.fogColor||[0.25,0.34,0.37]),1],148);
+    data.set([...(scene.environmentTop||[0.2,0.25,0.3]),1],152);
+    data.set([...(scene.environmentBottom||[0.1,0.12,0.14]),1],156);
+    data.set([scene.environmentIntensity??1,0,0,0],160);
+    data.set([cascades.splits[0],cascades.splits[1],cascades.splits[2],0],164);
+    this.device.queue.writeBuffer(this.froxelUniformBuffer,0,data);
+    const bindGroup=this.device.createBindGroup({
+      layout:this.froxelBindGroupLayout,
+      entries:[
+        {binding:0,resource:{buffer:this.froxelUniformBuffer}},
+        {binding:1,resource:this.depthView},
+        {binding:2,resource:this.historyDepthViews[readIndex]},
+        {binding:3,resource:this.froxelViews[readIndex]},
+        {binding:4,resource:this.froxelSampler},
+        {binding:5,resource:this.froxelViews[writeIndex]},
+        {binding:6,resource:this.shadowArrayView},
+        {binding:7,resource:this.shadowSampler}
+      ]
+    });
+    const lightBindGroup=this.device.createBindGroup({
+      layout:this.froxelLightBindGroupLayout,
+      entries:[{binding:0,resource:{buffer:this.clusterLightBuffer,offset:0,size:this.clusterLightBuffer.size}}]
+    });
+    const pass=encoder.beginComputePass({label:"Froxel media injection and temporal scattering integration"});
+    pass.setPipeline(this.froxelComputePipeline);
+    pass.setBindGroup(0,bindGroup);
+    pass.setBindGroup(1,lightBindGroup);
+    pass.dispatchWorkgroups(Math.ceil(this.froxelWidth/4),Math.ceil(this.froxelHeight/4),1);
+    pass.end();
+    this.froxelPreviousViewMatrix=new Float32Array(viewMatrix);
+    this.froxelPreviousCameraPosition=Array.from(cameraPosition);
+    this.froxelHistoryValid=true;
+  }
+
   createPostTargets() {
     if(this.sceneColorTexture) this.retireTexture(this.sceneColorTexture);
     if(this.sceneNormalTexture) this.retireTexture(this.sceneNormalTexture);
