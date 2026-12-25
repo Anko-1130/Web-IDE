@@ -427,3 +427,47 @@ test("WebGPU planar reflection capture has an isolated render target and capture
   assert.match(webgpu,/this\.retireResource\(resource\.captureUniformBuffer\)/);
   assert.match(webgpu,/this\.planarCaptureTexture,this\.planarFallbackTexture/);
 });
+
+
+test("fitted LTC area lights are uploaded and evaluated identically by both rendering backends", async () => {
+  const [webgpu,webgl,renderer,scene,ltc] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("renderer.js"),
+    readEngineFile("scene.js"),
+    readEngineFile("ltc-area-lights.js")
+  ]);
+  assert.match(renderer,/setAreaLights\(areaLights = \[\]\)/);
+  assert.match(renderer,/areaLights\.map\(validateAreaLight\)/);
+  assert.match(scene,/areaLights: \[\]/);
+  assert.match(ltc,/export function clipPolygonToHorizon/);
+  assert.match(ltc,/Math\.acos\(cosine\)\/sine/);
+  assert.match(webgpu,/format:"rgba16float",usage:GPUTextureUsage\.TEXTURE_BINDING\|GPUTextureUsage\.COPY_DST/);
+  assert.match(webgpu,/bytesPerRow:LTC_TABLE_SIZE\*8/);
+  assert.match(webgpu,/@group\(3\) @binding\(0\) var<storage,read> areaLightData/);
+  assert.match(webgpu,/@group\(3\) @binding\(1\) var ltcMatrixTexture/);
+  assert.match(webgpu,/@group\(3\) @binding\(2\) var ltcAmplitudeTexture/);
+  assert.match(webgpu,/@group\(3\) @binding\(3\) var ltcSampler/);
+  assert.match(webgpu,/evaluateLtcPolygon/);
+  assert.match(webgpu,/integrateLtcEdge/);
+  assert.match(webgpu,/ClipQuadToHorizon|previousInside/);
+  assert.match(webgpu,/updateAreaLights\(scene\)/);
+  assert.match(webgpu,/writeBuffer\(this\.areaLightBuffer,0,this\.areaLightScratch,0,floatCount\*4\)/);
+  assert.match(webgpu,/setBindGroup\(3,this\.areaLightBindGroup\)/);
+  assert.match(webgpu,/maxStorageBufferBindingSize/);
+  assert.match(webgl,/uniform sampler2D uLtcMatrix/);
+  assert.match(webgl,/uniform sampler2D uLtcAmplitude/);
+  assert.match(webgl,/uniform sampler2D uAreaLightData/);
+  assert.match(webgl,/evaluateLtcAreaLights/);
+  assert.match(webgl,/integrateLtcEdge/);
+  assert.match(webgl,/gl\.RGBA16F,LTC_TABLE_SIZE,LTC_TABLE_SIZE,0,gl\.RGBA,gl\.HALF_FLOAT,data/);
+  assert.match(webgl,/gl\.RGBA32F,1,height,0,gl\.RGBA,gl\.FLOAT,this\.areaLightDataScratch/);
+  assert.match(webgl,/gl\.TEXTURE10/);
+  assert.match(webgl,/gl\.TEXTURE11/);
+  assert.match(webgl,/gl\.TEXTURE12/);
+  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<13/);
+  assert.match(webgl,/updateAreaLights\(scene\)/);
+  assert.match(webgl,/this\.gl\.deleteTexture\(this\.ltcMatrixTexture\)/);
+  assert.match(webgl,/this\.gl\.deleteTexture\(this\.ltcAmplitudeTexture\)/);
+  assert.match(webgl,/this\.gl\.deleteTexture\(this\.areaLightTexture\)/);
+});
