@@ -490,7 +490,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   }
   if(uniforms.material.z>0.5){
     var unlit:SceneOutput;
-    unlit.color=vec4<f32>(integrateVolumetricFog(baseColor.rgb,input.worldPosition,input.viewDepth),baseColor.a);
+    unlit.color=baseColor;
     unlit.normalData=vec4<f32>(0.0,0.0,1.0,-1.0);
     unlit.reflection=vec4<f32>(0.0);
     unlit.optics=vec4<f32>(0.0);
@@ -1600,6 +1600,7 @@ export class WebGPUBackend {
 
   createFroxelTargets() {
     for(const texture of this.froxelTextures||[]) this.retireTexture(texture);
+    if(this.froxelUniformBuffer) this.retireResource(this.froxelUniformBuffer);
     this.froxelWidth=Math.ceil(this.canvas.width/8);
     this.froxelHeight=Math.ceil(this.canvas.height/8);
     this.froxelDepth=64;
