@@ -656,6 +656,9 @@ test("world-space Radiance Cache is sampled by both material backends and update
   assert.match(webgl,/uploadRadianceCache\(scene\)/);
   assert.match(renderer,/new WorldRadianceCache/);
   assert.match(renderer,/setRadianceCacheSamples\(/);
+  assert.match(renderer,/requires a visibilityTest callback/);
+  assert.match(renderer,/clearRadianceCache\(/);
+  assert.match(renderer,/radianceCacheUpdateInterval/);
   assert.match(renderer,/refreshRadianceCache\(/);
   assert.match(renderer,/exportIrradianceVolume/);
 });
