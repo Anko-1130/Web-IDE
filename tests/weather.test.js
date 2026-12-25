@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRainStreakGeometry } from "../engine/geometry.js";
-import { RainSystem, RAIN_PARTICLE_COUNT } from "../engine/weather.js";
+import { RainSystem, RAIN_PARTICLE_COUNT, RAIN_BOTTOM } from "../engine/weather.js";
 import { RenderBatcher } from "../engine/batching.js";
 
 test("rain particles emit deterministic world-space ground-impact events",()=>{
