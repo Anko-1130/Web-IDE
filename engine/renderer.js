@@ -13,6 +13,7 @@ import { loadRadianceHDR } from "./hdr-environment.js";
 import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.js";
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
+import { validateReflectionProbe } from "./reflection-probes.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -26,6 +27,7 @@ export class EngineRenderer {
     this.onCanvas = callbacks.onCanvas || (() => {});
     this.onState = callbacks.onState || (() => {});
     this.scene = createDefaultScene();
+    this.scene.reflectionProbe = null;
     this.rainSystem = new RainSystem(createRainStreakGeometry());
     this.waterSurface = new WaterSurfaceSimulation();
     this.scene.waterSurfaceHeight = this.waterSurface.height;
@@ -492,6 +494,11 @@ export class EngineRenderer {
         renderScale: 1
       });
     }
+  }
+
+  setReflectionProbe(probe = null) {
+    this.scene.reflectionProbe = probe == null ? null : validateReflectionProbe(probe);
+    return this.scene.reflectionProbe;
   }
 
   setWeather(settings = {}) {
