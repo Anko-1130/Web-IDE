@@ -84,6 +84,7 @@ test("rain impacts are emitted at the sampled moving water surface, not a camera
   rain.offsets[1]=1;
   rain.offsets[2]=0;
   rain.offsets[3]=10;
+  rain.setWeather({rainIntensity:1,windX:0,windZ:0});
   rain.update(0,[0,0,0],()=>0);
   rain.update(0.1,[0,0,0],()=>0);
   const impacts=rain.consumeImpactEvents();
