@@ -689,11 +689,20 @@ void main() {
     vec2 refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
     vec2 refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
     float behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
+    float minimumThickness=max(0.02,centerDepth*0.001);
+    for(int attempt=0;attempt<3;attempt++){
+      if(behindDepth<=centerDepth+minimumThickness){
+        refractOffset*=0.5;
+        refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
+        behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
+      }
+    }
     float pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
+    float thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*4.0,0.12),pathLength);
     vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
     vec3 refracted=sampleFoggedColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
     float fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
-    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
+    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
   }
   float ao=1.0-(occlusion/8.0)*uPostParams.x;
   vec3 bloom=vec3(0.0);
