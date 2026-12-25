@@ -466,7 +466,7 @@ fn evaluateReflectionProbes(worldPosition:vec3<f32>,reflectionDirection:vec3<f32
     if(projected.w<=0.0){continue;}
     let cube=directionToCubeUv(projected.xyz);
     let layer=i32(probeIndex*6u+u32(cube.z));
-    let radiance=textureSampleLevel(reflectionProbeArray,environmentSampler,cube.xy,layer,roughness*uniforms.environmentParams.w).rgb;
+    let radiance=textureSampleLevel(reflectionProbeArray,environmentSampler,cube.xy,layer,roughness*max(reflectionProbeData[0].y-1.0,0.0)).rgb;
     weightedRadiance+=radiance*projected.w*positionIntensity.w;
     totalWeight+=projected.w;
   }
