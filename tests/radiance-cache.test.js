@@ -126,3 +126,21 @@ test("radiance visibility queries are cached across all bounce orders in one upd
   assert.equal(visibilityQueries,2,"each directed receiver/emitter link is queried once, not once per bounce");
 });
 
+
+test("CPU irradiance queries require visibility and respect occlusion",()=>{
+  const cache=opposingPair(0);
+  cache.update({bounceCount:2});
+  assert.throws(()=>cache.sampleIrradiance([1.5,0.5,0.5],[-1,0,0]),/visibilityTest/);
+  const visible=cache.sampleIrradiance([1.5,0.5,0.5],[-1,0,0],()=>1);
+  const blocked=cache.sampleIrradiance([1.5,0.5,0.5],[-1,0,0],()=>0);
+  assert.ok(visible[0]>0);
+  assert.deepEqual(blocked,[0,0,0]);
+});
+
+test("radiance cache refuses values that cannot be represented by RGBA16F",()=>{
+  const cache=new WorldRadianceCache({cellSize:1,maxCells:4,neighborRadius:1,maxBounces:1});
+  cache.accumulateSurfaceSamples([{position:[0.5,0.5,0.5],normal:[0,1,0],directIrradiance:[1e6,0,0]}]);
+  cache.update({bounceCount:1});
+  assert.throws(()=>cache.exportIrradianceVolume({origin:[0,0,0],width:1,height:1,depth:1}),/RGBA16F/);
+});
+
