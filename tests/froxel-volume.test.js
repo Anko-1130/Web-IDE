@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createFroxelGrid,froxelSliceDepth,froxelSliceForDepth,reconstructFroxelWorldPosition,
-  henyeyGreenstein,evaluateVolumetricLocalLight,integrateFroxelColumn,
+  henyeyGreenstein,multipleScatteringPhase,evaluateVolumetricLocalLight,integrateFroxelColumn,
   acceptFroxelHistory,blendFroxelHistory
 } from "../engine/froxel-volume.js";
 
@@ -47,6 +47,23 @@ test("Henyey-Greenstein phase is finite, normalized at isotropy and anisotropic"
   assert.ok(Math.abs(henyeyGreenstein(0,0)-1/(4*Math.PI))<1e-12);
   assert.ok(henyeyGreenstein(1,0.68)>henyeyGreenstein(-1,0.68));
   assert.ok(Number.isFinite(henyeyGreenstein(0.5,2)));
+});
+
+test("multiple-scattering phase conserves angular energy and broadens with albedo",()=>{
+  const integrate=albedo=>{
+    const samples=2048;
+    let sum=0;
+    for(let index=0;index<samples;index++){
+      const cosine=-1+(index+0.5)*2/samples;
+      sum+=multipleScatteringPhase(cosine,0.68,albedo);
+    }
+    return sum*2*Math.PI*2/samples;
+  };
+  assert.ok(Math.abs(integrate(0)-1)<1e-5);
+  assert.ok(Math.abs(integrate(0.6)-1)<1e-5);
+  assert.ok(multipleScatteringPhase(1,0.68,0.6)<multipleScatteringPhase(1,0.68,0));
+  assert.ok(Number.isFinite(multipleScatteringPhase(-1,0.68,0.95)));
+  assert.throws(()=>multipleScatteringPhase(0,NaN,0.5),/finite/);
 });
 
 test("point and spot lights contribute range- and cone-limited volumetric scattering",()=>{
