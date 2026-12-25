@@ -670,10 +670,24 @@ fn froxelReconstructWorld(uv:vec2<f32>,viewDepth:f32)->vec3<f32> {
   let viewPosition=ray*(viewDepth/max(-ray.z,1e-8));
   return (froxelUniforms.inverseView*vec4<f32>(viewPosition,1.0)).xyz;
 }
-fn froxelPhase(cosTheta:f32)->f32 {
-  let g=clamp(froxelUniforms.lightDirection.w,-0.95,0.95);
+fn froxelPhaseForAnisotropy(cosTheta:f32,anisotropy:f32)->f32 {
+  let g=clamp(anisotropy,-0.95,0.95);
   let denominator=max(1.0+g*g-2.0*g*clamp(cosTheta,-1.0,1.0),1e-5);
   return (1.0-g*g)/(12.5663706*pow(denominator,1.5));
+}
+fn froxelPhase(cosTheta:f32)->f32 {
+  return froxelPhaseForAnisotropy(cosTheta,froxelUniforms.lightDirection.w);
+}
+fn froxelMultipleScatteringPhase(cosTheta:f32,scatteringAlbedo:f32)->f32 {
+  // Repeated HG scattering broadens the lobe approximately as g^n.
+  // The residual energy is distributed isotropically after three explicit orders.
+  let albedo=clamp(scatteringAlbedo,0.0,0.95);
+  let g=clamp(froxelUniforms.lightDirection.w,-0.95,0.95);
+  let first=(1.0-albedo)*froxelPhaseForAnisotropy(cosTheta,g);
+  let second=(1.0-albedo)*albedo*froxelPhaseForAnisotropy(cosTheta,g*g);
+  let third=(1.0-albedo)*albedo*albedo*froxelPhaseForAnisotropy(cosTheta,g*g*g);
+  let residual=albedo*albedo*albedo/12.5663706;
+  return first+second+third+residual;
 }
 fn froxelCascadeSample(clip:vec4<f32>,layer:i32)->f32 {
   if(clip.w<=0.0){return 1.0;}
@@ -748,7 +762,8 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
       let heightDensity=exp(clamp(-worldPosition.y*0.035,-5.0,5.0));
       let density=max(0.0,froxelUniforms.depthFog.z)*heightDensity;
       let viewDirection=normalize(froxelUniforms.cameraPosition.xyz-worldPosition);
-      let sunPhase=froxelPhase(dot(-lightDirection,viewDirection));
+      let scatteringAlbedo=clamp(dot(froxelUniforms.fogColor.rgb,vec3<f32>(0.2126,0.7152,0.0722)),0.0,0.95);
+      let sunPhase=froxelMultipleScatteringPhase(dot(-lightDirection,viewDirection),scatteringAlbedo);
       let sunShadow=froxelDirectionalVisibility(worldPosition,sampleDepth);
       let ambient=mix(froxelUniforms.environmentBottom.rgb,froxelUniforms.environmentTop.rgb,
         clamp(worldPosition.y*0.05+0.5,0.0,1.0))*max(froxelUniforms.environmentParams.x,0.08);
@@ -771,7 +786,7 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
           spotFactor=smoothstep(cone.y,cone.x,dot(-L,normalize(directionType.xyz)));
         }
         let visibility=froxelLocalLightVisibility(worldPosition,positionRadius.xyz,uv,rawSurfaceDepth);
-        let phase=froxelPhase(dot(-L,viewDirection));
+        let phase=froxelMultipleScatteringPhase(dot(-L,viewDirection),scatteringAlbedo);
         localIllumination+=colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor*visibility*phase*12.5663706;
       }
       let sunIllumination=vec3<f32>(1.8*sunPhase*12.5663706*sunShadow);
@@ -1666,7 +1681,17 @@ export class WebGPUBackend {
       cameraPosition[1]-previousCamera[1],
       cameraPosition[2]-previousCamera[2]
     );
-    const historyAccepted=this.historyValid&&this.froxelHistoryValid&&cameraDelta<8.0;
+    const previousForward=[-previousView[8],-previousView[9],-previousView[10]];
+    const currentForward=[-viewMatrix[8],-viewMatrix[9],-viewMatrix[10]];
+    const previousForwardLength=Math.hypot(...previousForward)||1;
+    const currentForwardLength=Math.hypot(...currentForward)||1;
+    const forwardAgreement=(
+      previousForward[0]*currentForward[0]+
+      previousForward[1]*currentForward[1]+
+      previousForward[2]*currentForward[2]
+    )/(previousForwardLength*currentForwardLength);
+    // Reject both translational camera cuts and abrupt camera rotations.
+    const historyAccepted=this.historyValid&&this.froxelHistoryValid&&cameraDelta<8.0&&forwardAgreement>0.9063078;
     const data=this.froxelUniformScratch;
     data.fill(0);
     data.set(inverseProjection,0);
