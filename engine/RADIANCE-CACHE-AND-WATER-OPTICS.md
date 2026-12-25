@@ -42,7 +42,7 @@ The cache:
 - Uploads the volume as RGBA16F 3D texture data in WebGPU and WebGL2.
 - Adds confidence-weighted indirect diffuse irradiance in both PBR material paths.
 
-The update is CPU-side and GPU-sampled. This is not a GPU-compute cache update. Applications own surface sample generation, direct-irradiance evaluation and the scene visibility query.
+The update is CPU-side and GPU-sampled. Visibility links are computed once per update and reused across bounce orders. CPU irradiance queries also require a visibility callback. This is not a GPU-compute cache update. Applications own surface sample generation, direct-irradiance evaluation and the scene visibility query.
 
 To remove the cache, call `renderer.clearRadianceCache()`.
 
