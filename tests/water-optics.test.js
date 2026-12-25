@@ -66,3 +66,12 @@ test("droplet merging never clips volume beyond the supported radius",()=>{
   assert.ok(system.getActiveDroplets().every(drop=>drop.radius===0.12));
 });
 
+
+test("droplets on differently oriented surfaces never merge across a corner",()=>{
+  const system=new WaterDropletSystem({capacity:4,mergeDistance:0.5,evaporationRate:0,detachSpeed:100});
+  system.spawn({position:[0,0,0],normal:[0,1,0],radius:0.02});
+  system.spawn({position:[0.01,0,0],normal:[1,0,0],radius:0.02});
+  system.update(0);
+  assert.equal(system.getActiveDroplets().length,2);
+});
+
