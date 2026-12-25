@@ -1465,7 +1465,12 @@ export class WebGL2Backend {
         rotationDelta=Math.max(rotationDelta,Math.abs(viewMatrix[index]-this.froxelPreviousViewMatrix[index]));
       }
     }
-    const historyAccepted=this.froxelHistoryValid&&this.historyValid&&translationDelta<8.0&&rotationDelta<0.35;
+    let projectionDelta=Infinity;
+    if(this.froxelPreviousProjection){
+      projectionDelta=0;
+      for(let index=0;index<16;index++) projectionDelta=Math.max(projectionDelta,Math.abs(projection[index]-this.froxelPreviousProjection[index]));
+    }
+    const historyAccepted=this.froxelHistoryValid&&this.historyValid&&translationDelta<8.0&&rotationDelta<0.35&&projectionDelta<0.001;
     const readVolume=this.froxelReadIndex;
     const writeVolume=1-readVolume;
     const readDepth=this.historyDepthTextures[this.historyReadIndex];
@@ -1531,6 +1536,7 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     this.froxelReadIndex=writeVolume;
     this.froxelPreviousViewMatrix=new Float32Array(viewMatrix);
+    this.froxelPreviousProjection=new Float32Array(projection);
     this.froxelPreviousViewProjection.set(viewProjection);
     this.froxelPreviousCameraPosition=Array.from(cameraPosition);
     this.froxelHistoryValid=true;
