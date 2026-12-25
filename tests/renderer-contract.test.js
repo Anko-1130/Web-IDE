@@ -471,3 +471,41 @@ test("fitted LTC area lights are uploaded and evaluated identically by both rend
   assert.match(webgl,/this\.gl\.deleteTexture\(this\.ltcAmplitudeTexture\)/);
   assert.match(webgl,/this\.gl\.deleteTexture\(this\.areaLightTexture\)/);
 });
+
+
+test("independent reflection probe cubemaps are uploaded and box blended on both backends",async()=>{
+  const [webgpu,webgl,renderer,scene,probes]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("renderer.js"),
+    readEngineFile("scene.js"),
+    readEngineFile("reflection-probes.js")
+  ]);
+  assert.match(renderer,/setReflectionProbes\(probes = \[\]\)/);
+  assert.match(renderer,/validateReflectionProbes\(probes\)/);
+  assert.match(renderer,/reflectionProbeVersion=\(this\.scene\.reflectionProbeVersion\|\|0\)\+1/);
+  assert.match(scene,/reflectionProbes: \[\]/);
+  assert.match(probes,/complete mip chain/);
+  assert.match(probes,/RGBA Float32Array/);
+  assert.match(webgpu,/@group\(0\) @binding\(12\) var reflectionProbeArray: texture_2d_array/);
+  assert.match(webgpu,/@group\(3\) @binding\(4\) var<storage,read> reflectionProbeData/);
+  assert.match(webgpu,/uploadReflectionProbeArray\(probes\)/);
+  assert.match(webgpu,/maxTextureArrayLayers/);
+  assert.match(webgpu,/reflectionProbeArrayView=this\.reflectionProbeFallbackView/);
+  assert.match(webgpu,/directionToCubeUv/);
+  assert.match(webgpu,/evaluateReflectionProbes/);
+  assert.match(webgpu,/textureSampleLevel\(reflectionProbeArray,environmentSampler/);
+  assert.match(webgpu,/roughness\*max\(reflectionProbeData\[0\]\.y-1\.0,0\.0\)/);
+  assert.match(webgpu,/setBindGroup\(3,this\.areaLightBindGroup\)/);
+  assert.match(webgl,/uniform sampler2DArray uReflectionProbeArray/);
+  assert.match(webgl,/uniform sampler2D uReflectionProbeData/);
+  assert.match(webgl,/uploadReflectionProbeArray\(probes\)/);
+  assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_2D_ARRAY,levels\.length,gl\.RGBA16F/);
+  assert.match(webgl,/gl\.texSubImage3D\(gl\.TEXTURE_2D_ARRAY,mip/);
+  assert.match(webgl,/evaluateReflectionProbes/);
+  assert.match(webgl,/uReflectionProbeCount/);
+  assert.match(webgl,/gl\.TEXTURE13/);
+  assert.match(webgl,/gl\.TEXTURE14/);
+  assert.match(webgl,/MAX_ARRAY_TEXTURE_LAYERS/);
+  assert.match(webgl,/updateReflectionProbes\(scene\)/);
+});
