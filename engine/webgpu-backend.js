@@ -744,7 +744,6 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
     let sampleDepth=sqrt(boundary0*boundary1);
     let worldPosition=froxelReconstructWorld(uv,sampleDepth);
     let stepLength=boundary1-previousBoundary;
-    let worldPosition=froxelReconstructWorld(uv,sampleDepth);
     if(sampleDepth<=surfaceDepth){
       let heightDensity=exp(clamp(-worldPosition.y*0.035,-5.0,5.0));
       let density=max(0.0,froxelUniforms.depthFog.z)*heightDensity;
@@ -793,7 +792,7 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
         if(all(previousUv>vec2<f32>(0.002))&&all(previousUv<vec2<f32>(0.998))&&previousZ>=0.0&&previousZ<=1.0){
           let previousPixel=clamp(vec2<i32>(previousUv*vec2<f32>(textureDimensions(previousDepthTexture))),vec2<i32>(0),vec2<i32>(textureDimensions(previousDepthTexture))-vec2<i32>(1));
           let oldSceneDepth=textureLoad(previousDepthTexture,previousPixel,0).r;
-          let expectedDepth=previousNdc.z*0.5+0.5;
+          let expectedDepth=previousNdc.z;
           let visiblePreviously=oldSceneDepth>=expectedDepth-0.0015;
           if(visiblePreviously){
             let old=textureSampleLevel(previousVolume,previousSampler,vec3<f32>(previousUv,previousZ),0.0);
