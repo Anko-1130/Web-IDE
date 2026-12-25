@@ -300,6 +300,7 @@ uniform sampler2D uReflectionTexture;
 uniform sampler2D uOpticsTexture;
 uniform sampler2D uHiZTexture;
 uniform int uHiZMaxMip;
+uniform vec2 uHiZScale;
 uniform vec2 uResolution;
 uniform vec4 uPostParams;
 uniform vec4 uLensParams;
@@ -342,7 +343,8 @@ vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
     vec2 ndc=clip.xy/clip.w;
     vec2 uv=vec2(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
     if(any(lessThanEqual(uv,vec2(0.002)))||any(greaterThanEqual(uv,vec2(0.998)))) break;
-    ivec2 mipSize=textureSize(uHiZTexture,mip);
+    ivec2 paddedMipSize=textureSize(uHiZTexture,mip);
+    ivec2 mipSize=max(ivec2(1),ivec2(floor(vec2(paddedMipSize)*uHiZScale)));
     ivec2 coordinate=clamp(ivec2(uv*vec2(mipSize)),ivec2(0),mipSize-1);
     float sceneRaw=texelFetch(uHiZTexture,coordinate,mip).r;
     float rayDepth=-rayPosition.z;
@@ -622,7 +624,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
@@ -630,6 +632,7 @@ export class WebGL2Backend {
     gl.uniform1i(this.postUniforms.uReflectionTexture,3);
     gl.uniform1i(this.postUniforms.uOpticsTexture,4);
     gl.uniform1i(this.postUniforms.uHiZTexture,5);
+    gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
     gl.useProgram(null);
     this.postVao = gl.createVertexArray();
     this.createPostTargets();
@@ -1169,6 +1172,7 @@ export class WebGL2Backend {
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
     gl.uniform1i(this.postUniforms.uHiZMaxMip,this.hiZMipLevels-1);
+    gl.uniform2f(this.postUniforms.uHiZScale,this.canvas.width/this.hiZWidth,this.canvas.height/this.hiZHeight);
     if(!projection||!inverseProjection) throw new Error("SSR requires current camera projection matrices.");
     gl.uniformMatrix4fv(this.postUniforms.uInverseProjectionMatrix,false,inverseProjection);
     gl.uniformMatrix4fv(this.postUniforms.uProjectionMatrix,false,projection);
