@@ -75,7 +75,9 @@ export class WaterDropletSystem {
           a.velocity[axis]=(a.velocity[axis]*volumeA+b.velocity[axis]*volumeB)*inverse;
           a.surfaceVelocity[axis]=(a.surfaceVelocity[axis]*volumeA+b.surfaceVelocity[axis]*volumeB)*inverse;
         }
-        a.radius=Math.min(0.12,Math.cbrt(total));
+        const mergedRadius=Math.cbrt(total);
+        if(mergedRadius>0.12) continue;
+        a.radius=mergedRadius;
         a.age=Math.min(a.age,b.age);
         a.lifetime=Math.max(a.lifetime,b.lifetime);
         b.active=false;
@@ -88,7 +90,7 @@ export class WaterDropletSystem {
     if(!finite(deltaSeconds)||deltaSeconds<0) throw new RangeError("Droplet deltaSeconds must be finite and non-negative.");
     if(resolveSurface!==null&&typeof resolveSurface!=="function") throw new TypeError("resolveSurface must be a function or null.");
     if(surfaceHeightAt!==null&&typeof surfaceHeightAt!=="function") throw new TypeError("surfaceHeightAt must be a function or null.");
-    const dt=Math.min(deltaSeconds,0.1);
+    const dt=deltaSeconds;
     this.elapsed+=dt;
     this.dripEvents.length=0;
     const gravity=[0,-this.gravity,0];
