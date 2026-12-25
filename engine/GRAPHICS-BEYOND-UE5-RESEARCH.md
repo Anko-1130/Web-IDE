@@ -142,3 +142,18 @@ This audit distinguishes implemented shader mathematics from a complete renderer
 - The latest GitHub Actions run after correcting the mirrored-camera expectation passed **73/73 tests**.
 - The corrected test now expects a camera above the reflecting plane looking downward to mirror below the plane and look upward; the previous assertion had the reflected forward direction reversed.
 - Repository tests do not replace real GPU shader compilation or reference-image comparison. The renderer feature-completion policy remains repository-level automated validation; physical-device testing is optional.
+
+
+## Follow-up implementation checkpoint — 2026-12-25
+
+The branch has moved beyond the earlier audit snapshot:
+
+- WebGPU and WebGL2 planar-reflection capture paths are present, with capture-specific view state and separate capture targets.
+- Reflection probes use independent prefiltered cubemap array layers, per-probe influence bounds, Box Projection and multi-probe blending in both backends.
+- LTC rectangular area lights use fitted 64×64 matrix/amplitude tables, horizon clipping and analytic edge integration in WGSL and GLSL.
+- WebGPU now injects and integrates a 3D froxel volume (8×8 screen tiles, 64 logarithmic depth slices), with cascaded directional visibility, clustered Point/Spot scattering, screen-space light-path occlusion, temporal reprojection/depth rejection, camera-cut rejection and a bounded three-order multiple-scattering phase approximation.
+- WebGL2 does not yet have the matching froxel volume path; it still uses the legacy view-ray volumetric implementation.
+- Water foam advection follows surface flow and wind. Individual rain particles now emit water impacts only when their world-space trajectories cross the sampled water surface; camera teleports suppress false crossings. Impacts feed the existing shallow-water and splash paths.
+- World-space Radiance Cache / multiple-bounce GI and dedicated water/vehicle droplet materials are still not implemented. Dedicated light-space Point/Spot volumetric shadow maps and Light Shafts also remain open.
+
+The automated suite passed at commit `5da1adff01587b5856f5d515f5cc0af34938a061`: **101 passed, 0 failed**. This is repository-level validation, not a claim of runtime GPU shader compilation or perceptual superiority.
