@@ -73,7 +73,9 @@ test("radiance cache validates energy inputs, visibility and fixed capacity inst
     {position:[2,0,0],normal:[0,1,0]}
   ]),/maxCells/);
   cache.accumulateSurfaceSamples([{position:[0,0,0],normal:[0,1,0]}]);
-  assert.throws(()=>cache.update({bounceCount:2,visibilityTest:()=>2}),/visibilityTest/);
+  assert.throws(()=>cache.update({bounceCount:2,visibilityTest:"invalid"}),/function/);
+  const paired=opposingPair(0);
+  assert.throws(()=>paired.update({bounceCount:2,visibilityTest:()=>2}),/visibilityTest/);
   assert.throws(()=>new WorldRadianceCache({maxBounces:9}),/maxBounces/);
 });
 
