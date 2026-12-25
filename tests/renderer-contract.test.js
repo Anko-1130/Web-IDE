@@ -589,3 +589,48 @@ test("Froxel local-light injection uses the renderer's lossless clustered CSR as
   assert.ok(shader.includes("let expectedDepth=ndc.z;"));
   assert.ok(webgpu.includes("data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],168)"));
 });
+
+
+test("WebGL2 Froxel volume uses a fixed 3D atlas, 64-slice MRT integration and temporal history",async()=>{
+  const webgl=await readEngineFile("webgl2-backend.js");
+  const fragment=webgl.match(/const FROXEL_FRAGMENT = \[([\\s\\S]*?)\]\.join\("\\n"\);/)?.[1];
+  assert.ok(fragment,"dedicated WebGL2 froxel shader must exist");
+  assert.match(webgl,/createFroxelProgram\(\)/);
+  assert.match(webgl,/compileShader\(gl,gl\.FRAGMENT_SHADER,FROXEL_FRAGMENT\)/);
+  assert.match(webgl,/createFroxelTargets\(\)/);
+  assert.match(webgl,/gl\.MAX_3D_TEXTURE_SIZE/);
+  assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F/);
+  assert.match(webgl,/this\.froxelDepth=64/);
+  assert.match(webgl,/totalBytes>256\*1024\*1024/);
+  assert.match(webgl,/gl\.framebufferTextureLayer\(gl\.FRAMEBUFFER,gl\.COLOR_ATTACHMENT1/);
+  assert.match(webgl,/gl\.drawBuffers\(\[gl\.COLOR_ATTACHMENT0,gl\.COLOR_ATTACHMENT1\]\)/);
+  assert.match(webgl,/renderFroxelVolume\(scene,projection,inverseProjection,viewProjection,activeViewMatrix,cameraPosition,cascades\)/);
+  assert.match(webgl,/uSlice,slice/);
+  assert.match(webgl,/froxelPreviousViewProjection/);
+  assert.match(webgl,/uPreviousVolume/);
+  assert.match(webgl,/uPreviousDepth/);
+  assert.match(webgl,/uHistoryValid/);
+  assert.match(webgl,/uClusterRange/);
+  assert.match(webgl,/uClusterIndices/);
+  assert.match(webgl,/localScattering|localLighting/);
+  assert.match(webgl,/shadowCSM|cascadeVisibility/);
+  assert.match(webgl,/localVisibility/);
+  assert.match(webgl,/uFroxelVolume,8/);
+  assert.match(webgl,/gl\.TEXTURE8/);
+  assert.match(webgl,/deleteTexture\(texture\)/);
+  assert.match(webgl,/deleteFramebuffer\(this\.froxelFramebuffer\)/);
+  assert.match(webgl,/deleteProgram\(this\.froxelProgram\)/);
+});
+
+test("WebGL2 froxel sampler and post sampler bindings do not collide with LTC or probes",async()=>{
+  const webgl=await readEngineFile("webgl2-backend.js");
+  assert.match(webgl,/\["uCurrentDepth",0\],\["uPreviousDepth",1\],\["uPreviousVolume",2\],\["uPreviousAccumulation",3\]/);
+  assert.match(webgl,/\["uShadowAtlas",4\],\["uClusterLightData",5\],\["uClusterRange",6\],\["uClusterIndices",7\]/);
+  assert.match(webgl,/gl\.uniform1i\(this\.postUniforms\.uFroxelVolume,8\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uLtcMatrix,10\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uLtcAmplitude,11\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uAreaLightData,12\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uReflectionProbeArray,13\)/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uReflectionProbeData,14\)/);
+  assert.match(webgl,/MAX_TEXTURE_IMAGE_UNITS\)<15/);
+});
