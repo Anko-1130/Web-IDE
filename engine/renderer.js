@@ -10,9 +10,10 @@ import { buildDirectionalCascades } from "./shadow-cascades.js";
 import { getPostProcessSettings } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
-import { createRainStreakGeometry, createWaterSplashGeometry } from "./geometry.js";
+import { createRainStreakGeometry, createWaterSplashGeometry, createSphere } from "./geometry.js";
 import { RainSystem } from "./weather.js";
 import { WaterSurfaceSimulation } from "./water-surface.js";
+import { WaterDropletSystem } from "./water-optics.js";
 import { validateReflectionProbe,validateReflectionProbes } from "./reflection-probes.js";
 import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
@@ -34,6 +35,27 @@ export class EngineRenderer {
     this.scene.planarReflection = null;
     this.rainSystem = new RainSystem(createRainStreakGeometry());
     this.waterSurface = new WaterSurfaceSimulation();
+    this.waterDropletSystem=new WaterDropletSystem({capacity:128});
+    this.waterDropletSurfaceResolver=null;
+    this.waterDropletGeometry=createSphere(12,8);
+    this.waterDropletObjects=Array.from({length:128},(_,index)=>({
+      name:"Surface water droplet "+index,
+      geometry:this.waterDropletGeometry,
+      position:[0,-1000,0],
+      scale:[0,0,0],
+      color:[0.72,0.86,0.95],
+      metalness:0,
+      roughness:0.045,
+      opacity:1,
+      wetness:0,
+      puddleStrength:0,
+      rippleStrength:0,
+      waterDroplet:true,
+      transmission:1,
+      waterAbsorptionColor:[0.025,0.008,0.003],
+      castShadow:false,
+      instanceBatchGroup:"water-droplets"
+    }));
     this.radianceCache = new WorldRadianceCache({
       cellSize:1,maxCells:8192,neighborRadius:1,maxBounces:4,temporalWeight:0.55
     });
@@ -66,7 +88,7 @@ export class EngineRenderer {
       castShadow:false,
       rotationY:0
     }));
-    this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects);
+    this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
     this.scene.weather = {
       timeSeconds: 0,
       rainIntensity: this.rainSystem.rainIntensity,
@@ -429,6 +451,36 @@ export class EngineRenderer {
     }
   }
 
+  updateWaterDropletEffects(deltaSeconds) {
+    const halfExtent=this.waterSurface.worldSize*0.5;
+    this.waterDropletSystem.update(deltaSeconds,{
+      resolveSurface:this.waterDropletSurfaceResolver,
+      surfaceHeightAt:(worldX,worldZ)=>{
+        if(Math.abs(worldX)>halfExtent||Math.abs(worldZ)>halfExtent) return null;
+        return -0.035+this.waterSurface.getHeightAt(worldX,worldZ);
+      }
+    });
+    const active=this.waterDropletSystem.getActiveDroplets();
+    for(let index=0;index<this.waterDropletObjects.length;index++){
+      const object=this.waterDropletObjects[index],drop=active[index];
+      if(!drop){
+        object.scale[0]=object.scale[1]=object.scale[2]=0;
+        object.position[1]=-1000;
+        continue;
+      }
+      object.position[0]=drop.position[0];
+      object.position[1]=drop.position[1];
+      object.position[2]=drop.position[2];
+      object.scale[0]=drop.radius*1.7;
+      object.scale[1]=drop.radius*1.25;
+      object.scale[2]=drop.radius*1.7;
+      object.rotationY=(drop.id%31)*0.201;
+    }
+    for(const drip of this.waterDropletSystem.consumeDripEvents()){
+      this.waterSurface.addImpact(drip.x,drip.z,drip.impulse,drip.radius);
+    }
+  }
+
   updateWaterSplashEffects(deltaSeconds) {
     const impacts=this.waterSurface.consumeSplashEvents();
     const newImpactIds=new Set();
@@ -490,6 +542,7 @@ export class EngineRenderer {
       windX:this.rainSystem.windX,
       windZ:this.rainSystem.windZ
     },rainImpacts);
+    this.updateWaterDropletEffects(deltaSeconds);
     this.updateWaterSplashEffects(deltaSeconds);
     this.updateRadianceCache(deltaSeconds);
     this.scene.waterSurfaceHeight = this.waterSurface.height;
@@ -573,6 +626,23 @@ export class EngineRenderer {
     this.radianceCacheAccumulator=0;
     this.scene.radianceCacheVolume=null;
     this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+  }
+
+  spawnWaterDroplet(options) {
+    return this.waterDropletSystem.spawn(options);
+  }
+
+  setWaterDropletSurfaceResolver(resolver=null) {
+    if(resolver!==null&&typeof resolver!=="function") throw new TypeError("Water droplet surface resolver must be a function or null.");
+    this.waterDropletSurfaceResolver=resolver;
+  }
+
+  clearWaterDroplets() {
+    this.waterDropletSystem.clear();
+    for(const object of this.waterDropletObjects){
+      object.scale[0]=object.scale[1]=object.scale[2]=0;
+      object.position[1]=-1000;
+    }
   }
 
   setAreaLights(areaLights = []) {
