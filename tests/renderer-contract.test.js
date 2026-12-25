@@ -147,10 +147,10 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:624/);
-  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:624/);
-  assert.match(webgpu,/size:624/);
-  assert.match(webgpu,/new Float32Array\(156\)/);
+  assert.match(webgpu,/minBindingSize:720/);
+  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:720/);
+  assert.match(webgpu,/size:720/);
+  assert.match(webgpu,/new Float32Array\(180\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -203,7 +203,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
   assert.match(webgpu,/maxStorageBufferBindingSize/);
   assert.match(webgpu,/no lights are silently discarded/);
-  assert.match(webgpu,/minBindingSize:624/);
+  assert.match(webgpu,/minBindingSize:720/);
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
@@ -388,13 +388,42 @@ test("box-projected reflection probe metadata is connected to both material shad
   assert.match(webgpu,/reflectionProbePosition: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMin: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
-  assert.match(webgpu,/minBindingSize:624/);
-  assert.match(webgpu,/offset:0,size:624/);
-  assert.match(webgpu,/new Float32Array\(156\)/);
+  assert.match(webgpu,/minBindingSize:720/);
+  assert.match(webgpu,/offset:0,size:720/);
+  assert.match(webgpu,/new Float32Array\(180\)/);
   assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMin/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMax/);
   assert.match(webgl,/boxProjection\.w>0\.0/);
   assert.match(probeMath,/export function boxProjectReflectionDirection/);
   assert.match(probeMath,/export function validateReflectionProbe/);
+});
+
+
+test("WebGPU planar reflection capture has an isolated render target and capture-only bindings", async () => {
+  const [webgpu, webgl, renderer] = await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("renderer.js")
+  ]);
+  assert.match(renderer,/createPlanarReflectionCamera/);
+  assert.match(webgl,/renderPlanarReflectionCapture/);
+  assert.match(webgpu,/planarCaptureTexture=this\.device\.createTexture/);
+  assert.match(webgpu,/usage:GPUTextureUsage\.RENDER_ATTACHMENT\|GPUTextureUsage\.TEXTURE_BINDING/);
+  assert.match(webgpu,/planarReflectionTexture: texture_2d<f32>/);
+  assert.match(webgpu,/planarReflectionSampler: sampler/);
+  assert.match(webgpu,/captureUniformBuffer=this\.device\.createBuffer\(\{size:720/);
+  assert.match(webgpu,/captureUniformScratch:new Float32Array\(180\)/);
+  assert.match(webgpu,/resource\.captureBindGroup=this\.device\.createBindGroup/);
+  assert.match(webgpu,/\{binding:10,resource:this\.planarFallbackView\}/);
+  assert.match(webgpu,/capturePipelines=/);
+  assert.match(webgpu,/capture\?"front":"back"/);
+  assert.match(webgpu,/uniforms\.planarParams\.x>0\.5/);
+  assert.match(webgpu,/dot\(vec4<f32>\(input\.worldPosition,1\.0\),uniforms\.capturePlane\)/);
+  assert.match(webgpu,/textureSample\(planarReflectionTexture,planarReflectionSampler,planarUv\)/);
+  assert.match(webgpu,/capturePass\.setBindGroup\(0,resource\.captureBindGroup\)/);
+  assert.match(webgpu,/updateClusteredLighting\(scene,captureCamera\.view/);
+  assert.match(webgpu,/queue\.submit\(\[captureEncoder\.finish\(\)\]\)/);
+  assert.match(webgpu,/this\.retireResource\(resource\.captureUniformBuffer\)/);
+  assert.match(webgpu,/this\.planarCaptureTexture,this\.planarFallbackTexture/);
 });
