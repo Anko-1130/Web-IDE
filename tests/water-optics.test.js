@@ -4,7 +4,7 @@ import {WaterDropletSystem} from "../engine/water-optics.js";
 
 test("surface droplets slide along gravity tangent and inherit surface velocity",()=>{
   const system=new WaterDropletSystem({capacity:4,gravity:10,drag:0.1,detachSpeed:100,evaporationRate:0});
-  const id=system.spawn({position:[0,2,0],normal:[0,1,0],surfaceVelocity:[1,0,0],radius:0.02});
+  const id=system.spawn({position:[0,2,0],normal:[0,0,1],surfaceVelocity:[1,0,0],radius:0.02});
   system.update(0.1);
   const drop=system.getActiveDroplets()[0];
   assert.equal(drop.id,id);
