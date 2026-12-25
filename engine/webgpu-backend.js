@@ -744,6 +744,7 @@ fn injectAndIntegrateFroxels(@builtin(global_invocation_id) id:vec3<u32>){
     let sampleDepth=sqrt(boundary0*boundary1);
     let worldPosition=froxelReconstructWorld(uv,sampleDepth);
     let stepLength=boundary1-previousBoundary;
+    let worldPosition=froxelReconstructWorld(uv,sampleDepth);
     if(sampleDepth<=surfaceDepth){
       let heightDensity=exp(clamp(-worldPosition.y*0.035,-5.0,5.0));
       let density=max(0.0,froxelUniforms.depthFog.z)*heightDensity;
