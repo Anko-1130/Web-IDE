@@ -901,6 +901,7 @@ export class WebGPUBackend {
     if(this.sceneColorTexture) this.retireTexture(this.sceneColorTexture);
     if(this.sceneNormalTexture) this.retireTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.retireTexture(this.sceneReflectionTexture);
+    if(this.sceneOpticsTexture) this.retireTexture(this.sceneOpticsTexture);
     if(this.depthTexture) this.retireTexture(this.depthTexture);
     this.sceneColorTexture=this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height},
