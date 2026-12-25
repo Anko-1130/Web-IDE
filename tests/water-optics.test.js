@@ -15,7 +15,7 @@ test("surface droplets slide along gravity tangent and inherit surface velocity"
 
 test("moving surface resolver updates world position and normal deterministically",()=>{
   const system=new WaterDropletSystem({capacity:2,evaporationRate:0,detachSpeed:100});
-  system.spawn({position:[0,0,0],surfaceId:"vehicle"});
+  system.spawn({position:[0,0,0],surfaceId:"vehicle",adhesion:1});
   system.update(0.1,{resolveSurface:(id)=>({position:[4,3,-2],normal:[0,0,2],velocity:[0,0,0]})});
   const drop=system.getActiveDroplets()[0];
   assert.deepEqual(drop.position,[4,3,-2]);
@@ -47,9 +47,10 @@ test("nearby attached droplets merge while conserving volume and momentum",()=>{
 });
 
 test("droplet capacity and invalid physical parameters fail explicitly",()=>{
-  const system=new WaterDropletSystem({capacity:1});
-  system.spawn({position:[0,0,0]});
-  assert.throws(()=>system.spawn({position:[1,0,0]}),/capacity/);
+  const limited=new WaterDropletSystem({capacity:1});
+  limited.spawn({position:[0,0,0]});
+  assert.throws(()=>limited.spawn({position:[1,0,0]}),/capacity/);
+  const system=new WaterDropletSystem({capacity:4});
   assert.throws(()=>system.spawn({position:[0,0,0],normal:[0,0,0]}),/non-zero/);
   assert.throws(()=>system.spawn({position:[0,0,0],radius:0.5}),/radius/);
   assert.throws(()=>system.update(-0.1),/deltaSeconds/);
