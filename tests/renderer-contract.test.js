@@ -567,3 +567,25 @@ test("WGSL scene and froxel resources do not contain duplicate group-binding dec
     assert.equal(new Set(bindings).size,bindings.length,shaderName+" has duplicate resource bindings");
   }
 });
+
+test("Froxel local-light injection uses the renderer's lossless clustered CSR assignment",async()=>{
+  const webgpu=await readEngineFile("webgpu-backend.js");
+  const marker="const FROXEL_WGSL = "+String.fromCharCode(96);
+  const start=webgpu.indexOf(marker),end=webgpu.indexOf("\n"+String.fromCharCode(96)+";",start);
+  const shader=webgpu.slice(start+marker.length,end);
+  assert.ok(shader.includes("@group(1) @binding(1) var<storage,read> froxelClusterOffsets:array<u32>;"));
+  assert.ok(shader.includes("@group(1) @binding(2) var<storage,read> froxelClusterIndices:array<u32>;"));
+  assert.ok(shader.includes("let firstLight=froxelClusterOffsets[clusterIndex];"));
+  assert.ok(shader.includes("let endLight=froxelClusterOffsets[clusterIndex+1u];"));
+  assert.ok(shader.includes("let lightIndex=froxelClusterIndices[assignment];"));
+  assert.ok(shader.includes("froxelUniforms.clusterParams"));
+  assert.ok(webgpu.includes("minBindingSize:688"));
+  assert.ok(webgpu.includes("size:688,usage:GPUBufferUsage.UNIFORM"));
+  assert.ok(webgpu.includes("new Float32Array(172)"));
+  assert.ok(webgpu.includes("this.clusteredLighting.grid.tileSize"));
+  assert.ok(webgpu.includes("this.clusterOffsetBuffer"));
+  assert.ok(webgpu.includes("this.clusterIndexBuffer"));
+  assert.ok(shader.includes("textureSampleCompare(shadowTexture,shadowSampler,uv+vec2<f32>(f32(x),f32(y))*texel,layer,ndc.z-0.0015)"));
+  assert.ok(shader.includes("let expectedDepth=ndc.z;"));
+  assert.ok(webgpu.includes("data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],168)"));
+});
