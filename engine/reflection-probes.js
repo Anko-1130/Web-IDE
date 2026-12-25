@@ -56,3 +56,45 @@ export function boxProjectReflectionDirection(worldPosition,reflectionDirection,
   const fade=normalized*normalized*(3-2*normalized);
   return {direction:corrected,weight:fade*valid.intensity,exitDistance,hit};
 }
+
+
+/**
+ * Validates independently prefiltered cubemaps for the renderer's 2D-array
+ * probe atlas. Every probe in one atlas must share the same mip dimensions.
+ */
+export function validateReflectionProbes(probes) {
+  if(!Array.isArray(probes)) throw new TypeError("Reflection probes must be supplied as an array.");
+  let expectedMipCount=null,expectedBaseSize=null;
+  return probes.map((source,index)=>{
+    const probe=validateReflectionProbe(source);
+    if(!Array.isArray(source.prefiltered)||source.prefiltered.length<1){
+      throw new TypeError("Reflection probe "+index+" requires prefiltered cubemap mip levels.");
+    }
+    const levels=source.prefiltered;
+    if(expectedMipCount===null){expectedMipCount=levels.length;expectedBaseSize=levels[0]?.size;}
+    if(levels.length!==expectedMipCount) throw new RangeError("All reflection probes must have the same prefiltered mip count.");
+    if(!Number.isInteger(expectedBaseSize)||expectedBaseSize<1||(expectedBaseSize&(expectedBaseSize-1))!==0){
+      throw new RangeError("Reflection probe cubemap size must be a positive power of two.");
+    }
+    for(let mip=0;mip<levels.length;mip++){
+      const level=levels[mip];
+      const expectedSize=Math.max(1,expectedBaseSize>>mip);
+      if(!level||level.size!==expectedSize||!Array.isArray(level.faces)||level.faces.length!==6){
+        throw new RangeError("Reflection probe "+index+" mip "+mip+" has incompatible cube dimensions or face count.");
+      }
+      if(level.roughness!==undefined&&(!finite(level.roughness)||level.roughness<0||level.roughness>1)){
+        throw new RangeError("Reflection probe mip roughness must be finite and in [0, 1].");
+      }
+      for(let face=0;face<6;face++){
+        const pixels=level.faces[face];
+        if(!(pixels instanceof Float32Array)||pixels.length!==expectedSize*expectedSize*4){
+          throw new TypeError("Reflection probe "+index+" mip "+mip+" face "+face+" must be an RGBA Float32Array.");
+        }
+        for(let component=0;component<pixels.length;component++){
+          if(!finite(pixels[component])) throw new TypeError("Reflection probe cubemap pixels must be finite.");
+        }
+      }
+    }
+    return {...probe,prefiltered:levels};
+  });
+}
