@@ -97,13 +97,17 @@ export class RainSystem {
     this.windZ = Math.max(-18, Math.min(18, windZ));
   }
 
-  update(deltaSeconds, cameraPosition) {
+  update(deltaSeconds, cameraPosition, surfaceSampler = null) {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) {
       throw new RangeError("Rain delta time must be a finite non-negative number.");
     }
     if (!cameraPosition || cameraPosition.length < 3 ||
         ![cameraPosition[0], cameraPosition[1], cameraPosition[2]].every(Number.isFinite)) {
       throw new TypeError("Rain simulation requires a finite camera position.");
+    }
+
+    if(surfaceSampler!==null&&typeof surfaceSampler!=="function") {
+      throw new TypeError("Rain surfaceSampler must be a function or null.");
     }
 
     // Bound a single integration step after tab suspension; particle wrapping
@@ -117,22 +121,53 @@ export class RainSystem {
     const windX = this.windX * intensity;
     const windZ = this.windZ * intensity;
     const fallSpeedScale = 0.72 + intensity * 0.28;
+    const previousCamera=this.previousCameraPosition||cameraPosition;
 
     for (let index = 0; intensity > 0 && index < this.count; index++) {
       const offset = index * 4;
+      const previousX=previousCamera[0]+this.offsets[offset];
+      const previousY=previousCamera[1]+this.offsets[offset+1];
+      const previousZ=previousCamera[2]+this.offsets[offset+2];
       let x = this.offsets[offset] + windX * dt;
       let y = this.offsets[offset + 1] - this.offsets[offset + 3] * fallSpeedScale * dt;
       let z = this.offsets[offset + 2] + windZ * dt;
-      if (y < lower) {
+      const worldX=cameraPosition[0]+x;
+      const worldY=cameraPosition[1]+y;
+      const worldZ=cameraPosition[2]+z;
+      const surfaceY=surfaceSampler?surfaceSampler(worldX,worldZ):null;
+      if(surfaceY!==null&&(!Number.isFinite(surfaceY))) {
+        throw new TypeError("Rain surfaceSampler must return a finite height or null.");
+      }
+      const crossedSurface=surfaceY!==null&&previousY>surfaceY&&worldY<=surfaceY;
+      if(crossedSurface) {
+        const t=Math.max(0,Math.min(1,(previousY-surfaceY)/Math.max(previousY-worldY,1e-8)));
         this.impactEvents.push({
-          x:cameraPosition[0]+x,
-          z:cameraPosition[2]+z,
+          x:previousX+(worldX-previousX)*t,
+          z:previousZ+(worldZ-previousZ)*t,
           impulse:-(0.58+this.random()*0.3),
-          radius:0.18+this.random()*0.14
+          radius:0.18+this.random()*0.14,
+          surface:"water"
         });
-        y += span;
-        x = (this.random() * 2 - 1) * RAIN_FIELD_RADIUS;
-        z = (this.random() * 2 - 1) * RAIN_FIELD_RADIUS;
+        y+=span;
+        x=(this.random()*2-1)*RAIN_FIELD_RADIUS;
+        z=(this.random()*2-1)*RAIN_FIELD_RADIUS;
+      } else {
+        // Keep particles alive until they reach the sampled surface even when
+        // the camera is high above it; the camera-relative field bottom must
+        // not recycle them before a real water collision can be observed.
+        const surfaceRelativeBottom=surfaceY===null?lower:Math.min(lower,surfaceY-cameraPosition[1]-1);
+        if(y<surfaceRelativeBottom) {
+          if(surfaceSampler===null) {
+            this.impactEvents.push({
+              x:worldX,z:worldZ,
+              impulse:-(0.58+this.random()*0.3),
+              radius:0.18+this.random()*0.14
+            });
+          }
+          y+=span;
+          x=(this.random()*2-1)*RAIN_FIELD_RADIUS;
+          z=(this.random()*2-1)*RAIN_FIELD_RADIUS;
+        }
       }
       if (x > RAIN_FIELD_RADIUS) x -= RAIN_FIELD_RADIUS * 2;
       else if (x < -RAIN_FIELD_RADIUS) x += RAIN_FIELD_RADIUS * 2;
@@ -148,6 +183,8 @@ export class RainSystem {
       particle.position[2] = cameraPosition[2] + z;
       particle.rotationZ = -Math.atan2(windX, this.offsets[offset + 3] * fallSpeedScale) * 0.82;
     }
+
+    this.previousCameraPosition=Array.from(cameraPosition);
 
     // Integrate rain accumulation and natural drainage/evaporation separately
     // from the visual particle rate. It modifies material response, not quality.
