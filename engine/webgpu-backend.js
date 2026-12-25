@@ -698,7 +698,7 @@ fn froxelCascadeSample(clip:vec4<f32>,layer:i32)->f32 {
   var visibility=0.0;
   for(var y=-1;y<=1;y=y+1){
     for(var x=-1;x<=1;x=x+1){
-      visibility+=textureSampleCompare(shadowTexture,shadowSampler,uv+vec2<f32>(f32(x),f32(y))*texel,f32(layer),ndc.z-0.0015);
+      visibility+=textureSampleCompare(shadowTexture,shadowSampler,uv+vec2<f32>(f32(x),f32(y))*texel,layer,ndc.z-0.0015);
     }
   }
   return visibility/9.0;
@@ -730,7 +730,7 @@ fn froxelLocalLightVisibility(worldPosition:vec3<f32>,lightPosition:vec3<f32>,cu
     let dimensions=textureDimensions(currentDepthTexture);
     let coordinate=clamp(vec2<i32>(uv*vec2<f32>(dimensions)),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
     let blockerDepth=textureLoad(currentDepthTexture,coordinate,0);
-    let expectedDepth=ndc.z*0.5+0.5;
+    let expectedDepth=ndc.z;
     if(blockerDepth<expectedDepth-0.0012){return 0.0;}
   }
   return 1.0;
@@ -1711,7 +1711,7 @@ export class WebGPUBackend {
     data.set([...(scene.environmentTop||[0.2,0.25,0.3]),1],152);
     data.set([...(scene.environmentBottom||[0.1,0.12,0.14]),1],156);
     data.set([scene.environmentIntensity??1,0,0,0],160);
-    data.set([cascades.splits[0],cascades.splits[1],cascades.splits[2],0],164);
+    data.set([cascades.splits[1],cascades.splits[2],cascades.splits[3],0],164);
     this.device.queue.writeBuffer(this.froxelUniformBuffer,0,data);
     const bindGroup=this.device.createBindGroup({
       layout:this.froxelBindGroupLayout,
