@@ -1081,14 +1081,23 @@ struct PostOutput {
   if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
     let waterPosition=reconstructViewPosition(input.uv,rawDepth);
     let waterNormal=decodeOctahedral(normalData.xy);
-    let refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
-    let refractUv=clamp(input.uv+refractOffset,vec2<f32>(0.001),vec2<f32>(0.999));
-    let behindDepth=linearDepth(depthAt(refractUv,dimensions));
+    var refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+    var refractUv=clamp(input.uv+refractOffset,vec2<f32>(0.001),vec2<f32>(0.999));
+    var behindDepth=linearDepth(depthAt(refractUv,dimensions));
+    let minimumThickness=max(0.02,centerDepth*0.001);
+    for(var attempt:u32=0u;attempt<3u;attempt=attempt+1u){
+      if(behindDepth<=centerDepth+minimumThickness){
+        refractOffset*=0.5;
+        refractUv=clamp(input.uv+refractOffset,vec2<f32>(0.001),vec2<f32>(0.999));
+        behindDepth=linearDepth(depthAt(refractUv,dimensions));
+      }
+    }
     let pathLength=clamp(behindDepth-centerDepth,0.0,12.0);
+    let thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*4.0,0.12),pathLength);
     let transmittance=exp(-max(optics.rgb,vec3<f32>(0.0))*pathLength);
     let refracted=sampleFoggedScene(refractUv)*transmittance+color*(vec3<f32>(1.0)-transmittance);
     let fresnel=0.04+0.96*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
-    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel),0.0,1.0));
+    color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
   }
   let ao=1.0-(occlusion/8.0)*settings.params.x;
   var bloom=vec3<f32>(0.0);
