@@ -968,6 +968,100 @@ export class WebGL2Backend {
     gl.uniform1i(this.uniforms.uAreaLightCount,Array.isArray(scene.areaLights)?scene.areaLights.length:0);
   }
 
+  createReflectionProbeResources() {
+    const gl=this.gl;
+    this.reflectionProbeFallbackTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.reflectionProbeFallbackTexture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA16F,1,1,6);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    const fallback=new Uint16Array(24);
+    for(let face=0;face<6;face++) fallback.set([0,0,0,floatToHalf(1)],face*4);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,0,1,1,6,gl.RGBA,gl.HALF_FLOAT,fallback);
+    this.reflectionProbeArrayTexture=this.reflectionProbeFallbackTexture;
+    this.reflectionProbeArrayHeight=1;
+    this.reflectionProbeDataTexture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    this.reflectionProbeDataScratch=new Float32Array(4);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,1,0,gl.RGBA,gl.FLOAT,this.reflectionProbeDataScratch);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  uploadReflectionProbeArray(probes) {
+    if(!probes.length) return this.reflectionProbeFallbackTexture;
+    const gl=this.gl;
+    const levels=probes[0].prefiltered;
+    const baseSize=levels[0].size;
+    const layers=probes.length*6;
+    if(layers>gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)) throw new RangeError("Reflection probe atlas exceeds WebGL2 MAX_ARRAY_TEXTURE_LAYERS; no probes were silently dropped.");
+    if(baseSize>this.maxClusterTextureSize) throw new RangeError("Reflection probe cubemap exceeds WebGL2 MAX_TEXTURE_SIZE.");
+    const texture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,texture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY,levels.length,gl.RGBA16F,baseSize,baseSize,layers);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,levels.length>1?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    for(let mip=0;mip<levels.length;mip++){
+      const size=levels[mip].size;
+      for(let probeIndex=0;probeIndex<probes.length;probeIndex++){
+        for(let face=0;face<6;face++){
+          const source=probes[probeIndex].prefiltered[mip].faces[face];
+          const half=new Uint16Array(source.length);
+          for(let component=0;component<source.length;component++) half[component]=floatToHalf(source[component]);
+          const layer=probeIndex*6+face;
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,mip,0,0,layer,size,size,1,gl.RGBA,gl.HALF_FLOAT,half);
+        }
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+    return texture;
+  }
+
+  updateReflectionProbes(scene) {
+    const version=scene.reflectionProbeVersion??0;
+    if(version===this.reflectionProbeVersion) return;
+    const gl=this.gl;
+    const probes=Array.isArray(scene.reflectionProbes)?scene.reflectionProbes:[];
+    const oldTexture=this.reflectionProbeArrayTexture;
+    const nextTexture=this.uploadReflectionProbeArray(probes);
+    this.reflectionProbeArrayTexture=nextTexture;
+    this.reflectionProbeCount=probes.length;
+    this.reflectionProbeMaxMip=probes.length?probes[0].prefiltered.length-1:0;
+    const requiredHeight=Math.max(1,probes.length*3);
+    const values=new Float32Array(requiredHeight*4);
+    for(let index=0;index<probes.length;index++){
+      const probe=probes[index],base=index*12;
+      values.set([...probe.position,probe.intensity],base);
+      values.set([...probe.boundsMin,probe.fadeDistance],base+4);
+      values.set([...probe.boundsMax,0],base+8);
+    }
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,requiredHeight,0,gl.RGBA,gl.FLOAT,values);
+    this.reflectionProbeDataScratch=values;
+    this.reflectionProbeDataHeight=requiredHeight;
+    this.reflectionProbeVersion=version;
+    if(oldTexture&&oldTexture!==this.reflectionProbeFallbackTexture) gl.deleteTexture(oldTexture);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+  }
+
+  bindReflectionProbeResources() {
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE13);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.reflectionProbeArrayTexture||this.reflectionProbeFallbackTexture);
+    gl.activeTexture(gl.TEXTURE14);
+    gl.bindTexture(gl.TEXTURE_2D,this.reflectionProbeDataTexture);
+    gl.uniform1i(this.uniforms.uReflectionProbeCount,this.reflectionProbeCount||0);
+    gl.uniform1f(this.uniforms.uReflectionProbeMaxMip,this.reflectionProbeMaxMip||0);
+  }
+
   createPostTargets() {
     const gl = this.gl;
     if (this.postFramebuffer) gl.deleteFramebuffer(this.postFramebuffer);
@@ -1385,6 +1479,7 @@ export class WebGL2Backend {
     const planar=scene.planarReflection;
     const camera=scene.planarReflectionCamera;
     this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
     if(!planar?.enabled||!camera) return false;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.planarFramebuffer);
@@ -1488,6 +1583,7 @@ export class WebGL2Backend {
     this.usedResources.clear();
     if(!projection) throw new Error("Clustered lighting requires the current camera projection matrix.");
     this.updateAreaLights(scene);
+    this.updateReflectionProbes(scene);
     const cameraViewMatrix=viewMatrix||scene.cameraViewMatrix||this.viewMatrixScratch;
     if(!viewMatrix&&!scene.cameraViewMatrix) mat4LookAt(cameraViewMatrix,cameraPosition,scene.cameraTarget||[0,0.85,0]);
     this.updateClusteredLighting(scene,cameraViewMatrix,projection);
@@ -1570,8 +1666,10 @@ export class WebGL2Backend {
     gl.uniform4fv(this.uniforms.uCapturePlane,scene.planarReflectionCamera?.plane||new Float32Array([0,1,0,0]));
     gl.uniform1f(this.uniforms.uPlanarCaptureMode,0);
     this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
     this.renderPlanarReflectionCapture(scene,colorBatches,viewProjection,cameraViewMatrix,cameraPosition,projection,cascades);
     this.bindLtcResources(scene);
+    this.bindReflectionProbeResources();
 
     for (const batch of colorBatches) {
       const resource = this.getResource(batch.geometry);
@@ -1706,6 +1804,9 @@ export class WebGL2Backend {
     if(this.ltcMatrixTexture) this.gl.deleteTexture(this.ltcMatrixTexture);
     if(this.ltcAmplitudeTexture) this.gl.deleteTexture(this.ltcAmplitudeTexture);
     if(this.areaLightTexture) this.gl.deleteTexture(this.areaLightTexture);
+    if(this.reflectionProbeArrayTexture&&this.reflectionProbeArrayTexture!==this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeArrayTexture);
+    if(this.reflectionProbeFallbackTexture) this.gl.deleteTexture(this.reflectionProbeFallbackTexture);
+    if(this.reflectionProbeDataTexture) this.gl.deleteTexture(this.reflectionProbeDataTexture);
     if (this.shadowTexture) this.gl.deleteTexture(this.shadowTexture);
     if(this.irradianceTexture) this.gl.deleteTexture(this.irradianceTexture);
     if(this.prefilterTexture) this.gl.deleteTexture(this.prefilterTexture);
