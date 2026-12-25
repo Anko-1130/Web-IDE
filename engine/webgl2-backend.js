@@ -1000,17 +1000,20 @@ export class WebGL2Backend {
         // replace opaque normal/material or environment-reflection MRT data.
         gl.colorMaski(1,false,false,false,false);
         gl.colorMaski(2,false,false,false,false);
+        gl.colorMaski(3,false,false,false,false);
       } else {
         gl.disable(gl.BLEND);
         gl.depthMask(true);
         gl.colorMaski(1,true,true,true,true);
         gl.colorMaski(2,true,true,true,true);
+        gl.colorMaski(3,true,true,true,true);
       }
       gl.bindVertexArray(resource.vao);
       gl.drawArraysInstanced(resource.topology === "line-list" ? gl.LINES : gl.TRIANGLES, 0, resource.count, batch.instanceCount);
       if (batch.transparent) {
         gl.colorMaski(1,true,true,true,true);
         gl.colorMaski(2,true,true,true,true);
+        gl.colorMaski(3,true,true,true,true);
       }
       this.drawCalls++;
     }
@@ -1078,6 +1081,7 @@ export class WebGL2Backend {
     if(this.sceneColorTexture) this.gl.deleteTexture(this.sceneColorTexture);
     if(this.sceneNormalTexture) this.gl.deleteTexture(this.sceneNormalTexture);
     if(this.sceneReflectionTexture) this.gl.deleteTexture(this.sceneReflectionTexture);
+    if(this.sceneOpticsTexture) this.gl.deleteTexture(this.sceneOpticsTexture);
     if(this.sceneDepthTexture) this.gl.deleteTexture(this.sceneDepthTexture);
     if(this.postProgram) this.gl.deleteProgram(this.postProgram);
     if(this.postVao) this.gl.deleteVertexArray(this.postVao);
