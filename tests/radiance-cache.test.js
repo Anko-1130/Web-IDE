@@ -139,8 +139,11 @@ test("CPU irradiance queries require visibility and respect occlusion",()=>{
 
 test("radiance cache refuses values that cannot be represented by RGBA16F",()=>{
   const cache=new WorldRadianceCache({cellSize:1,maxCells:4,neighborRadius:1,maxBounces:1});
-  cache.accumulateSurfaceSamples([{position:[0.5,0.5,0.5],normal:[0,1,0],directIrradiance:[1e6,0,0]}]);
+  cache.accumulateSurfaceSamples([
+    {position:[0.5,0.5,0.5],normal:[1,0,0],emissive:[1e6,0,0]},
+    {position:[1.5,0.5,0.5],normal:[-1,0,0],albedo:[1,1,1]}
+  ]);
   cache.update({bounceCount:1});
-  assert.throws(()=>cache.exportIrradianceVolume({origin:[0,0,0],width:1,height:1,depth:1}),/RGBA16F/);
+  assert.throws(()=>cache.exportIrradianceVolume({origin:[0,0,0],width:2,height:1,depth:1}),/RGBA16F/);
 });
 
