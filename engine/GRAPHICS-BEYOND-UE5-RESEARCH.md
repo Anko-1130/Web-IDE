@@ -168,3 +168,17 @@ The current branch supersedes the earlier audit snapshot above:
 - **Water optics:** both backends have explicit water-droplet material flags, depth-aware foreground rejection and Beer–Lambert transmission weighted by thickness confidence and Fresnel. A fixed-capacity droplet system supports surface-resolved motion, gravity detachment, volume-conserving merges and localized water impacts. Rain-particle crossings, shallow-water propagation, wind/surface-flow foam advection and splash generation remain connected.
 - **Scope boundaries:** local volumetric light visibility is currently screen-space, not dedicated point/spot shadow maps. The radiance cache update is CPU-side and its surface-sample/visibility providers are application responsibilities. Water is a 2D shallow-water solver, not a full 3D fluid solver. These distinctions are intentional and are not represented as completed capabilities.
 - **Validation:** GitHub Actions passed **124/124 tests** at commit `94da61e7240a9a7593db401b9d281d425d991a30`. Subsequent renderer-disposal cleanup and documentation updates require their own CI result before being marked validated. Automated tests validate deterministic CPU behavior and source/resource contracts; they do not prove runtime GPU compilation or image-quality superiority.
+
+
+## Final integration checkpoint — 2026-12-25
+
+The latest branch head `390eeb28a74b46b503243484dcd06b2dce49bff8` passed **127/127 automated tests**.
+
+Additional hardening after the preceding checkpoint:
+- Froxel temporal history is now rejected when projection parameters change, in addition to translation, rotation and depth-disocclusion checks, on both backends.
+- Radiance transport visibility links are precomputed once per cache update and reused across bounce orders, avoiding repeated scene visibility queries for every bounce.
+- CPU irradiance queries require visibility input; cache-volume export and both backend upload paths reject values outside RGBA16F range.
+- Renderer disposal clears the water-droplet and Radiance Cache simulation state.
+- Water refraction contracts include foreground-depth rejection, thin-droplet thickness confidence and water-IOR Fresnel weighting.
+
+The 127 passing tests cover deterministic CPU transport, water droplet motion/merging/collision, volume export bounds and overflow, plus source/resource contracts for WebGPU and WebGL2. They do not constitute a runtime GPU shader compilation or visual reference-image comparison.
