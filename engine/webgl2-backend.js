@@ -722,7 +722,11 @@ export class WebGL2Backend {
     if(this.hiZTexture) gl.deleteTexture(this.hiZTexture);
     this.hiZFramebuffer=gl.createFramebuffer();
     this.hiZTexture=gl.createTexture();
-    this.hiZMipLevels=Math.floor(Math.log2(Math.max(this.canvas.width,this.canvas.height)))+1;
+    this.hiZWidth=2**Math.ceil(Math.log2(this.canvas.width));
+    this.hiZHeight=2**Math.ceil(Math.log2(this.canvas.height));
+    this.hiZMipLevels=Math.floor(Math.log2(Math.max(this.hiZWidth,this.hiZHeight)))+1;
+    const maximumTextureSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(this.hiZWidth>maximumTextureSize||this.hiZHeight>maximumTextureSize) throw new RangeError("Hi-Z pyramid exceeds WebGL2 MAX_TEXTURE_SIZE.");
     gl.bindTexture(gl.TEXTURE_2D,this.hiZTexture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST_MIPMAP_NEAREST);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
@@ -731,8 +735,8 @@ export class WebGL2Backend {
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_BASE_LEVEL,0);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAX_LEVEL,this.hiZMipLevels-1);
     for(let level=0;level<this.hiZMipLevels;level++){
-      const width=Math.max(1,this.canvas.width>>level);
-      const height=Math.max(1,this.canvas.height>>level);
+      const width=Math.max(1,this.hiZWidth>>level);
+      const height=Math.max(1,this.hiZHeight>>level);
       gl.texImage2D(gl.TEXTURE_2D,level,gl.R32F,width,height,0,gl.RED,gl.FLOAT,null);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.hiZFramebuffer);
@@ -779,6 +783,9 @@ export class WebGL2Backend {
     gl.uniform1i(this.hiZUniforms.sourceMip,0);
     gl.bindTexture(gl.TEXTURE_2D,this.sceneDepthTexture);
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.hiZTexture,0);
+    gl.viewport(0,0,this.hiZWidth,this.hiZHeight);
+    gl.clearColor(1.0,0.0,0.0,1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.viewport(0,0,this.canvas.width,this.canvas.height);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.uniform1i(this.hiZUniforms.copyDepth,0);
