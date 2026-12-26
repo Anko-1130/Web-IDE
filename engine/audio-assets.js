@@ -36,6 +36,10 @@ export class AudioAssetManager {
     try { buffer=await context.decodeAudioData(bytes.slice(0)); }
     catch(error) { throw new Error("音声をデコードできませんでした。形式またはファイルの破損を確認してください。",{cause:error}); }
     if(this.disposed) throw new Error("Audio manager was disposed during import.");
+    const decodedBytes=buffer.length*buffer.numberOfChannels*4;
+    if(!Number.isFinite(decodedBytes)||decodedBytes>256*1024*1024) {
+      throw new RangeError("デコード後の音声データが256 MBを超えるため読み込めません。");
+    }
     const id="audio-"+(++this.sequence).toString(36)+"-"+Date.now().toString(36);
     const asset={
       id,name:String(file.name).slice(0,128),type:file.type||"audio/unknown",
