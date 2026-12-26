@@ -20,6 +20,7 @@ import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./
 import { WorldRadianceCache } from "./radiance-cache.js";
 import { updateWorldTransforms, setObjectParent as reparentSceneObject, getWorldPosition } from "./scene-transform.js";
 import { AudioAssetManager } from "./audio-assets.js";
+import { sampleAnimationChannel, composeQuaternionMatrix, deformSkinnedGeometry } from "./animation.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -96,6 +97,7 @@ export class EngineRenderer {
     this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
     this.assetFiles = new Map();
     this.animationClips = new Map();
+    this.activeAnimations = new Set();
     this.audioAssets = new AudioAssetManager({
       onState: state => this.canvas.ownerDocument?.defaultView?.dispatchEvent(
         new CustomEvent("webide:audio-state",{detail:state})
@@ -453,9 +455,89 @@ export class EngineRenderer {
       object.assetSource=file.name;
       this.scene.objects.push(object);
     }
-    for(const animation of imported.animations||[]) this.animationClips.set(animation.name,animation);
+    for(const animation of imported.animations||[]) {
+      let name=animation.name,ordinal=2;
+      while(this.animationClips.has(name)) name=animation.name+" ("+(ordinal++)+")";
+      const clip={...animation,name,sourceFile:file.name};
+      this.animationClips.set(name,clip);
+    }
     updateWorldTransforms(this.scene.objects);
     return imported.objects;
+  }
+
+  playAnimation(name,options={}) {
+    const clip=typeof name==="string"?this.animationClips.get(name):name;
+    if(!clip||!Array.isArray(clip.channels)||!clip.channels.length) {
+      throw new Error("指定されたアニメーションクリップが見つかりません。");
+    }
+    const speed=options.speed??1;
+    if(!Number.isFinite(speed)||speed<=0||speed>8) throw new RangeError("Animation speed must be in (0, 8].");
+    const state={
+      clip,time:Math.max(0,Math.min(clip.duration,Number(options.startTime)||0)),
+      speed,loop:options.loop!==false,playing:true
+    };
+    for(const channel of clip.channels){
+      const object=channel.targetObject;
+      if(!object)throw new Error("Animation channel is not linked to a scene object.");
+      object._animationBase ||= {
+        position:[...(object.gltfTRS?.position||object.position)],
+        rotation:[...(object.gltfTRS?.rotation||object.rotationQuaternion||[0,0,0,1])],
+        scale:[...(object.gltfTRS?.scale||object.scale)]
+      };
+    }
+    this.activeAnimations.add(state);
+    return state;
+  }
+
+  stopAnimation(stateOrName=null) {
+    let stopped=0;
+    for(const state of [...this.activeAnimations]){
+      if(stateOrName!==null&&stateOrName!==state&&stateOrName!==state.clip.name)continue;
+      state.playing=false;
+      this.activeAnimations.delete(state);
+      for(const channel of state.clip.channels){
+        const object=channel.targetObject,base=object?._animationBase;
+        if(!object||!base)continue;
+        object.position=[...base.position];
+        object.rotationQuaternion=[...base.rotation];
+        object.scale=[...base.scale];
+        object.localMatrix=composeQuaternionMatrix(object.position,object.rotationQuaternion,object.scale);
+        object.rotation=[0,0,0];
+        object.rotationX=object.rotationY=object.rotationZ=0;
+      }
+      stopped++;
+    }
+    return stopped;
+  }
+
+  updateAnimations(deltaSeconds) {
+    for(const state of [...this.activeAnimations]){
+      const clip=state.clip;
+      state.time+=Math.max(0,deltaSeconds)*state.speed;
+      if(clip.duration>0&&state.time>clip.duration){
+        if(state.loop)state.time%=clip.duration;
+        else {
+          state.time=clip.duration;
+          state.playing=false;
+          this.activeAnimations.delete(state);
+        }
+      }
+      for(const channel of clip.channels){
+        const object=channel.targetObject;
+        const base=object._animationBase;
+        const value=sampleAnimationChannel(channel,state.time);
+        if(channel.path==="translation")object.position=Array.from(value);
+        else if(channel.path==="rotation")object.rotationQuaternion=Array.from(value);
+        else if(channel.path==="scale")object.scale=Array.from(value);
+        object.localMatrix=composeQuaternionMatrix(object.position,object.rotationQuaternion||base.rotation,object.scale);
+      }
+    }
+  }
+
+  updateSkinnedMeshes() {
+    for(const object of this.scene.objects){
+      if(object.skin&&object.geometry?.skinJoints) deformSkinnedGeometry(object);
+    }
   }
 
   async loadTextureFile(file,id=null) {
@@ -710,7 +792,9 @@ export class EngineRenderer {
     this.scene.weather.windX = this.rainSystem.windX;
     this.scene.weather.windZ = this.rainSystem.windZ;
     this.scene.weather.surfaceWetness = wetness;
+    this.updateAnimations(deltaSeconds);
     updateWorldTransforms(this.scene.objects,seconds);
+    this.updateSkinnedMeshes();
     this.updateAudioEmitters();
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
@@ -937,6 +1021,7 @@ export class EngineRenderer {
     this.audioEmitters?.clear();
     this.assetFiles?.clear();
     this.animationClips?.clear();
+    this.activeAnimations?.clear();
     this.frameCallbacks?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
