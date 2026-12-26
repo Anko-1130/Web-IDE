@@ -1412,6 +1412,9 @@ export class WebGPUBackend {
     this.irradianceTexture=createCube();
     this.prefilterTexture=createCube();
     this.materialTextures=new Map();
+    this.materialMapArrays=new Map();
+    this.defaultMaterialMapArray=null;
+    this.materialMapSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear",mipmapFilter:"linear",addressModeU:"repeat",addressModeV:"repeat"});
     this.irradianceView=this.irradianceTexture.createView({dimension:"cube"});
     this.prefilterView=this.prefilterTexture.createView({dimension:"cube"});
     this.environmentSampler=this.device.createSampler({
@@ -2000,8 +2003,96 @@ export class WebGPUBackend {
     return resource;
   }
 
+  disposeMaterialMapArrays() {
+    for(const resource of this.materialMapArrays.values()) this.retireTexture(resource.texture);
+    this.materialMapArrays.clear();
+    if(this.defaultMaterialMapArray) this.retireTexture(this.defaultMaterialMapArray.texture);
+    this.defaultMaterialMapArray=null;
+  }
+
+  getMaterialMapArray(material) {
+    const roles=["baseColorMap","normalMap","metallicRoughnessMap","emissiveMap","occlusionMap"];
+    const ids=roles.map(role=>material?.[role]?.id||material?.[role]||"");
+    const key=ids.join("|");
+    if(!ids.some(Boolean) && this.defaultMaterialMapArray) return this.defaultMaterialMapArray;
+    if(ids.some(Boolean) && this.materialMapArrays.has(key)) return this.materialMapArrays.get(key);
+    const resources=ids.map(id=>id?this.materialTextures.get(id):null);
+    const validResources=resources.filter(Boolean);
+    const width=Math.max(1,...validResources.map(item=>item.width));
+    const height=Math.max(1,...validResources.map(item=>item.height));
+    if(width>this.device.limits.maxTextureDimension2D||height>this.device.limits.maxTextureDimension2D) {
+      throw new RangeError("Material texture dimensions exceed the WebGPU 2D texture limit.");
+    }
+    const mipLevelCount=Math.floor(Math.log2(Math.max(width,height)))+1;
+    const texture=this.device.createTexture({
+      size:{width,height,depthOrArrayLayers:5},
+      mipLevelCount,
+      format:"rgba8unorm",
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST
+    });
+    const defaults=[
+      {r:1,g:1,b:1,a:1},
+      {r:0.5,g:0.5,b:1,a:1},
+      {r:1,g:1,b:1,a:1},
+      {r:1,g:1,b:1,a:1},
+      {r:1,g:1,b:1,a:1}
+    ];
+    const encoder=this.device.createCommandEncoder();
+    for(let layer=0;layer<5;layer++) {
+      const targetView=texture.createView({
+        dimension:"2d",baseArrayLayer:layer,arrayLayerCount:1,baseMipLevel:0,mipLevelCount:1
+      });
+      const source=resources[layer];
+      let bindGroup=null;
+      if(source) {
+        const sourceView=source.texture.createView({dimension:"2d",baseMipLevel:0,mipLevelCount:1});
+        bindGroup=this.device.createBindGroup({
+          layout:this.mipmapBindGroupLayout,
+          entries:[{binding:0,resource:sourceView},{binding:1,resource:this.materialMapSampler}]
+        });
+      }
+      const pass=encoder.beginRenderPass({
+        colorAttachments:[{view:targetView,loadOp:"clear",storeOp:"store",clearValue:defaults[layer]}]
+      });
+      if(source) {
+        pass.setPipeline(this.mipmapPipeline);
+        pass.setBindGroup(0,bindGroup);
+        pass.draw(3);
+      }
+      pass.end();
+      for(let mip=1;mip<mipLevelCount;mip++) {
+        const previousView=texture.createView({
+          dimension:"2d",baseArrayLayer:layer,arrayLayerCount:1,baseMipLevel:mip-1,mipLevelCount:1
+        });
+        const nextView=texture.createView({
+          dimension:"2d",baseArrayLayer:layer,arrayLayerCount:1,baseMipLevel:mip,mipLevelCount:1
+        });
+        const mipBindGroup=this.device.createBindGroup({
+          layout:this.mipmapBindGroupLayout,
+          entries:[{binding:0,resource:previousView},{binding:1,resource:this.materialMapSampler}]
+        });
+        const mipPass=encoder.beginRenderPass({
+          colorAttachments:[{view:nextView,loadOp:"clear",storeOp:"store",clearValue:defaults[layer]}]
+        });
+        mipPass.setPipeline(this.mipmapPipeline);
+        mipPass.setBindGroup(0,mipBindGroup);
+        mipPass.draw(3);
+        mipPass.end();
+      }
+    }
+    this.device.queue.submit([encoder.finish()]);
+    const result={
+      texture,
+      view:texture.createView({dimension:"2d-array"}),
+      sampler:this.materialMapSampler
+    };
+    if(ids.some(Boolean)) this.materialMapArrays.set(key,result);
+    else this.defaultMaterialMapArray=result;
+    return result;
+  }
+
   rebuildBatchBindGroup(resource) {
-    const textureAsset=resource.materialId?this.materialTextures.get(resource.materialId):null;
+    const materialMapArray=this.getMaterialMapArray(resource.material);
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
@@ -2011,8 +2102,8 @@ export class WebGPUBackend {
         {binding:3,resource:this.irradianceView},
         {binding:4,resource:this.environmentSampler},
         {binding:5,resource:this.prefilterView},
-        {binding:6,resource:textureAsset?.view||this.whiteView},
-        {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
+        {binding:6,resource:materialMapArray.view},
+        {binding:7,resource:materialMapArray.sampler},
         {binding:8,resource:this.waterFieldView},
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarCaptureView||this.planarFallbackView},
@@ -2031,13 +2122,15 @@ export class WebGPUBackend {
         {binding:3,resource:this.irradianceView},
         {binding:4,resource:this.environmentSampler},
         {binding:5,resource:this.prefilterView},
-        {binding:6,resource:textureAsset?.view||this.whiteView},
-        {binding:7,resource:textureAsset?.sampler||this.whiteSampler},
+        {binding:6,resource:materialMapArray.view},
+        {binding:7,resource:materialMapArray.sampler},
         {binding:8,resource:this.waterFieldView},
         {binding:9,resource:this.waterFoamView},
         {binding:10,resource:this.planarFallbackView},
         {binding:11,resource:this.environmentSampler},
-        {binding:12,resource:this.reflectionProbeArrayView}
+        {binding:12,resource:this.reflectionProbeArrayView},
+        {binding:13,resource:this.radianceCacheView},
+        {binding:14,resource:this.radianceCacheSampler}
       ]
     });
   }
@@ -2063,7 +2156,7 @@ export class WebGPUBackend {
       });
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
-        key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,
+        key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,material:batch.material,
         uniformScratch:new Float32Array(192),captureUniformScratch:new Float32Array(192)
       };
       this.rebuildBatchBindGroup(resource);
@@ -2191,9 +2284,8 @@ export class WebGPUBackend {
     if(!id) return;
     if(resource) this.materialTextures.set(id,resource);
     else this.materialTextures.delete(id);
-    for(const batch of this.batchResources.values()) {
-      if(batch.materialId===id) this.rebuildBatchBindGroup(batch);
-    }
+    this.disposeMaterialMapArrays();
+    for(const batch of this.batchResources.values()) this.rebuildBatchBindGroup(batch);
   }
 
   async uploadTexture(asset) {
@@ -2430,6 +2522,7 @@ export class WebGPUBackend {
     );
     this.batchResources.clear();
     this.geometryResources.clear();
+    this.disposeMaterialMapArrays();
     this.materialTextures?.clear();
     this.device=null;
     this.context=null;
