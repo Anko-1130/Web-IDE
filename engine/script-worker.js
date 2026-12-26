@@ -11,7 +11,14 @@ const compilerReady = (async () => {
   }));
   const compiler = new Function(sourceParts.join("")+"\nreturn ts;")();
   if (compiler.version !== "5.8.3") throw new Error("Unexpected TypeScript compiler version: "+compiler.version);
-  return compiler;
+  const libNames=["typescript-libs-00.json","typescript-libs-01.json","typescript-libs-02.json"];
+  const libParts=await Promise.all(libNames.map(async name=>{
+    const response=await nativeFetch(new URL("./vendor/"+name,self.location.href));
+    if(!response.ok)throw new Error("TypeScript standard library declarations failed to load: "+name);
+    return response.json();
+  }));
+  const libs=Object.assign({},...libParts);
+  return {compiler,libs};
 })();
 
 importScripts(new URL('./physics-core.js', self.location.href).href);
@@ -314,7 +321,7 @@ function formatTypeScriptDiagnostics(ts,diagnostics,fileName) {
     return fileName+" "+message;
   }).join("\n");
 }
-function compileGameModules(ts,message) {
+function compileGameModules(ts,message,libs) {
   const files=new Map();
   const mainName=normalizeModuleName(message.sourceName||"main.ts");
   const all=[{name:mainName,content:String(message.source||"")},...(message.modules||[])];
@@ -404,8 +411,8 @@ function compileGameModules(ts,message) {
 async function runStart(message) {
   stopComponents();
   try {
-    const ts=await compilerReady;
-    const compiled=compileGameModules(ts,message);
+    const {compiler:ts,libs}=await compilerReady;
+    const compiled=compileGameModules(ts,message,libs);
     if ((message.entities || []).length > MAX_ENTITIES) throw new RangeError("Game script supports at most 2,000 scene entities.");
     entities = (message.entities || []).map(makeEntity);
     components = [];
