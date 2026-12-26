@@ -158,7 +158,11 @@ function installStyles(root = document) {
     ".component-section .component-heading{cursor:pointer}",
     ".workspace-find[hidden],.workspace-toast[hidden]{display:none!important}",
     ".editor-save-state{color:#8fae9a}",
-    ".editor-cursor-status{color:#929aa3}"
+    ".editor-cursor-status{color:#929aa3}",
+    ".material-color-input{width:48px;height:28px;padding:2px;border:1px solid #454a50;border-radius:4px;background:#17191c}",
+    ".material-number-input{width:88px;max-width:45%;font-variant-numeric:tabular-nums}",
+    ".object-header .mesh-icon{display:grid;place-items:center}",
+    ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}"
   ].join("");
   root.head.append(style);
 }
@@ -709,6 +713,90 @@ export function initializeEditorWorkspace(root = document) {
     });
   }
 
+  function colorToHex(color) {
+    const channel = value => Math.max(0, Math.min(255, Math.round((Number(value) || 0) * 255)))
+      .toString(16).padStart(2, "0");
+    return "#" + channel(color?.[0]) + channel(color?.[1]) + channel(color?.[2]);
+  }
+
+  function colorFromHex(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return null;
+    return [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
+  }
+
+  function applyMaterialInput(input) {
+    if (!selectedObject) return;
+    const kind = input.dataset.materialKind;
+    if (kind === "color") {
+      const color = colorFromHex(input.value);
+      if (!color) { updateInspector(selectedObject); return; }
+      selectedObject.color = color;
+      return;
+    }
+    const ranges = {
+      metalness: [0, 1],
+      roughness: [0.045, 1],
+      emissiveIntensity: [0, 100],
+      wetness: [0, 1],
+      puddleStrength: [0, 1],
+      rippleStrength: [0, 1]
+    };
+    const range = ranges[kind];
+    const raw = Number(input.value);
+    if (!range || !Number.isFinite(raw)) {
+      updateInspector(selectedObject);
+      toast("マテリアル値には有効な数値を入力してください。");
+      return;
+    }
+    const value = Math.max(range[0], Math.min(range[1], raw));
+    selectedObject[kind] = value;
+    if (kind === "emissiveIntensity" && value > 0 && !selectedObject.emissiveColor) {
+      selectedObject.emissiveColor = [1, 1, 1];
+    }
+    updateInspector(selectedObject);
+  }
+
+  function bindMaterialFields(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-material-kind]").forEach(input => {
+      if (input.dataset.materialBound === "true") return;
+      input.dataset.materialBound = "true";
+      input.addEventListener("change", () => applyMaterialInput(input));
+    });
+  }
+
+  function toggleObjectVisibility(_event, button) {
+    if (!selectedObject) {
+      toast("シーン階層からオブジェクトを選択してください。");
+      return;
+    }
+    selectedObject.visible = selectedObject.visible === false;
+    updateInspector(selectedObject);
+    renderSceneTree();
+    toast(selectedObject.visible ? "オブジェクトを表示しました。" : "オブジェクトを非表示にしました。");
+  }
+
+  function openObjectActionsMenu() {
+    if (!selectedObject) { toast("シーン階層からオブジェクトを選択してください。"); return; }
+    openModal("オブジェクト操作", body => {
+      const commands = [
+        ["選択物にフォーカス", focusSelection],
+        ["複製", () => addPrimitive(selectedObject)],
+        ["削除", deleteSelection]
+      ];
+      commands.forEach(([label, action]) => {
+        const button = root.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.margin = "6px 0";
+        button.addEventListener("click", () => { closeModal(); action(); });
+        body.append(button);
+      });
+    });
+  }
+
   function updateInspector(object) {
     [find(".inspector-content"), find(".mobile-inspector-content")].filter(Boolean).forEach(container => {
       const title = container.querySelector(".object-header strong") ||
@@ -721,6 +809,7 @@ export function initializeEditorWorkspace(root = document) {
         drawerLabel.textContent = object?.name || "選択なし";
       }
       bindTransformFields(container);
+      bindMaterialFields(container);
       const fields = [...container.querySelectorAll("input[data-transform-kind]")];
       fields.forEach(input => {
         if (!object) { input.value = ""; input.disabled = true; return; }
@@ -733,6 +822,24 @@ export function initializeEditorWorkspace(root = document) {
         if (kind === "rotation") value = axis === 1 ? (object.rotationY || 0) * 180 / Math.PI : 0;
         input.value = Number(value).toFixed(2);
       });
+      container.querySelectorAll("[data-material-kind]").forEach(input => {
+        const kind = input.dataset.materialKind;
+        input.disabled = !object;
+        if (!object) return;
+        if (kind === "color") {
+          input.value = colorToHex(object.color || [0.5, 0.5, 0.5]);
+          return;
+        }
+        const value = object[kind] ?? (kind === "roughness" ? 1 : 0);
+        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : 2);
+      });
+      const visibility = container.querySelector("[data-object-visibility]");
+      if (visibility) {
+        const visible = object ? object.visible !== false : false;
+        visibility.disabled = !object;
+        visibility.classList.toggle("is-on", visible);
+        visibility.setAttribute("aria-pressed", String(visible));
+      }
     });
     const header = find(".object-header strong");
     if (header && !object) header.textContent = "選択なし";
@@ -926,6 +1033,9 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('#undoButton, [aria-label="Undo"], [aria-label="元に戻す"]', undo);
   registerButton('#redoButton, [aria-label="Redo"], [aria-label="やり直す"]', redo);
   registerButton('[aria-label="Settings"]', openSettings);
+  registerButton('[aria-label="More object actions"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
+  registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
+  registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
   registerButton(".new-tab", () => createDocument());
   registerButton('[aria-label="Add file"]', addFileFromButton);
   registerButton('[aria-label="Create object"], [aria-label="Add entity"]', openPrimitiveMenu);
@@ -958,7 +1068,7 @@ export function initializeEditorWorkspace(root = document) {
     const label = button.textContent.trim();
     toast(label + "のアセット管理はまだエンジンに接続されていません。");
   });
-  registerButton(".toggle, .color-field, .add-component", (_event, button) => {
+  registerButton(".color-field, .add-component", (_event, button) => {
     const label = button.textContent.trim() || button.getAttribute("aria-label") || "この操作";
     toast(label + "はまだエンジン設定に接続されていません。表示だけが切り替わる動作は行いません。");
   });
@@ -994,12 +1104,6 @@ export function initializeEditorWorkspace(root = document) {
     button.dataset.webideHandled = "true";
   });
 
-  root.querySelectorAll(".fake-slider").forEach(slider => {
-    slider.addEventListener("click", event => {
-      event.preventDefault();
-      toast("このスライダーはまだ描画エンジンの設定に接続されていません。");
-    });
-  });
 
   root.addEventListener("click", event => {
     const button = event.target.closest("button");
