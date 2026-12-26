@@ -334,28 +334,44 @@ function matrixFromNode(node) {
   return out;
 }
 
-function readMaterial(document,primitive,textureFiles) {
-  const material=document.materials?.[primitive.material]||{};
-  const pbr=material.pbrMetallicRoughness||{};
-  const factor=pbr.baseColorFactor||[1,1,1,1];
-  const output={
-    color:factor.slice(0,3),
-    opacity:factor[3]??1,
-    metalness:pbr.metallicFactor??1,
-    roughness:pbr.roughnessFactor??1,
-    emissiveColor:material.emissiveFactor||[0,0,0],
-    emissiveIntensity:1
+function readMaterial(document, primitive, textureFiles) {
+  const material = document.materials?.[primitive.material] || {};
+  const pbr = material.pbrMetallicRoughness || {};
+  const baseFactor = pbr.baseColorFactor || [1, 1, 1, 1];
+  const emissiveFactor = material.emissiveFactor || [0, 0, 0];
+  const emissiveStrength = material.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
+  const output = {
+    color: baseFactor.slice(0, 3),
+    opacity: baseFactor[3] ?? 1,
+    metalness: pbr.metallicFactor ?? 1,
+    roughness: pbr.roughnessFactor ?? 1,
+    emissiveColor: emissiveFactor,
+    emissiveIntensity: emissiveStrength,
+    alphaMode: material.alphaMode || "OPAQUE",
+    alphaCutoff: material.alphaCutoff ?? 0.5,
+    doubleSided: material.doubleSided === true,
+    normalScale: material.normalTexture?.scale ?? 1,
+    occlusionStrength: material.occlusionTexture?.strength ?? 1
   };
-  const textureIndex=pbr.baseColorTexture?.index;
-  if(Number.isInteger(textureIndex)) {
-    const texture=document.textures?.[textureIndex];
-    const image=document.images?.[texture?.source];
-    if(image) {
-      const key="gltf-image-"+textureIndex;
-      textureFiles.set(key,image);
-      output.baseColorMap=key;
-    }
+  const textureSlots = [
+    ["baseColorMap", pbr.baseColorTexture],
+    ["metallicRoughnessMap", pbr.metallicRoughnessTexture],
+    ["normalMap", material.normalTexture],
+    ["emissiveMap", material.emissiveTexture],
+    ["occlusionMap", material.occlusionTexture]
+  ];
+  for (const [role, info] of textureSlots) {
+    const textureIndex = info?.index;
+    if (!Number.isInteger(textureIndex)) continue;
+    const texture = document.textures?.[textureIndex];
+    ensure(texture && Number.isInteger(texture.source), "glTF " + role + " references a missing texture image.");
+    const image = document.images?.[texture.source];
+    ensure(image, "glTF " + role + " references a missing image.");
+    const key = "gltf-image-" + textureIndex;
+    textureFiles.set(key, image);
+    output[role] = key;
   }
+  if (output.alphaMode === "BLEND") output.opacity = Math.min(output.opacity, baseFactor[3] ?? 1);
   return output;
 }
 
