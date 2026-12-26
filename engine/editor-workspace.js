@@ -591,20 +591,26 @@ export function initializeEditorWorkspace(root = document) {
       if (errorStatus) errorStatus.textContent = runtimeErrorCount + " 件のエラー";
       find(".status-dot")?.classList.add("has-errors");
     }
-    const panel = find('[data-dock-content="console"]');
-    if (!panel) return;
-    panel.querySelector("[data-console-placeholder]")?.remove();
-    const row = root.createElement("div");
-    row.className = "console-entry";
-    row.dataset.level = level === "error" || level === "warning" ? level : "log";
+    const panels = [
+      find('[data-dock-content="console"]'),
+      find('[data-sheet-content="console"]')
+    ].filter(Boolean);
+    if (!panels.length) return;
     const timestamp = new Date().toLocaleTimeString();
-    row.textContent = "[" + timestamp + "] " + String(message);
-    panel.append(row);
-    while (panel.querySelectorAll(".console-entry").length > 200) {
-      panel.querySelector(".console-entry")?.remove();
-    }
-    const count = panel.querySelector(".count-pill") || find(".dock-tabs .count-pill");
-    if (count) count.textContent = String(panel.querySelectorAll(".console-entry").length);
+    panels.forEach(panel => {
+      panel.querySelector("[data-console-placeholder], .empty-console")?.remove();
+      const row = root.createElement("div");
+      row.className = "console-entry";
+      row.dataset.level = level === "error" || level === "warning" ? level : "log";
+      row.textContent = "[" + timestamp + "] " + String(message);
+      panel.append(row);
+      while (panel.querySelectorAll(".console-entry").length > 200) {
+        panel.querySelector(".console-entry")?.remove();
+      }
+    });
+    const desktopPanel = find('[data-dock-content="console"]');
+    const count = find(".dock-tabs .count-pill");
+    if (count && desktopPanel) count.textContent = String(desktopPanel.querySelectorAll(".console-entry").length);
     const filter = find('[aria-label="コンソールを検索"]');
     if (filter?.value) applyConsoleFilter(filter.value);
   }
@@ -617,14 +623,19 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function clearConsole() {
-    const panel = find('[data-dock-content="console"]');
-    if (!panel) return;
-    panel.replaceChildren();
-    const placeholder = root.createElement("div");
-    placeholder.className = "console-placeholder";
-    placeholder.dataset.consolePlaceholder = "";
-    placeholder.textContent = "コンソールを消去しました。";
-    panel.append(placeholder);
+    const panels = [
+      find('[data-dock-content="console"]'),
+      find('[data-sheet-content="console"]')
+    ].filter(Boolean);
+    if (!panels.length) return;
+    panels.forEach(panel => {
+      panel.replaceChildren();
+      const placeholder = root.createElement("div");
+      placeholder.className = "console-placeholder";
+      placeholder.dataset.consolePlaceholder = "";
+      placeholder.textContent = "コンソールの出力はありません。";
+      panel.append(placeholder);
+    });
     const count = find(".dock-tabs .count-pill");
     if (count) count.textContent = "0";
     runtimeErrorCount = 0;
