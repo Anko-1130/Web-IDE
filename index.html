@@ -370,8 +370,8 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
         <span class="project-name">名称未設定のプロジェクト</span>
         <span class="project-status" title="All changes saved"></span>
         <span class="topbar-divider"></span>
-        <button class="icon-button desktop-only" type="button" aria-label="元に戻す" title="元に戻す（Ctrl+Z）"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
-        <button class="icon-button desktop-only" type="button" aria-label="やり直す" title="やり直す（Ctrl+Shift+Z）"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5H10a6 6 0 0 0 0 12h2"/></svg></button>
+        <button class="icon-button desktop-only" type="button" id="undoButton" aria-label="元に戻す" title="元に戻す（Ctrl+Z）"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
+        <button class="icon-button desktop-only" type="button" id="redoButton" aria-label="やり直す" title="やり直す（Ctrl+Shift+Z）"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5H10a6 6 0 0 0 0 12h2"/></svg></button>
       </div>
 
       <nav class="mode-switch" aria-label="作業モード">
@@ -443,7 +443,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <button class="new-tab" aria-label="New tab">+</button>
             <div class="document-actions"><button class="subtle-icon" aria-label="Split editor"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/></svg></button><button class="subtle-icon" aria-label="More editor options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
           </div>
-          <div class="editor-toolbar"><div class="breadcrumbs"><span>Scripts</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>PlayerController.ts</strong></div><div class="editor-tools"><span class="language-status">TypeScript</span><span class="editor-separator"></span><span>UTF-8</span><span>LF</span></div></div>
+          <div class="editor-toolbar"><div class="breadcrumbs"><span>Scripts</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>PlayerController.ts</strong></div><div class="editor-tools"><span class="language-status">TypeScript</span><span class="editor-separator"></span><span>UTF-8</span><span>LF</span><span id="editorSaveState" class="editor-save-state">保存状態を確認中</span></div></div>
           <div class="code-editor" id="codeEditor">
             <div class="line-numbers" id="lineNumbers" aria-hidden="true"></div>
             <pre class="code-highlight" id="codeHighlight" aria-hidden="true"></pre>
