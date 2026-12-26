@@ -10,7 +10,7 @@ const object=(name,position=[0,0,0],scale=[1,1,1])=>({
 
 test("hierarchical world transforms compose parent translation, rotation and scale", () => {
   const parent=object("Parent",[10,0,0],[2,2,2]);
-  parent.rotationY=Math.PI/2;
+  parent.rotation[1]=Math.PI/2;
   const child=object("Child",[0,0,1]);
   child.parent=parent;
   updateWorldTransforms([parent,child]);
