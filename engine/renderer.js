@@ -379,7 +379,10 @@ export class EngineRenderer {
 
   focusObject(object) {
     if (!object || !this.scene?.objects?.includes(object)) return false;
-    updateWorldTransforms(this.scene.objects);
+    const localPosition=object.position;
+    if (!localPosition||localPosition.length<3||
+      ![localPosition[0],localPosition[1],localPosition[2]].every(Number.isFinite)) return false;
+    try{updateWorldTransforms(this.scene.objects);}catch{return false;}
     const position = getWorldPosition(object);
     if (!position || position.length < 3 ||
       ![position[0], position[1], position[2]].every(Number.isFinite)) return false;
