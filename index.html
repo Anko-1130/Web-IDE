@@ -667,7 +667,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
   function openSheet(kind) {
     if (!['assets', 'console'].includes(kind)) return;
     activeOverlay = kind;
-    document.getElementById('bottomSheetTitle').textContent = kind === 'assets' ? 'Assets' : 'Console';
+    document.getElementById('bottomSheetTitle').textContent = kind === 'assets' ? 'アセット' : 'コンソール';
     document.querySelectorAll('[data-sheet-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.sheetContent !== kind));
     updateOverlayState();
   }
