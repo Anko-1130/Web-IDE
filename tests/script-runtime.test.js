@@ -89,6 +89,7 @@ test("runtime rejects invalid entities and disposal terminates its Worker",async
 async function createWorkerHarness(){
   const workerSource=await readFile(new URL("../engine/script-worker.js",import.meta.url),"utf8");
   const physicsSource=await readFile(new URL("../engine/physics-core.js",import.meta.url),"utf8");
+  const typecheckSource=await readFile(new URL("../engine/script-typecheck.js",import.meta.url),"utf8");
   const output=[];
   const context={
     location:{href:"https://webide.test/engine/script-worker.js"},
@@ -97,9 +98,14 @@ async function createWorkerHarness(){
     fetch:async url=>{
       const name=new URL(url).pathname.split("/").pop();
       const source=await readFile(new URL("../engine/vendor/"+name,import.meta.url),"utf8");
-      return {ok:true,text:async()=>source};
+      return {ok:true,text:async()=>source,json:async()=>JSON.parse(source)};
     },
-    importScripts:()=>runInContext(physicsSource,vmContext)
+    importScripts:url=>{
+      const path=new URL(url).pathname;
+      if(path.endsWith("/physics-core.js"))runInContext(physicsSource,vmContext);
+      else if(path.endsWith("/script-typecheck.js"))runInContext(typecheckSource,vmContext);
+      else throw new Error("Unexpected Worker import: "+url);
+    }
   };
   const vmContext=createContext(context);
   context.self=vmContext;
