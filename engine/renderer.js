@@ -18,6 +18,8 @@ import { validateReflectionProbe,validateReflectionProbes } from "./reflection-p
 import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
 import { WorldRadianceCache } from "./radiance-cache.js";
+import { updateWorldTransforms, setObjectParent as reparentSceneObject, getWorldPosition } from "./scene-transform.js";
+import { AudioAssetManager } from "./audio-assets.js";
 
 function replaceCanvas(canvas) {
   const replacement = canvas.cloneNode(false);
@@ -89,6 +91,10 @@ export class EngineRenderer {
       rotationY:0
     }));
     this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
+    this.audioAssets = new AudioAssetManager({
+      onState: state => this.onState({status:"audio",audio:state})
+    });
+    this.audioEmitters = new Map();
     this.scene.weather = {
       timeSeconds: 0,
       rainIntensity: this.rainSystem.rainIntensity,
@@ -372,21 +378,116 @@ export class EngineRenderer {
 
   focusObject(object) {
     if (!object || !this.scene?.objects?.includes(object)) return false;
-    const position = object.position;
+    updateWorldTransforms(this.scene.objects);
+    const position = getWorldPosition(object);
     if (!position || position.length < 3 ||
       ![position[0], position[1], position[2]].every(Number.isFinite)) return false;
-    const scale = object.scale && object.scale.length >= 3
-      ? [Math.abs(object.scale[0]), Math.abs(object.scale[1]), Math.abs(object.scale[2])]
-      : [1, 1, 1];
-    const maxScale = Math.max(...scale.filter(Number.isFinite), 0.1);
+    const scale = object._worldScale || object.scale || [1,1,1];
+    const maxScale = Math.max(Math.abs(scale[0]),Math.abs(scale[1]),Math.abs(scale[2]),0.1);
     const authoredRadius = object.geometry?.boundsRadius;
-    const radius = (Number.isFinite(authoredRadius) && authoredRadius > 0 ? authoredRadius : 1) *
-      Math.max(0.1, maxScale);
+    const radius = (Number.isFinite(authoredRadius) && authoredRadius > 0 ? authoredRadius : 1) * maxScale;
     this.camera.target.set(position);
     this.camera.distance = clamp(radius * 3.5 + 2, 2.8, 65);
     this.lastCameraState = null;
     if (this.backend) this.updateCamera();
     return true;
+  }
+
+  setObjectParent(object,parent) {
+    const result=reparentSceneObject(object,parent,this.scene.objects);
+    this.lastRenderBatches=null;
+    return result;
+  }
+
+  addSceneObject(object) {
+    if(!object||typeof object!=="object") throw new TypeError("Scene object is required.");
+    if(this.scene.objects.includes(object)) throw new Error("Scene object is already in this scene.");
+    this.scene.objects.push(object);
+    return object;
+  }
+
+  removeSceneObject(object,{preserveChildren=true}={}) {
+    const index=this.scene.objects.indexOf(object);
+    if(index<0) return false;
+    updateWorldTransforms(this.scene.objects);
+    const children=this.scene.objects.filter(candidate=>candidate.parent===object);
+    for(const child of children) {
+      if(preserveChildren) reparentSceneObject(child,null,this.scene.objects);
+      else child.parent=null;
+    }
+    this.scene.objects.splice(index,1);
+    this.audioEmitters.delete(object);
+    this.lastRenderBatches=null;
+    return true;
+  }
+
+  async importMeshFile(file,associatedFiles=[file]) {
+    if(!file) throw new TypeError("Mesh file is required.");
+    const {parseMeshFile}=await import("./mesh-import.js");
+    const imported=await parseMeshFile(file,associatedFiles);
+    const prefix="mesh-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7);
+    const textureIds=new Map();
+    for(const [key,imageFile] of imported.textures) {
+      const id=prefix+"-"+key;
+      await this.loadTextureFile(imageFile,id);
+      textureIds.set(key,id);
+    }
+    for(const object of imported.objects) {
+      if(object.baseColorMap&&textureIds.has(object.baseColorMap)) {
+        object.baseColorMap=textureIds.get(object.baseColorMap);
+      }
+      object.webideCreated=true;
+      object.assetSource=file.name;
+      this.scene.objects.push(object);
+    }
+    updateWorldTransforms(this.scene.objects);
+    return imported.objects;
+  }
+
+  async loadTextureFile(file,id=null) {
+    if(!file||typeof file.arrayBuffer!=="function") throw new TypeError("Texture file is required.");
+    if(file.size>64*1024*1024) throw new RangeError("Texture files must be 64 MB or smaller.");
+    if(!/^image\\/(png|jpeg|webp|avif|bmp|gif|ktx2|ktx)$/i.test(file.type||"")) {
+      const extension=String(file.name||"").toLowerCase().split(".").pop();
+      if(!["png","jpg","jpeg","webp","avif","bmp","gif"].includes(extension)) {
+        throw new Error("対応していない画像形式です。PNG、JPEG、WebP、AVIF、BMP、GIFに対応しています。");
+      }
+    }
+    const assetId=id||("texture-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8));
+    const url=URL.createObjectURL(file);
+    try {
+      await this.loadTexture(assetId,url,10);
+      return assetId;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async importAudioFile(file) {
+    return this.audioAssets.importFile(file);
+  }
+
+  playAudio(id,options={}) {
+    const object=options.object||null;
+    const position=object?getWorldPosition(object):options.position;
+    const playbackId=this.audioAssets.play(id,{...options,position});
+    if(object) this.audioEmitters.set(object,{id,options:{...options}});
+    return playbackId;
+  }
+
+  pauseAudio(id) { return this.audioAssets.pause(id); }
+  stopAudio(id) { return this.audioAssets.stop(id); }
+  removeAudioAsset(id) { return this.audioAssets.remove(id); }
+
+  updateAudioEmitters() {
+    for(const [object,emitter] of this.audioEmitters) {
+      if(!this.scene.objects.includes(object)) {
+        this.audioEmitters.delete(object);
+        continue;
+      }
+      const position=getWorldPosition(object);
+      if(position) this.audioAssets.setPosition(emitter.id,position);
+    }
   }
 
   updateCamera() {
@@ -451,10 +552,12 @@ export class EngineRenderer {
     this.visibleObjects.length = 0;
     for (const object of this.scene.objects) {
       if (object.visible === false) continue;
+      if (!object.geometry?.vertices || !object.geometry?.count) continue;
       if (object.instanceBatchGroup === "weather-rain" && this.rainSystem.rainIntensity <= 0) continue;
-      const scaleX = Math.abs(object.scale[0]);
-      const scaleY = Math.abs(object.scale[1]);
-      const scaleZ = Math.abs(object.scale[2]);
+      const worldScale = object._worldScale || object.scale;
+      const scaleX = Math.abs(worldScale[0]);
+      const scaleY = Math.abs(worldScale[1]);
+      const scaleZ = Math.abs(worldScale[2]);
       if (object._cullGeometry !== object.geometry || object._cullScaleX !== scaleX || object._cullScaleY !== scaleY || object._cullScaleZ !== scaleZ) {
         object._cullGeometry = object.geometry;
         object._cullScaleX = scaleX;
@@ -463,9 +566,8 @@ export class EngineRenderer {
         object._cullRadius = (object.geometry.boundsRadius ?? 1.75) * Math.max(scaleX, scaleY, scaleZ);
       }
       const radius = object._cullRadius;
-      // Preserve authored geometry at every distance; frustum culling is the
-      // only visibility optimization that may omit an object.
-      if (sphereIntersectsFrustum(this.frustumPlanes, object.position, radius)) {
+      const worldPosition=object._worldPosition||object.position;
+      if (sphereIntersectsFrustum(this.frustumPlanes, worldPosition, radius)) {
         this.visibleObjects.push(object);
       }
     }
@@ -572,6 +674,8 @@ export class EngineRenderer {
     this.scene.weather.windX = this.rainSystem.windX;
     this.scene.weather.windZ = this.rainSystem.windZ;
     this.scene.weather.surfaceWetness = wetness;
+    updateWorldTransforms(this.scene.objects,seconds);
+    this.updateAudioEmitters();
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
     this.backend.render(
@@ -783,6 +887,8 @@ export class EngineRenderer {
     this.stopLoop();
     this.waterDropletSystem?.clear();
     this.radianceCache?.clear();
+    this.audioAssets?.dispose();
+    this.audioEmitters?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
