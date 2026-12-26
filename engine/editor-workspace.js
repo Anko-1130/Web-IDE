@@ -1859,11 +1859,27 @@ export function initializeEditorWorkspace(root = document) {
             if(object){selectObject(object);engine.focusObject(object);find('[data-mode-button="scene"]')?.click();}
           });
         }else if(assetKind==="textures") {
+          const channel=root.createElement("select");
+          channel.className="asset-channel-select";
+          channel.setAttribute("aria-label","適用するマテリアルチャンネル");
+          for(const [value,label] of [
+            ["baseColorMap","Base Color"],
+            ["normalMap","Normal"],
+            ["metallicRoughnessMap","Metallic / Roughness"],
+            ["emissiveMap","Emissive"],
+            ["occlusionMap","Occlusion"]
+          ]) {
+            const option=root.createElement("option");
+            option.value=value;option.textContent=label;channel.append(option);
+          }
+          row.append(channel);
           addAssetButton(row,"適用",()=>{
             if(!selectedObject){toast("先にシーン階層からメッシュを選択してください。");return;}
-            selectedObject.baseColorMap=record.id;
+            const role=channel.value;
+            selectedObject[role]=record.id;
             updateInspector(selectedObject);
-            toast("「"+record.name+"」を選択中のメッシュに適用しました。");
+            engine.lastRenderBatches=null;
+            toast("「"+record.name+"」を"+channel.options[channel.selectedIndex].textContent+"マップとして適用しました。");
           });
         }else if(assetKind==="audio") {
           const state=audioPlaybackState.get(record.id)||{playing:false,offset:0};
