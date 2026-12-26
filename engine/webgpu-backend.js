@@ -47,7 +47,7 @@ struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(3) var irradianceMap: texture_cube<f32>;
 @group(0) @binding(4) var environmentSampler: sampler;
 @group(0) @binding(5) var prefilteredMap: texture_cube<f32>;
-@group(0) @binding(6) var baseColorMap: texture_2d<f32>;
+@group(0) @binding(6) var materialMaps: texture_2d_array<f32>;
 @group(0) @binding(7) var baseColorSampler: sampler;
 @group(0) @binding(8) var waterHeightField: texture_2d<f32>;
 @group(0) @binding(9) var waterFoamField: texture_2d<f32>;
@@ -128,6 +128,11 @@ fn shadowVertexMain(input: VertexInput) -> @builtin(position) vec4<f32> {
   return vec4<f32>(clip.xy,(clip.z+clip.w)*0.5,clip.w);
 }
 
+fn srgbToLinearMap(value:vec3<f32>)->vec3<f32> {
+  let low=value/12.92;
+  let high=pow((value+vec3<f32>(0.055))/1.055,vec3<f32>(2.4));
+  return select(high,low,value<=vec3<f32>(0.04045));
+}
 fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
   return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
 }
@@ -488,11 +493,13 @@ fn waterFieldAt(coordinate:vec2<i32>)->f32 {
 fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->SceneOutput {
   if(uniforms.planarParams.x>0.5 && dot(vec4<f32>(input.worldPosition,1.0),uniforms.capturePlane)<-0.001){discard;}
   var baseColor=uniforms.baseColor;
-  if(uniforms.material.w>0.5){
-    let mapSample=textureSample(baseColorMap,baseColorSampler,input.uv);
-    baseColor.rgb*=mapSample.rgb;
-    baseColor.a*=mapSample.a;
-  }
+  let baseMap=textureSample(materialMaps,baseColorSampler,input.uv,0);
+  baseColor=vec4<f32>(baseColor.rgb*srgbToLinearMap(baseMap.rgb),baseColor.a*baseMap.a);
+  let metallicRoughnessMap=textureSample(materialMaps,baseColorSampler,input.uv,2).rgb;
+  let emissiveMap=srgbToLinearMap(textureSample(materialMaps,baseColorSampler,input.uv,3).rgb);
+  let ambientOcclusion=textureSample(materialMaps,baseColorSampler,input.uv,4).r;
+  var tangentNormal=textureSample(materialMaps,baseColorSampler,input.uv,1).xyz*2.0-vec3<f32>(1.0);
+  tangentNormal=vec3<f32>(tangentNormal.xy*uniforms.waterParams.y,tangentNormal.z);
   if(uniforms.material.z>0.5){
     var unlit:SceneOutput;
     unlit.color=baseColor;
@@ -502,8 +509,18 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     return unlit;
   }
   var n=normalize(input.worldNormal);
-  let metallic=clamp(uniforms.material.x,0.0,1.0);
-  let baseRoughness=clamp(uniforms.material.y,0.045,1.0);
+  let dpdxPosition=dpdx(input.worldPosition);
+  let dpdyPosition=dpdy(input.worldPosition);
+  let duvdx=dpdx(input.uv);
+  let duvdy=dpdy(input.uv);
+  let dpdyPerp=cross(dpdyPosition,n);
+  let dpdxPerp=cross(n,dpdxPosition);
+  let tangent=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x;
+  let bitangent=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y;
+  let invMax=inverseSqrt(max(dot(tangent,tangent),dot(bitangent,bitangent)));
+  n=normalize(mat3x3<f32>(tangent*invMax,bitangent*invMax,n)*normalize(tangentNormal));
+  let metallic=clamp(uniforms.material.x*metallicRoughnessMap.b,0.0,1.0);
+  let baseRoughness=clamp(uniforms.material.y*metallicRoughnessMap.g,0.045,1.0);
   let groundMask=smoothstep(0.88,0.995,max(n.y,0.0));
   let puddleField=puddleNoise(input.worldPosition.xz*0.22);
   let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
@@ -587,10 +604,10 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
   let environmentFresnel=fresnelSchlickRoughness(max(dot(n,v),0.001),f0,roughness);
   let diffuseEnvironmentWeight=(vec3<f32>(1.0)-environmentFresnel)*(1.0-metallic);
-  ambient*=diffuseEnvironmentWeight;
+  ambient*=diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
-    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight;
+    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
   if(uniforms.radianceCacheOrigin.w>0.5){
@@ -626,7 +643,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
       }
     }
   }
-  var color=direct+localDirect+areaDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a;
+  var color=direct+localDirect+areaDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a*emissiveMap;
   // Froxel fog is composed in the depth-aware post pass.
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
@@ -1588,7 +1605,7 @@ export class WebGPUBackend {
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
       {binding:4,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
-      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
+      {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d-array"}},
       {binding:7,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
       {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"2d"}},
       {binding:9,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"unfilterable-float",viewDimension:"2d"}},
@@ -1954,7 +1971,7 @@ export class WebGPUBackend {
     this.mipmapPipeline=this.device.createRenderPipeline({
       layout:this.device.createPipelineLayout({bindGroupLayouts:[this.mipmapBindGroupLayout]}),
       vertex:{module,entryPoint:"vertexMain"},
-      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba8unorm-srgb"}]},
+      fragment:{module,entryPoint:"fragmentMain",targets:[{format:"rgba8unorm"}]},
       primitive:{topology:"triangle-list"}
     });
     this.mipmapSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
@@ -2073,7 +2090,7 @@ export class WebGPUBackend {
     const color=material.color||[1,1,1];
     data.set([color[0],color[1],color[2],material.opacity??1],32);
     const textureId=material.baseColorMap?.id||material.baseColorMap||null;
-    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,textureId&&this.materialTextures.has(textureId)?1:0],36);
+    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,1],36);
     data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],40);
     data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],44);
     data.set(cascades.matrices[0],48);
@@ -2111,7 +2128,7 @@ export class WebGPUBackend {
     const cacheEnabled=scene.radianceCacheVolume instanceof Float32Array;
     data.set([scene.radianceCacheCellSize||1,32,32,32],180);
     data.set([cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,cacheEnabled?1:0],184);
-    data.set([material.waterDroplet?1:0,0,0,0],188);
+    data.set([material.waterDroplet?1:0,material.normalScale??1,material.occlusionStrength??1,0],188);
     this.device.queue.writeBuffer(buffer,0,data);
   }
 
@@ -2184,7 +2201,7 @@ export class WebGPUBackend {
     const width=asset.bitmap.width,height=asset.bitmap.height;
     const mipLevelCount=Math.floor(Math.log2(Math.max(width,height)))+1;
     const texture=this.device.createTexture({
-      size:{width,height},mipLevelCount,format:"rgba8unorm-srgb",
+      size:{width,height},mipLevelCount,format:"rgba8unorm",
       usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT
     });
     this.device.queue.copyExternalImageToTexture(
