@@ -18,13 +18,17 @@ function objectId(object) {
 
 function materialKey(object) {
   const color = object.color || [1, 1, 1];
-  const map = object.baseColorMap?.id || object.baseColorMap || "";
+  const mapIds = ["baseColorMap","normalMap","metallicRoughnessMap","emissiveMap","occlusionMap"]
+    .map(key => object[key]?.id || object[key] || "")
+    .join(",");
   return [
     object.unlit ? 1 : 0,
     Number(object.metalness || 0).toPrecision(7),
     Number(object.roughness ?? 0.72).toPrecision(7),
     color.map(value => Number(value).toPrecision(7)).join(","),
-    map,
+    mapIds,
+    Number(object.normalScale ?? 1).toPrecision(7),
+    Number(object.occlusionStrength ?? 1).toPrecision(7),
     object.opacity === undefined ? 1 : Number(object.opacity).toPrecision(7),
     (object.emissiveColor || [0,0,0]).map(value => Number(value).toPrecision(7)).join(","),
     Number(object.emissiveIntensity || 0).toPrecision(7),
