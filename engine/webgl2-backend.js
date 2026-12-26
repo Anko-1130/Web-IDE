@@ -74,8 +74,8 @@ const FRAGMENT_SHADER = [
 "uniform samplerCube uPrefilterMap;",
 "uniform float uEnvironmentReady;",
 "uniform float uPrefilterMaxMip;",
-"uniform sampler2D uBaseColorMap;",
-"uniform float uHasBaseColorMap;",
+"uniform sampler2DArray uMaterialMaps;",
+"uniform vec2 uMapParams;",
 "uniform sampler2D uClusterLightData;",
 "uniform highp usampler2D uClusterRangeTexture;",
 "uniform highp usampler2D uClusterIndexTexture;",
@@ -352,14 +352,22 @@ const FRAGMENT_SHADER = [
 "  }",
 "  return surfaceColor*transmittance+inScattering;",
 "}",
+"vec3 srgbToLinearMap(vec3 value) { vec3 low=value/12.92; vec3 high=pow((value+0.055)/1.055,vec3(2.4)); return mix(high,low,lessThanEqual(value,vec3(0.04045))); }",
+"mat3 materialTangentFrame(vec3 normal,vec3 position,vec2 uv) { vec3 dpdx=dFdx(position); vec3 dpdy=dFdy(position); vec2 duvdx=dFdx(uv); vec2 duvdy=dFdy(uv); vec3 dpdyPerp=cross(dpdy,normal); vec3 dpdxPerp=cross(normal,dpdx); vec3 tangent=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x; vec3 bitangent=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y; float invMax=inversesqrt(max(dot(tangent,tangent),dot(bitangent,bitangent))); return mat3(tangent*invMax,bitangent*invMax,normal); }",
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
-"  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
+"  vec4 baseMap=texture(uMaterialMaps,vec3(vUv,0.0)); baseColor.rgb*=srgbToLinearMap(baseMap.rgb); baseColor.a*=baseMap.a;",
+"  vec3 metallicRoughnessMap=texture(uMaterialMaps,vec3(vUv,2.0)).rgb;",
+"  vec3 emissiveMap=srgbToLinearMap(texture(uMaterialMaps,vec3(vUv,3.0)).rgb);",
+"  float ambientOcclusion=texture(uMaterialMaps,vec3(vUv,4.0)).r;",
+"  vec3 tangentNormal=texture(uMaterialMaps,vec3(vUv,1.0)).xyz*2.0-1.0;",
+"  tangentNormal.xy*=uMapParams.x; if(dot(tangentNormal,tangentNormal)>1e-8) tangentNormal=normalize(tangentNormal);",
 "  if(uPlanarCaptureMode>0.5 && dot(vec4(vWorldPosition,1.0),uCapturePlane)<-0.001) discard;",
 "  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }",
-"  vec3 n=normalize(vWorldNormal);",
-"  float metallic=clamp(uMaterial.x,0.0,1.0);",
-"  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
+"  vec3 geometricNormal=normalize(vWorldNormal);",
+"  vec3 n=normalize(materialTangentFrame(geometricNormal,vWorldPosition,vUv)*tangentNormal);",
+"  float metallic=clamp(uMaterial.x*metallicRoughnessMap.b,0.0,1.0);",
+"  float baseRoughness=clamp(uMaterial.y*metallicRoughnessMap.g,0.045,1.0);",
 "  float groundMask=smoothstep(0.88,0.995,max(n.y,0.0));",
 "  float puddleField=puddleNoise(vWorldPosition.xz*0.22);",
 "  float puddleMask=smoothstep(0.57,0.79,puddleField)*uSurface.y*groundMask*max(uWeather.y,uWeather.z);",
@@ -461,7 +469,7 @@ const FRAGMENT_SHADER = [
 "      specularEnvironment=mix(specularEnvironment,planarRadiance,clamp(uPlanarReflectionWeight*planarConfidence,0.0,1.0));",
 "    }",
 "  }",
-"  vec3 color=direct+localDirect+areaDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a;",
+"  vec3 color=direct+localDirect+areaDirect+ambient+specularEnvironment+uEmissive.rgb*uEmissive.a*emissiveMap;",
 "  color=integrateVolumetricFog(color,vWorldPosition,vViewDepth);",
 "  outColor=vec4(color,baseColor.a);",
 "  vec3 reflectionNormal=normalize(mat3(uViewMatrix)*n);",
@@ -781,6 +789,10 @@ export class WebGL2Backend {
     this.irradianceTexture = null;
     this.prefilterTexture = null;
     this.materialTextures = new Map();
+    this.materialMapArrays = new Map();
+    this.defaultMaterialMapArray = null;
+    this.materialMapReadFramebuffer = null;
+    this.materialMapDrawFramebuffer = null;
     this.whiteTexture = null;
     this.environmentReady = false;
     this.postSettings = { ssaoIntensity: 0.7, bloomIntensity: 0.25, dofIntensity: 0.1, bloomThreshold: 0.76, bloomRadius: 1.6, exposure: 1.0, focusDistance: 12, focusRange: 5.5 };
@@ -838,12 +850,12 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uBaseColorMap", "uHasBaseColorMap", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
+      "uMaterialMaps", "uMapParams", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
     gl.uniform1i(this.uniforms.uPrefilterMap, 2);
-    gl.uniform1i(this.uniforms.uBaseColorMap,3);
+    gl.uniform1i(this.uniforms.uMaterialMaps,3);
     gl.uniform1i(this.uniforms.uClusterLightData,4);
     gl.uniform1i(this.uniforms.uClusterRangeTexture,5);
     gl.uniform1i(this.uniforms.uClusterIndexTexture,6);
