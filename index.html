@@ -385,7 +385,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           <span><b>FPS</b> <span id="headerFps">--</span></span><span><b>DRAW</b> <span id="headerDrawCalls">--</span></span><span><b>MEM</b> <span id="headerMemory">—</span></span>
         </div>
         <span class="topbar-divider desktop-only"></span>
-        <button class="icon-button desktop-only" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
+        <button class="icon-button desktop-only" aria-label="エディター設定" title="エディター設定" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
         <div class="transport-controls">
           <button class="run-button" id="playButton" aria-label="再生" title="再生"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">再生</span></button>
           <button class="transport-button desktop-only" type="button" id="pauseButton" aria-label="一時停止" title="一時停止"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
@@ -402,7 +402,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           <button class="subtle-icon" aria-label="パネルの操作" title="パネルの操作"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
         </div>
         <section class="left-tab-content" data-left-content="project">
-          <div class="section-label"><span>ファイル</span><button class="subtle-icon" aria-label="Add file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="section-label"><span>ファイル</span><button class="subtle-icon" aria-label="スクリプトを追加" title="スクリプトを追加"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <div class="tree-list">
             <button class="tree-row is-selected"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>スクリプト</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
             <div class="tree-children">
@@ -416,7 +416,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>オーディオ</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
           </div>
           <div class="asset-browser">
-            <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="Import asset"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
+            <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="アセットを読み込む" title="アセットを読み込む"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
             <div class="asset-grid">
               <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>マテリアル</span></button>
               <button class="asset-tile"><span class="asset-thumb mesh-thumb"><svg viewBox="0 0 40 40"><path d="m20 5 14 8v14l-14 8-14-8V13zM6 13l14 8 14-8M20 21v14"/></svg></span><span>メッシュ</span></button>
@@ -426,7 +426,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           </div>
         </section>
         <section class="left-tab-content is-hidden" data-left-content="hierarchy">
-          <div class="section-label"><span>シーン階層</span><button class="subtle-icon" aria-label="Create object"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="section-label"><span>シーン階層</span><button class="subtle-icon" aria-label="オブジェクトを追加" title="オブジェクトを追加"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <div class="tree-list scene-tree">
             <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>環境</span></button>
             <div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>平行光源</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>メインカメラ</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>地形</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>水面</span></button></div>
@@ -538,7 +538,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
     </main>
 
     <section class="bottom-dock panel desktop-only" aria-label="出力パネル">
-      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">プロファイラー</button><button class="dock-tab" data-dock-tab="shader">シェーダー</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="メッセージを絞り込む" aria-label="コンソールを検索"></span><button class="subtle-icon" aria-label="出力を消去" title="出力を消去"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="出力パネルを折りたたむ" title="出力パネルを折りたたむ" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
+      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">コンソール <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">プロファイラー</button><button class="dock-tab" data-dock-tab="shader">シェーダー</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="メッセージを絞り込む" aria-label="コンソールを検索"></span><button class="subtle-icon" aria-label="出力を消去" title="出力を消去"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="出力パネルを折りたたむ" title="出力パネルを折りたたむ" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
       <div class="dock-content" data-dock-content="console"><div class="empty-console" data-console-placeholder><span class="console-prompt">›</span><span>コンソールは空です。実行時のメッセージがここに表示されます。</span></div></div>
       <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>FPS <b id="profilerFps">—</b></span><span>JSフレーム時間 <b id="profilerFrameMs">—</b></span><span>描画呼び出し数 <b id="profilerDrawCalls">—</b></span><span>描画バックエンド <b id="profilerBackend">—</b></span></div><div class="profiler-note">GPU実行時間とメモリ使用量の計測は未対応です。未計測値は表示しません。</div></div>
       <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">シェーダーのコード表示・編集機能はまだ接続されていません。</div></div>
@@ -559,7 +559,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
   <div class="modal-backdrop" id="modalBackdrop" hidden></div>
   <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="シーン・ファイル" aria-hidden="true">
     <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="パネルを閉じる">×</button></div>
-    <div class="drawer-title-row"><strong>階層</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
+    <div class="drawer-title-row"><strong>階層</strong><button class="subtle-icon" aria-label="オブジェクトを追加" title="オブジェクトを追加">+</button></div>
     <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">シーン</button><button data-drawer-tab="files">ファイル</button></div>
     <div class="drawer-content" data-drawer-content="hierarchy"><div class="tree-list"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Environment</span></button><div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>平行光源</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>地形</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>水面</span></button></div><button class="tree-row"><span class="object-dot mesh-dot"></span><span>ゲームプレイ</span></button><div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>プレイヤー</span></button></div></div></div>
     <div class="drawer-content is-hidden" data-drawer-content="files"><div class="tree-list"><button class="tree-row"><span>▸</span><span>Scripts</span></button><div class="tree-children"><button class="tree-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button><button class="tree-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button></div><button class="tree-row"><span>▸</span><span>シーン</span></button><button class="tree-row"><span>▸</span><span>マテリアル</span></button></div></div>
@@ -787,7 +787,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
   if (snapToggle) snapToggle.addEventListener('click', event => event.currentTarget.classList.toggle('is-active'));
   const spaceToggle = document.getElementById('spaceToggle');
   if (spaceToggle) spaceToggle.addEventListener('click', event => {
-    event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'World' ? 'Local ' : 'World ';
+    event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'World' ? 'Local ' : 'ワールド ';
   });
 
   const mobileQuery = window.matchMedia('(max-width: 1023px)');
