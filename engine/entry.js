@@ -61,6 +61,9 @@ async function startEngine() {
     if (rendererErrorPanel) rendererErrorPanel.hidden = false;
     if (rendererErrorMessage) rendererErrorMessage.textContent = error?.message || String(error);
     if (statusLine) statusLine.textContent = "3D描画を開始できません";
+    window.dispatchEvent(new CustomEvent("webide:console", {
+      detail: { level: "error", message: "レンダラーの初期化に失敗しました: " + (error?.message || String(error)) }
+    }));
     console.error("[Web IDE Renderer]", error);
   }
 }
@@ -112,7 +115,7 @@ let exposureValue = 1;
 
 function publishEnvironmentState() {
   window.dispatchEvent(new CustomEvent("webide:environment-changed", {
-    detail: { index: environmentIndex, fogEnabled, exposure: exposureValue }
+    detail: { index: environmentIndex, fogEnabled, exposure: exposureValue, intensity: engine?.scene?.environmentIntensity ?? environments[environmentIndex].intensity }
   }));
 }
 
@@ -123,7 +126,7 @@ function applyEnvironment(index) {
   const environment = environments[environmentIndex];
   if (environmentButton) {
     const label = environmentButton.firstChild;
-    if (label?.nodeType === Node.TEXT_NODE) label.textContent = environment.name + " ";
+    if (label?.nodeType === 3) label.textContent = environment.name + " ";
     else environmentButton.textContent = environment.name + " ";
   }
   if (viewport) viewport.style.background = environment.background;
