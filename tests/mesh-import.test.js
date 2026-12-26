@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseOBJ, parseGLTF, parseMeshFile } from "../engine/mesh-import.js";
+import { parseOBJ, parseMTL, parseGLTF, parseMeshFile } from "../engine/mesh-import.js";
 
 function base64(bytes) {
   let binary="";
@@ -77,10 +77,130 @@ test("glTF parser reports missing sidecar buffers and unsupported primitive mode
   await assert.rejects(()=>parseGLTF(new File([JSON.stringify(unsupported)],"mode.gltf")),/triangle-list/);
 });
 
-test("mesh file dispatcher only accepts declared import formats", async () => {
-  await assert.rejects(()=>parseMeshFile(new File(["x"],"model.fbx")),/Unsupported mesh format/);
+test("mesh file dispatcher supports OBJ, FBX, glTF and GLB", async () => {
   const objectFile=new File(["v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3"],"mesh.obj");
   assert.equal((await parseMeshFile(objectFile)).objects[0].geometry.count,3);
+});
+
+test("OBJ MTL imports material factors and resolves quoted texture sidecars", async () => {
+  const obj = new File([
+    "mtllib materials.mtl",
+    "o PaintedQuad",
+    "v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0",
+    "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1",
+    "usemtl RedPaint",
+    "f 1/1 2/2 3/3 4/4"
+  ].join("\n"), "mesh.obj");
+  const mtl = new File([
+    "newmtl RedPaint",
+    "Kd 0.8 0.2 0.1",
+    "Pr 0.25",
+    "Pm 0.7",
+    "Ke 0.1 0.2 0.3",
+    "d 0.9",
+    'map_Kd "red diffuse.png"',
+    "map_Bump -bm 0.5 normal.png"
+  ].join("\n"), "materials.mtl");
+  const diffuse = new File(["diffuse"], "red diffuse.png", { type: "image/png" });
+  const normal = new File(["normal"], "normal.png", { type: "image/png" });
+  const result = await parseMeshFile(obj, [obj, mtl, diffuse, normal]);
+  assert.equal(result.objects.length, 1);
+  assert.deepEqual(result.objects[0].color, [0.8, 0.2, 0.1]);
+  assert.equal(result.objects[0].roughness, 0.25);
+  assert.equal(result.objects[0].metalness, 0.7);
+  assert.equal(result.objects[0].opacity, 0.9);
+  assert.equal(result.objects[0].baseColorMap, "mtl-RedPaint-baseColorMap");
+  assert.equal(result.objects[0].normalMap, "mtl-RedPaint-normalMap");
+  assert.equal(result.textures.get(result.objects[0].baseColorMap).name, "red diffuse.png");
+  assert.equal(result.textures.get(result.objects[0].normalMap).name, "normal.png");
+});
+
+test("MTL parser rejects empty texture map names and preserves emissive values", () => {
+  const materials = parseMTL("newmtl Glow\nKe 2 1 0.5\nPr 0.12");
+  assert.deepEqual(materials.get("Glow").emissiveColor, [2, 1, 0.5]);
+  assert.equal(materials.get("Glow").roughness, 0.12);
+  assert.throws(() => parseMTL("newmtl Bad\nmap_Kd"), /no filename/);
+});
+
+test("FBX ASCII mesh importer triangulates polygons and validates indices", async () => {
+  const fbx = new File([[
+    "; FBX 7.4.0 project file",
+    "FBXHeaderExtension: { FBXVersion: 7400 }",
+    'Geometry: 1001, "Geometry::Triangle", "Mesh" {',
+    "  Vertices: *9 { a: 0,0,0,1,0,0,1,1,0 }",
+    "  PolygonVertexIndex: *3 { a: 0,1,-3 }",
+    "}"
+  ].join("\n")], "triangle.fbx");
+  const result = await parseMeshFile(fbx);
+  assert.equal(result.objects.length, 1);
+  assert.equal(result.objects[0].geometry.count, 3);
+  assert.equal(result.objects[0].geometry.vertices[0], 0);
+  assert.equal(result.objects[0].geometry.vertices[8], 1);
+  await assert.rejects(() => parseMeshFile(new File([
+    "; FBX 7.4.0 project file",
+    'Geometry: 1001, "Geometry::Bad", "Mesh" {',
+    "  Vertices: *9 { a: 0,0,0,1,0,0,1,1,0 }",
+    "  PolygonVertexIndex: *3 { a: 0,1,-9 }",
+    "}"
+  ].join("\n"), "bad.fbx")), /out of range/);
+});
+
+test("FBX binary parser validates complete 23-byte signature before reading nodes", async () => {
+  const bytes = new Uint8Array(40);
+  const magic = new TextEncoder().encode("Kaydara FBX Binary  \0\x1a\0");
+  bytes.set(magic, 0);
+  new DataView(bytes.buffer).setUint32(23, 7400, true);
+  await assert.rejects(() => parseMeshFile(new File([bytes], "bad-signature.fbx")), /header is invalid/);
+  const valid = bytes.slice();
+  valid[22] = 0;
+  await assert.rejects(() => parseMeshFile(new File([valid], "empty.fbx")), /no supported mesh geometry/);
+});
+
+test("glTF sparse POSITION accessor can omit the base bufferView and initializes gaps to zero", async () => {
+  const buffer = new ArrayBuffer(40);
+  const view = new DataView(buffer);
+  view.setUint8(0, 0); view.setUint8(1, 1); view.setUint8(2, 2);
+  [0,0,0, 1,0,0, 0,1,0].forEach((value, index) => view.setFloat32(4 + index * 4, value, true));
+  const document = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: buffer.byteLength, uri: "data:application/octet-stream;base64," + base64(new Uint8Array(buffer)) }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 3 },
+      { buffer: 0, byteOffset: 4, byteLength: 36 }
+    ],
+    accessors: [{
+      componentType: 5126, count: 3, type: "VEC3",
+      sparse: {
+        count: 3,
+        indices: { bufferView: 0, componentType: 5121 },
+        values: { bufferView: 1 }
+      }
+    }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0
+  };
+  const result = await parseGLTF(new File([JSON.stringify(document)], "sparse.gltf"));
+  assert.equal(result.objects[0].geometry.count, 3);
+  assert.equal(result.objects[0].geometry.vertices[8], 1);
+});
+
+test("glTF sparse accessor rejects duplicate or out-of-order indices", async () => {
+  const buffer = new ArrayBuffer(44);
+  const view = new DataView(buffer);
+  view.setUint8(0, 1); view.setUint8(1, 1);
+  [1,0,0, 0,1,0].forEach((value, index) => view.setFloat32(4 + index * 4, value, true));
+  const document = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: buffer.byteLength, uri: "data:application/octet-stream;base64," + base64(new Uint8Array(buffer)) }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 2 }, { buffer: 0, byteOffset: 4, byteLength: 24 }],
+    accessors: [{
+      componentType: 5126, count: 3, type: "VEC3",
+      sparse: { count: 2, indices: { bufferView: 0, componentType: 5121 }, values: { bufferView: 1 } }
+    }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0
+  };
+  await assert.rejects(() => parseGLTF(new File([JSON.stringify(document)], "sparse-bad.gltf")), /strictly increasing/);
 });
 
 test("glTF parser rejects cyclic node graphs and multiple parent references", async () => {
