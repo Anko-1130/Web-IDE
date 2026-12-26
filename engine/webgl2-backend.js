@@ -1757,7 +1757,19 @@ export class WebGL2Backend {
 
   getResource(geometry) {
     let resource = this.resources.get(geometry);
-    if (resource) return resource;
+    if (resource) {
+      const version=geometry.version||0;
+      if(resource.version!==version){
+        const gl=this.gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER,resource.buffer);
+        gl.bufferSubData(gl.ARRAY_BUFFER,0,geometry.vertices);
+        gl.bindBuffer(gl.ARRAY_BUFFER,null);
+        resource.version=version;
+        resource.count=geometry.count;
+      }
+      this.usedResources.add(geometry);
+      return resource;
+    }
     const gl = this.gl;
     const vao = gl.createVertexArray();
     const buffer = gl.createBuffer();
@@ -1781,7 +1793,7 @@ export class WebGL2Backend {
       gl.vertexAttribDivisor(location, 1);
     }
     gl.bindVertexArray(null);
-    resource = { vao, buffer, instanceBuffer, instanceCapacity: initialInstanceBytes, count: geometry.count, topology: geometry.topology };
+    resource = { vao, buffer, instanceBuffer, instanceCapacity: initialInstanceBytes, count: geometry.count, topology: geometry.topology, version: geometry.version||0 };
     this.resources.set(geometry, resource);
     this.usedResources.add(geometry);
     return resource;
