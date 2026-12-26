@@ -637,6 +637,10 @@ export function initializeEditorWorkspace(root = document) {
       if (exposure) exposure.value = String(detail.exposure);
       if (exposureValue) exposureValue.textContent = Number(detail.exposure).toFixed(2);
     }
+    const intensity = find('[data-environment-kind="intensity"]');
+    if (Number.isFinite(detail.intensity) && intensity) {
+      intensity.value = Number(detail.intensity).toFixed(2);
+    }
     if (typeof detail.fogEnabled === "boolean" && fog) {
       fog.classList.toggle("is-on", detail.fogEnabled);
       fog.setAttribute("aria-pressed", String(detail.fogEnabled));
