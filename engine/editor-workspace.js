@@ -162,6 +162,7 @@ function installStyles(root = document) {
     ".component-section .component-heading{cursor:pointer}",
     ".workspace-find[hidden],.workspace-toast[hidden],.tree-children[hidden]{display:none!important}",
     ".editor-save-state{color:#8fae9a}",
+    ".status-dot.has-errors{background:#ff727e;box-shadow:0 0 0 2px #ff727e33}",
     ".editor-cursor-status{color:#929aa3}",
     ".material-color-input{width:48px;height:28px;padding:2px;border:1px solid #454a50;border-radius:4px;background:#17191c}",
     ".material-number-input{width:88px;max-width:45%;font-variant-numeric:tabular-nums}",
