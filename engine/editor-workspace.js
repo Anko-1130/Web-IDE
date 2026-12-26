@@ -1015,21 +1015,30 @@ export function initializeEditorWorkspace(root = document) {
       if (!kind || !kinds.includes(kind)) return;
       [...group.querySelectorAll(".vector-fields input")].forEach((input, axis) => {
         input.type = "number";
-        input.step = kind === "rotation" ? "1" : "0.01";
+        input.step = kind === "rotation" ? "1" : kind === "scale" ? "0.01" : "0.01";
         input.inputMode = "decimal";
         input.dataset.transformKind = kind;
         input.dataset.transformAxis = String(axis);
+        input.disabled = false;
+        input.removeAttribute("title");
         if (input.dataset.transformBound === "true") return;
         input.dataset.transformBound = "true";
-        if (kind === "rotation" && axis !== 1) {
-          input.disabled = true;
-          input.title = "現在のレンダラーではY軸回転のみ編集できます。";
-        } else {
-          input.disabled = false;
-          input.addEventListener("change", () => applyTransformInput(input));
-        }
+        input.addEventListener("change", () => applyTransformInput(input));
       });
     });
+    const transformBody=container.querySelector(".component-section .component-body");
+    if(transformBody&&!container.querySelector("[data-parent-select]")){
+      const parentRow=root.createElement("div");
+      parentRow.className="property-row scene-parent-row";
+      const parentLabel=root.createElement("label");
+      parentLabel.textContent="親オブジェクト";
+      const parentSelect=root.createElement("select");
+      parentSelect.className="scene-parent-select";
+      parentSelect.dataset.parentSelect="";
+      parentSelect.setAttribute("aria-label","親オブジェクト");
+      parentRow.append(parentLabel,parentSelect);
+      transformBody.append(parentRow);
+    }
   }
 
   function colorToHex(color) {
@@ -1131,18 +1140,26 @@ export function initializeEditorWorkspace(root = document) {
       }
       bindTransformFields(container);
       bindMaterialFields(container);
+      if(object&&engine) updateWorldTransforms(engine.scene.objects);
       const fields = [...container.querySelectorAll("input[data-transform-kind]")];
       fields.forEach(input => {
         if (!object) { input.value = ""; input.disabled = true; return; }
-        input.disabled = input.dataset.transformKind === "rotation" && input.dataset.transformAxis !== "1";
+        input.disabled = false;
         const axis = Number(input.dataset.transformAxis);
         const kind = input.dataset.transformKind;
         let value = 0;
-        if (kind === "position") value = object.position?.[axis] ?? 0;
-        if (kind === "scale") value = object.scale?.[axis] ?? 1;
-        if (kind === "rotation") value = axis === 1 ? (object.rotationY || 0) * 180 / Math.PI : 0;
+        if (kind === "position") {
+          const position=transformSpace==="world"?(getWorldPosition(object)||object.position):object.position;
+          value=position?.[axis]??0;
+        }
+        if (kind === "scale") value=object.scale?.[axis]??1;
+        if (kind === "rotation") {
+          const rotation=object.rotation||[object.rotationX||0,object.rotationY||0,object.rotationZ||0];
+          value=(rotation[axis]||0)*180/Math.PI;
+        }
         input.value = Number(value).toFixed(2);
       });
+      updateParentControls(container,object);
       container.querySelectorAll("[data-material-kind]").forEach(input => {
         const kind = input.dataset.materialKind;
         input.disabled = !object;
@@ -1181,19 +1198,40 @@ export function initializeEditorWorkspace(root = document) {
   function applyTransformInput(input) {
     if (!selectedObject || !engine) return;
     const value = Number(input.value);
-    if (!Number.isFinite(value) || Math.abs(value) > 1000000) {
-      updateInspector(selectedObject);
-      toast("変換値には -1,000,000 ～ 1,000,000 の数値を入力してください。");
-      return;
-    }
     const kind = input.dataset.transformKind;
     const axis = Number(input.dataset.transformAxis);
+    if (!Number.isInteger(axis)||axis<0||axis>2||!Number.isFinite(value)||Math.abs(value)>1000000) {
+      updateInspector(selectedObject);
+      toast("変換値には有効な数値を入力してください。");
+      return;
+    }
     const step = kind === "rotation" ? 15 : kind === "scale" ? 0.1 : 0.5;
     const adjusted = snapEnabled ? Math.round(value / step) * step : value;
-    if (kind === "position") selectedObject.position[axis] = adjusted;
-    if (kind === "scale") selectedObject.scale[axis] = adjusted;
-    if (kind === "rotation" && axis === 1) selectedObject.rotationY = adjusted * Math.PI / 180;
-    updateInspector(selectedObject);
+    try{
+      if(kind==="position"){
+        if(transformSpace==="world"){
+          updateWorldTransforms(engine.scene.objects);
+          const current=[...(getWorldPosition(selectedObject)||selectedObject.position)];
+          current[axis]=adjusted;
+          setWorldPosition(selectedObject,current);
+        }else{
+          selectedObject.position[axis]=adjusted;
+          if(selectedObject.localMatrix?.length===16) selectedObject.localMatrix[12+axis]=adjusted;
+        }
+      }else if(kind==="rotation"){
+        setLocalRotation(selectedObject,axis,adjusted*Math.PI/180);
+      }else if(kind==="scale"){
+        if(Math.abs(adjusted)<0.0001) throw new RangeError("スケールを0にすることはできません。");
+        selectedObject.scale[axis]=adjusted;
+        selectedObject.localMatrix=null;
+      }
+      updateWorldTransforms(engine.scene.objects);
+      updateInspector(selectedObject);
+      renderSceneTree();
+    }catch(error){
+      updateInspector(selectedObject);
+      toast("変換を適用できません："+error.message);
+    }
   }
 
   function focusSelection() {
