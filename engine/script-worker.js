@@ -61,14 +61,17 @@ class Rigidbody extends Component {
   constructor() {
     super();
     this.velocity = new Vector3();
+    this.angularVelocity = new Vector3();
     this.mass = 1;
     this.drag = 0;
     this.restitution = 0;
     this.friction = 0.6;
+    this.angularDrag = 0;
     this.useGravity = true;
     this.isKinematic = false;
     this.continuous = true;
     this._force = new Vector3();
+    this._torque = new Vector3();
   }
   move(velocity, deltaTime = Time.deltaTime) {
     if (!velocity || ![velocity.x, velocity.y, velocity.z, deltaTime].every(Number.isFinite)) return;
@@ -78,6 +81,10 @@ class Rigidbody extends Component {
   addForce(force) {
     if (!force || ![force.x, force.y, force.z].every(Number.isFinite)) return;
     this._force.add(force);
+  }
+  addTorque(torque) {
+    if (!torque || ![torque.x, torque.y, torque.z].every(Number.isFinite)) return;
+    this._torque.add(torque);
   }
   setVelocity(velocity) { this.velocity.copy(velocity); }
   applyImpulse(impulse) {
