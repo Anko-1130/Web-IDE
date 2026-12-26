@@ -1,3 +1,4 @@
+import { parseFBXAsciiRecords, parseFBXBinaryRecords } from "./fbx-scene.js";
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_VERTICES = 1_500_000;
 const BINARY_MAGIC = "Kaydara FBX Binary  \0\x1a\0";
@@ -163,79 +164,17 @@ async function parseBinary(arrayBuffer,filename) {
   const all=[];
   const visit=node=>{all.push(node);for(const child of node.children)visit(child);};
   roots.forEach(visit);
-  const findChildren=(node,name)=>node?.children?.filter(child=>child.name===name)||[];
   const objects=all.find(node=>node.name==="Objects");
   const connections=all.find(node=>node.name==="Connections");
-  const models=new Map(),geometries=new Map(),materials=new Map();
-  for(const node of findChildren(objects,"Model"))models.set(Number(node.props[0]),node);
-  for(const node of findChildren(objects,"Geometry"))if(node.props[2]==="Mesh")geometries.set(Number(node.props[0]),node);
-  for(const node of findChildren(objects,"Material"))materials.set(Number(node.props[0]),node);
-  const geometryParents=new Map(),materialParents=new Map();
-  for(const link of findChildren(connections,"C")){
-    const [kind,child,parent]=link.props.map(String);
-    if(kind==="OO"&&geometries.has(Number(child)))geometryParents.set(Number(child),Number(parent));
-    if(kind==="OO"&&materials.has(Number(child)))materialParents.set(Number(child),Number(parent));
-  }
-  const result=[];
-  for(const [geometryId,geometryNode] of geometries){
-    const modelId=geometryParents.get(geometryId),model=models.get(modelId);
-    const verticesNode=findChildren(geometryNode,"Vertices")[0];
-    const polygonsNode=findChildren(geometryNode,"PolygonVertexIndex")[0];
-    const vertices=verticesNode?.props[0],polygons=polygonsNode?.props[0];
-    ensure(Array.isArray(vertices)&&Array.isArray(polygons)&&vertices.length>=9&&vertices.length%3===0,"FBX geometry arrays are missing or invalid.");
-    ensure(vertices.length/3<=MAX_VERTICES,"FBX geometry exceeds vertex limits.");
-    const layerNormal=findChildren(geometryNode,"LayerElementNormal")[0];
-    const layerUv=findChildren(geometryNode,"LayerElementUV")[0];
-    const normals=findChildren(layerNormal,"Normals")[0]?.props[0]||[];
-    const normalIndices=findChildren(layerNormal,"NormalsIndex")[0]?.props[0]||[];
-    const uvs=findChildren(layerUv,"UV")[0]?.props[0]||[];
-    const uvIndices=findChildren(layerUv,"UVIndex")[0]?.props[0]||[];
-    const prop=(node,key)=>{
-      const properties=findChildren(node,"Properties70")[0];
-      const item=findChildren(properties,"P").find(p=>p.props[0]===key);
-      return item?.props.slice(-3);
-    };
-    const position=finiteVector(prop(model,"Lcl Translation"),[0,0,0]);
-    const rotation=finiteVector(prop(model,"Lcl Rotation"),[0,0,0]).map(v=>v*Math.PI/180);
-    const scale=finiteVector(prop(model,"Lcl Scaling"),[1,1,1]);
-    const triangles=[];let polygon=[],polygonNo=0,cornerNo=0;
-    for(const encoded of polygons){
-      const end=encoded<0,index=end?-encoded-1:encoded;
-      ensure(Number.isInteger(index)&&index>=0&&index<vertices.length/3,"FBX polygon index is out of range.");
-      polygon.push(index);
-      if(end){
-        const face=polygon.map((source,corner)=>{
-          const nIndex=normalIndices.length?normalIndices[cornerNo+corner]:cornerNo+corner;
-          const uvIndex=uvIndices.length?uvIndices[cornerNo+corner]:cornerNo+corner;
-          const n=normals.length>=nIndex*3+3?normals.slice(nIndex*3,nIndex*3+3):null;
-          const uv=uvs.length>=uvIndex*2+2?uvs.slice(uvIndex*2,uvIndex*2+2):null;
-          return {p:vertices.slice(source*3,source*3+3),n,uv};
-        });
-        for(let k=1;k<face.length-1;k++)triangles.push([face[0],face[k],face[k+1]]);
-        cornerNo+=polygon.length;polygon=[];polygonNo++;
-      }
-    }
-    ensure(!polygon.length,"FBX polygon index data is truncated.");
-    const materialId=[...materialParents.entries()].find(([,parent])=>parent===modelId)?.[0];
-    const materialNode=materials.get(materialId);
-    const diffuse=prop(materialNode,"DiffuseColor");
-    const opacity=prop(materialNode,"Opacity")?.[0]??1;
-    result.push({
-      name:(model?.props?.[1]||geometryNode.props[1]||filename).toString().replace(/^(Model|Geometry)::/,""),
-      geometry:geometryFromTriangles(triangles,geometryNode.props[1]||filename),
-      position,rotation,scale,color:diffuse?diffuse.slice(0,3):[0.72,0.74,0.78],
-      opacity,metalness:0,roughness:0.72,webIDEFbxModelId:modelId
-    });
-  }
-  return result;
+  return parseFBXBinaryRecords(objects,connections,filename);
 }
 export async function parseFBX(file){
   if(!file||typeof file.arrayBuffer!=="function")throw new TypeError("FBX file is required.");
   if(file.size>MAX_FILE_BYTES)throw new RangeError("FBX file exceeds the 128 MB import limit.");
   const buffer=await file.arrayBuffer();
   const binary=new TextDecoder().decode(new Uint8Array(buffer,0,Math.min(23,buffer.byteLength))).startsWith("Kaydara FBX Binary");
-  if(binary){const objects=await parseBinary(buffer,file.name);ensure(objects.length>0,"FBX file contains no supported mesh geometry.");return {objects,textures:new Map(),animations:[]};}
+  if(binary){const parsed=await parseBinary(buffer,file.name);ensure(parsed.objects.length>0,"FBX file contains no supported mesh geometry.");return {objects:parsed.objects,textures:new Map(),animations:parsed.animations};}
   const text=new TextDecoder().decode(buffer);
   ensure(text.startsWith("; FBX")||/FBXHeaderExtension:|Geometry:/.test(text),"Unrecognized FBX file.");
-  const objects=parseAscii(text,file.name);ensure(objects.length>0,"FBX file contains no supported mesh geometry.");return {objects,textures:new Map(),animations:[]};
+  const parsed=parseFBXAsciiRecords(text,file.name);ensure(parsed.objects.length>0,"FBX file contains no supported mesh geometry.");return {objects:parsed.objects,textures:new Map(),animations:parsed.animations};
 }
