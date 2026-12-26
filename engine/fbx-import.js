@@ -110,7 +110,7 @@ async function parseBinary(arrayBuffer,filename) {
     const propertyLength=wide?Number(view.getBigUint64(offset,true)):view.getUint32(offset,true);offset+=wide?8:4;
     const nameLength=view.getUint8(offset++);
     if(endOffset===0&&propertyCount===0&&propertyLength===0&&nameLength===0){offset=headerStart+headerSize;return null;}
-    ensure(Number.isSafeInteger(endOffset)&&endOffset>offset&&endOffset<=arrayBuffer.byteLength,"FBX node end offset is invalid.");
+    ensure(Number.isSafeInteger(endOffset)&&endOffset>offset&&endOffset<=endLimit&&endOffset<=arrayBuffer.byteLength,"FBX node end offset is invalid.");
     const name=readString(offset,nameLength);offset+=nameLength;
     const props=[];const propsStart=offset;
     for(let i=0;i<propertyCount;i++){
@@ -234,8 +234,8 @@ export async function parseFBX(file){
   if(file.size>MAX_FILE_BYTES)throw new RangeError("FBX file exceeds the 128 MB import limit.");
   const buffer=await file.arrayBuffer();
   const binary=new TextDecoder().decode(new Uint8Array(buffer,0,Math.min(23,buffer.byteLength))).startsWith("Kaydara FBX Binary");
-  if(binary)return {objects:await parseBinary(buffer,file.name),textures:new Map(),animations:[]};
+  if(binary){const objects=await parseBinary(buffer,file.name);ensure(objects.length>0,"FBX file contains no supported mesh geometry.");return {objects,textures:new Map(),animations:[]};}
   const text=new TextDecoder().decode(buffer);
   ensure(text.startsWith("; FBX")||/FBXHeaderExtension:|Geometry:/.test(text),"Unrecognized FBX file.");
-  return {objects:parseAscii(text,file.name),textures:new Map(),animations:[]};
+  const objects=parseAscii(text,file.name);ensure(objects.length>0,"FBX file contains no supported mesh geometry.");return {objects,textures:new Map(),animations:[]};
 }
