@@ -105,11 +105,13 @@ export function parseMTL(text, textureFiles = new Map()) {
       }
       const filename = tokens.slice(cursor).join(" ").replace(/^["']|["']$/g, "");
       ensure(filename.length > 0, "MTL line " + (index + 1) + ": texture map has no filename.");
-      const key = "mtl-" + current.name + "-" + textureDirectives[command];
+      const role = textureDirectives[command];
+      const key = "mtl-" + current.name + "-" + role;
+      current[role] = key;
+      current._textureFiles ||= {};
+      current._textureFiles[role] = filename;
       const existing = textureFiles.get(filename) || textureFiles.get(filename.split(/[\\/]/).pop());
-      current[textureDirectives[command]] = key;
       if (existing) textureFiles.set(key, existing);
-      else textureFiles.set(key, { missing: true, name: filename });
     }
   }
   return materials;
