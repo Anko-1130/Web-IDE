@@ -47,20 +47,21 @@ self.__webideTypeChecker=function(ts,files,libs,resolveModuleName,formatDiagnost
   }
   const libraries=new Map(Object.entries(libs).map(([name,text])=>["/vendor/"+name,text]));
   const options={target:ts.ScriptTarget.ES2017,module:ts.ModuleKind.CommonJS,moduleResolution:ts.ModuleResolutionKind.Node10,lib:["es2017"],experimentalDecorators:true,useDefineForClassFields:false,strict:false,noEmit:true,skipLibCheck:true,types:[],allowJs:true,checkJs:false};
-  const host=ts.createCompilerHost(options,true);
-  const normalize=name=>String(name).split("\\").join("/").replaceAll("//","/");
-  host.getCurrentDirectory=()=>"/project";
-  host.getDefaultLibFileName=()=>"/vendor/lib.es2017.d.ts";
-  host.getDefaultLibLocation=()=>"/vendor";
-  host.fileExists=name=>sources.has(normalize(name))||libraries.has(normalize(name));
-  host.readFile=name=>sources.get(normalize(name))??libraries.get(normalize(name));
-  host.getSourceFile=(name,languageVersion)=>{const text=host.readFile(name);return text===undefined?undefined:ts.createSourceFile(name,text,languageVersion,true,name.endsWith(".js")?ts.ScriptKind.JS:ts.ScriptKind.TS);};
-  host.writeFile=()=>{};
-  host.directoryExists=name=>["/","/project","/vendor"].includes(normalize(name));
-  host.getDirectories=()=>[];
-  host.getCanonicalFileName=name=>normalize(name);
-  host.useCaseSensitiveFileNames=()=>true;
-  host.getNewLine=()=>String.fromCharCode(10);
+  const normalize=name=>String(name).split("\\").join("/").replace(/\/+/g,"/");
+  const host={
+    getCurrentDirectory:()=>"/project",
+    getDefaultLibFileName:()=>"/vendor/lib.es2017.d.ts",
+    getDefaultLibLocation:()=>"/vendor",
+    fileExists:name=>sources.has(normalize(name))||libraries.has(normalize(name)),
+    readFile:name=>sources.get(normalize(name))??libraries.get(normalize(name)),
+    getSourceFile:(name,languageVersion)=>{const text=host.readFile(name);return text===undefined?undefined:ts.createSourceFile(name,text,languageVersion,true,name.endsWith(".js")?ts.ScriptKind.JS:ts.ScriptKind.TS);},
+    writeFile:()=>{},
+    directoryExists:name=>["/","/project","/vendor"].includes(normalize(name)),
+    getDirectories:()=>[],
+    getCanonicalFileName:name=>normalize(name),
+    useCaseSensitiveFileNames:()=>true,
+    getNewLine:()=>String.fromCharCode(10)
+  };
   host.resolveModuleNames=(moduleNames,containingFile)=>moduleNames.map(specifier=>{
     if(specifier==="@webide/engine")return{resolvedFileName:"/project/@webide-engine.d.ts",extension:ts.Extension.Dts};
     try{
