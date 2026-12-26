@@ -51,3 +51,48 @@ test("audio manager validates formats and refuses use after disposal", async () 
     name:"sound.wav",type:"audio/wav",size:1,arrayBuffer:async()=>new ArrayBuffer(1)
   }),/disposed/);
 });
+
+class FakeNativeAudio {
+  static last;
+  constructor() { this.currentTime=0;this.duration=12;this.volume=1;this.loop=false;this.listeners=new Map();this.paused=false;FakeNativeAudio.last=this; }
+  canPlayType(type) { return type==="audio/flac" ? "probably" : ""; }
+  addEventListener(name,callback) { this.listeners.set(name,callback); }
+  removeEventListener(name) { this.listeners.delete(name); }
+  play() { this.paused=false;return Promise.resolve(); }
+  pause() { this.paused=true; }
+  removeAttribute() { this.src=""; }
+  load() {}
+}
+test("codec fallback uses native HTMLAudio when Web Audio decode cannot handle a supported format", async () => {
+  const revoked=[];
+  const urlApi={createObjectURL:()=> "blob:test-audio",revokeObjectURL:url=>revoked.push(url)};
+  const manager=new AudioAssetManager({AudioContextClass:null,AudioClass:FakeNativeAudio,urlApi});
+  const file={name:"ambience.flac",type:"audio/flac",size:4,arrayBuffer:async()=>new ArrayBuffer(4)};
+  const asset=await manager.importFile(file,{id:"asset-restored"});
+  assert.equal(asset.id,"asset-restored");
+  assert.equal(asset.playbackBackend,"html-audio");
+  assert.equal(asset.spatialAudio,false);
+  assert.equal(manager.play(asset.id,{loop:true,volume:0.4,offset:3}),asset.id);
+  assert.equal(FakeNativeAudio.last.loop,true);
+  assert.equal(FakeNativeAudio.last.volume,0.4);
+  assert.equal(FakeNativeAudio.last.paused,false);
+  FakeNativeAudio.last.currentTime=5.5;
+  assert.equal(manager.pause(asset.id),5.5);
+  assert.deepEqual(revoked,["blob:test-audio"]);
+  assert.equal(manager.play(asset.id,{offset:5.5}),asset.id);
+  assert.equal(manager.stop(asset.id),true);
+  assert.deepEqual(revoked,["blob:test-audio","blob:test-audio"]);
+  assert.equal(manager.remove(asset.id),true);
+  manager.dispose();
+});
+
+test("native codec fallback rejects unsupported browser codecs with a clear error", async () => {
+  class UnsupportedAudio extends FakeNativeAudio {
+    canPlayType() { return ""; }
+  }
+  const manager=new AudioAssetManager({AudioContextClass:null,AudioClass:UnsupportedAudio,urlApi:{createObjectURL:()=> "blob:x",revokeObjectURL:()=>{}}});
+  await assert.rejects(()=>manager.importFile({
+    name:"movie.flac",type:"audio/flac",size:1,arrayBuffer:async()=>new ArrayBuffer(1)
+  }),/このブラウザーは audio\/flac を再生できません/);
+  manager.dispose();
+});
