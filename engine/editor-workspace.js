@@ -231,6 +231,7 @@ export function initializeEditorWorkspace(root = document) {
   let lastGizmoTool = "";
   let lastGizmoSpace = "";
   let gizmoFrameUnsubscribe = null;
+  let draggedSceneObject = null;
   let nextSceneNodeId = 1;
   const assetRecords = { meshes: [], textures: [], audio: [] };
   const assetById = new Map();
@@ -912,12 +913,14 @@ export function initializeEditorWorkspace(root = document) {
       if(event.key==="Enter"||event.key===" "){event.preventDefault();selectObject(object);}
     });
     row.addEventListener("dragstart",event=>{
+      draggedSceneObject=object;
       event.dataTransfer?.setData("application/x-webide-scene-node",object.webIDEId);
       if(event.dataTransfer) event.dataTransfer.effectAllowed="move";
     });
+    row.addEventListener("dragend",()=>{draggedSceneObject=null;});
     row.addEventListener("dragover",event=>{
       const movingId=event.dataTransfer?.getData("application/x-webide-scene-node");
-      const moving=sceneObjects().find(item=>item.webIDEId===movingId);
+      const moving=draggedSceneObject||sceneObjects().find(item=>item.webIDEId===movingId);
       if(moving&&moving!==object&&!descendantsOf(moving).has(object)){
         event.preventDefault();
         row.classList.add("is-drag-over");
@@ -928,7 +931,8 @@ export function initializeEditorWorkspace(root = document) {
       event.preventDefault();
       row.classList.remove("is-drag-over");
       const movingId=event.dataTransfer?.getData("application/x-webide-scene-node");
-      const moving=sceneObjects().find(item=>item.webIDEId===movingId);
+      const moving=draggedSceneObject||sceneObjects().find(item=>item.webIDEId===movingId);
+      draggedSceneObject=null;
       if(!moving||moving===object||descendantsOf(moving).has(object)) return;
       try{
         engine.setObjectParent(moving,object);
@@ -1801,7 +1805,7 @@ export function initializeEditorWorkspace(root = document) {
     if(/メッシュ|Meshes/i.test(label)){openFilePicker("meshFileInput");return;}
     if(/マテリアル|Materials/i.test(label)){
       if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
-      const object=selectedObject||sceneObjects().find(item=>item.name==="Hero Cube")||sceneObjects().find(item=>item.geometry)?.object;
+      const object=selectedObject||sceneObjects().find(item=>item.name==="Hero Cube")||sceneObjects().find(item=>item.geometry);
       if(!object){toast("シーンに編集できるメッシュがありません。");return;}
       selectObject(object);
       if(root.defaultView.matchMedia("(max-width: 1023px)").matches)find("#mobileMore")?.click();
@@ -1815,8 +1819,9 @@ export function initializeEditorWorkspace(root = document) {
 
   function runtimeTarget() {
     if(selectedObject?.geometry?.vertices) return selectedObject;
-    return sceneObjects().find(object=>object.name==="Hero Cube"&&object.geometry) ||
+    const fallback=sceneObjects().find(object=>object.name==="Hero Cube"&&object.geometry?.vertices) ||
       sceneObjects().find(object=>object.geometry?.vertices) || null;
+    return fallback;
   }
 
   function setRuntimeButtons(state) {
