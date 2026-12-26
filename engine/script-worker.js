@@ -9,7 +9,7 @@ const compilerReady = (async () => {
     if (!response.ok) throw new Error("TypeScript compiler chunk failed to load: "+name);
     return response.text();
   }));
-  const compiler = new Function(sourceParts.join()+"\nreturn ts;")();
+  const compiler = new Function(sourceParts.join("")+"\nreturn ts;")();
   if (compiler.version !== "5.8.3") throw new Error("Unexpected TypeScript compiler version: "+compiler.version);
   return compiler;
 })();
