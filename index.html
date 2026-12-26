@@ -417,12 +417,13 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           </div>
           <div class="asset-browser">
             <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="アセットを読み込む" title="アセットを読み込む"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
-            <div class="asset-grid">
+            <div class="asset-grid" id="assetGrid">
               <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>マテリアル</span></button>
               <button class="asset-tile"><span class="asset-thumb mesh-thumb"><svg viewBox="0 0 40 40"><path d="m20 5 14 8v14l-14 8-14-8V13zM6 13l14 8 14-8M20 21v14"/></svg></span><span>メッシュ</span></button>
               <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>テクスチャ</span></button>
               <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>オーディオ</span></button>
             </div>
+            <div class="asset-list" id="importedAssetsDesktop" aria-live="polite"></div>
           </div>
         </section>
         <section class="left-tab-content is-hidden" data-left-content="hierarchy">
@@ -489,10 +490,14 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <button class="tool-select environment-button" id="environmentButton">昼光 <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
             <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Radiance HDR環境マップを読み込む">HDR…</button>
             <input id="hdrFileInput" type="file" accept=".hdr,.rgbe,image/vnd.radiance" hidden>
+            <input id="meshFileInput" type="file" accept=".obj,.gltf,.glb,model/gltf+json,model/gltf-binary" multiple hidden>
+            <input id="textureFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/bmp,image/gif,.png,.jpg,.jpeg,.webp,.avif,.bmp,.gif" multiple hidden>
+            <input id="audioFileInput" type="file" accept="audio/*,.wav,.mp3,.ogg,.opus,.m4a,.aac,.flac" multiple hidden>
             <button class="tool-button compact" type="button" aria-label="選択物にフォーカス" title="選択物にフォーカス"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
           </div>
           <div class="viewport" id="viewport" aria-label="3D scene viewport">
-            <canvas id="engineCanvas" class="engine-canvas" aria-label="Interactive 3D scene"></canvas>
+            <canvas id="engineCanvas" class="engine-canvas" aria-label="3Dシーン"></canvas>
+            <svg id="transformGizmoOverlay" class="transform-gizmo-overlay" aria-label="トランスフォームギズモ" role="group"></svg>
             <div class="engine-runtime-badge" id="engineRuntimeBadge" data-state="loading" role="status" aria-live="polite">グラフィックスを初期化しています…</div><section class="renderer-error-panel" id="rendererErrorPanel" hidden role="alert" aria-live="assertive"><strong>3D表示を開始できません</strong><p id="rendererErrorMessage">グラフィックス機能を初期化できませんでした。</p><small>この端末・ブラウザーで利用できる描画機能と、初期化時のエラーを確認してください。</small></section>
 
             <div class="viewport-vignette"></div>
@@ -501,6 +506,19 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <div class="transform-gizmo" aria-hidden="true"><span class="gizmo-y"></span><span class="gizmo-x"></span><span class="gizmo-center"></span></div>
             <div class="viewport-bottom-left"><span class="coord-label">X&nbsp; 0.00</span><span class="coord-label">Y&nbsp; 1.25</span><span class="coord-label">Z&nbsp; 0.00</span></div>
             <div class="viewport-bottom-right"><span>グリッド：オン</span><span>スナップ：オフ</span></div>
+            <div class="game-controls" id="gameControls" aria-label="ゲーム操作">
+              <div class="game-hint">WASD / 矢印キーで移動</div>
+              <div class="game-dpad" aria-label="移動操作">
+                <button class="game-pad-button" data-game-input="moveForward" aria-label="前進">▲</button>
+                <button class="game-pad-button" data-game-input="moveLeft" aria-label="左へ移動">◀</button>
+                <button class="game-pad-button" data-game-input="moveBack" aria-label="後退">▼</button>
+                <button class="game-pad-button" data-game-input="moveRight" aria-label="右へ移動">▶</button>
+              </div>
+              <div class="game-action-stack">
+                <button class="game-action-button" data-game-input="jump" aria-label="ジャンプ">ジャンプ</button>
+                <button class="game-action-button" id="gamePauseButton" aria-label="一時停止">一時停止</button>
+              </div>
+            </div>
           </div>
           <div class="scene-status"><span><i class="status-dot"></i> 3D Viewport</span><span id="rendererStatus">Initializing renderer…</span><span>Perspective</span><span id="rendererMetrics">FPS -- · -- DRAWS</span></div>
         </div>
@@ -585,7 +603,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 
   <section class="mobile-bottom-sheet" id="bottomSheet" aria-label="Bottom panel" aria-hidden="true">
     <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="下部パネルを閉じる"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">アセット</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
-    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>マテリアル</button><button><span class="asset-thumb mesh-thumb"></span>メッシュ</button><button><span class="asset-thumb texture-thumb"></span>テクスチャ</button><button><span class="asset-thumb audio-thumb"></span>オーディオ</button></div></div>
+    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button class="asset-tile"><span class="asset-thumb material-thumb"></span>マテリアル</button><button class="asset-tile"><span class="asset-thumb mesh-thumb"></span>メッシュ</button><button class="asset-tile"><span class="asset-thumb texture-thumb"></span>テクスチャ</button><button class="asset-tile"><span class="asset-thumb audio-thumb"></span>オーディオ</button></div><div id="importedAssetsMobile" class="asset-list" aria-live="polite"></div></div>
     <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソールは空です。実行時のメッセージがここに表示されます。</span></div></div>
   </section>
 
