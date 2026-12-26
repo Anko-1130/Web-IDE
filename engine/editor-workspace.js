@@ -235,6 +235,16 @@ export function initializeEditorWorkspace(root = document) {
     });
     const saveLabel = find("#editorSaveState");
     if (saveLabel) saveLabel.textContent = active.dirty ? "未保存" : "ブラウザー内に保存済み";
+    const undoButton = find("#undoButton");
+    const redoButton = find("#redoButton");
+    if (undoButton) {
+      undoButton.disabled = history.undoStack.length === 0;
+      undoButton.setAttribute("aria-disabled", String(undoButton.disabled));
+    }
+    if (redoButton) {
+      redoButton.disabled = history.redoStack.length === 0;
+      redoButton.setAttribute("aria-disabled", String(redoButton.disabled));
+    }
   }
 
   function persist(showMessage = false) {
@@ -1157,6 +1167,37 @@ export function initializeEditorWorkspace(root = document) {
     });
   }
 
+  function handleAssetTile(_event, button) {
+    const label = button.textContent.trim();
+    if (/メッシュ|Meshes/i.test(label)) {
+      openPrimitiveMenu();
+      return;
+    }
+    if (/マテリアル|Materials/i.test(label)) {
+      if (!engine) { toast("3Dエンジンの初期化が完了していません。"); return; }
+      const object = selectedObject ||
+        sceneObjects().find(({ object: item }) => item.name === "Hero Cube")?.object ||
+        sceneObjects()[0]?.object;
+      if (!object) { toast("シーンに編集できるメッシュがありません。"); return; }
+      selectObject(object);
+      if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
+        find("#mobileMore")?.click();
+      } else {
+        find('[data-inspector-tab="inspector"]')?.click();
+      }
+      return;
+    }
+    if (/テクスチャ|Textures/i.test(label)) {
+      toast("一般テクスチャの読み込みには未対応です。環境HDRはSceneツールバーの「HDR…」から読み込めます。");
+      return;
+    }
+    if (/オーディオ|Audio/i.test(label)) {
+      toast("音声アセットの読み込み・再生機能はまだ実装されていません。");
+      return;
+    }
+    toast("このアセット種別はまだ利用できません。");
+  }
+
   function addFileFromButton() {
     createDocument();
   }
@@ -1221,10 +1262,7 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="Import asset"]', () => {
     toast("現在読み込める環境アセットはRadiance HDRです。シーンツールバーの「HDR…」から読み込んでください。");
   });
-  registerButton(".asset-tile, .mobile-asset-grid button", (_event, button) => {
-    const label = button.textContent.trim();
-    toast(label + "のアセット管理はまだエンジンに接続されていません。");
-  });
+  registerButton(".asset-tile, .mobile-asset-grid button", handleAssetTile);
   registerButton(".color-field, .add-component", (_event, button) => {
     const label = button.textContent.trim() || button.getAttribute("aria-label") || "この操作";
     toast(label + "はまだエンジン設定に接続されていません。表示だけが切り替わる動作は行いません。");
