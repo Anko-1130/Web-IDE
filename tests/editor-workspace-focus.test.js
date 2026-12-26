@@ -4,12 +4,13 @@ import { EngineRenderer } from "../engine/renderer.js";
 
 test("focusObject rejects foreign objects and invalid positions without mutating the camera", () => {
   const object = { position: [1, 2, 3], scale: [1, 1, 1], geometry: { boundsRadius: 1 } };
+  const invalidPositionObject = { ...object, position: [0, Number.NaN, 0] };
   const engine = Object.create(EngineRenderer.prototype);
-  engine.scene = { objects: [object] };
+  engine.scene = { objects: [object, invalidPositionObject] };
   engine.camera = { target: new Float32Array([0, 0, 0]), distance: 10 };
   engine.backend = null;
   assert.equal(engine.focusObject({ ...object }), false);
-  assert.equal(engine.focusObject({ ...object, position: [0, Number.NaN, 0] }), false);
+  assert.equal(engine.focusObject(invalidPositionObject), false);
   assert.deepEqual([...engine.camera.target], [0, 0, 0]);
   assert.equal(engine.camera.distance, 10);
 });
