@@ -26,7 +26,10 @@ test("the user-visible editor actions have connected handlers or explicit unavai
   assert.match(workspace, /registerButton\("#pauseButton, #gamePauseButton",toggleGamePause\)/);
   assert.match(workspace, /registerButton\("#stopButton",stopGame\)/);
   assert.match(workspace, /GitHubには同期されません/);
-  assert.match(workspace, /まだ接続されていません/);
+  assert.match(workspace, /function startGame\(/);
+  assert.match(workspace, /async function importMeshFiles\(/);
+  assert.match(workspace, /async function importTextureFiles\(/);
+  assert.match(workspace, /async function importAudioFiles\(/);
 });
 
 test("mobile script-file rows are included in the editor navigation", async () => {
