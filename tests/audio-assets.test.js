@@ -96,3 +96,22 @@ test("native codec fallback rejects unsupported browser codecs with a clear erro
   }),/このブラウザーは audio\/flac を再生できません/);
   manager.dispose();
 });
+
+test("native playback resume restores the paused time offset",async()=>{
+  const urlApi={createObjectURL:()=> "blob:resume",revokeObjectURL:()=>{}};
+  const manager=new AudioAssetManager({AudioContextClass:null,AudioClass:FakeNativeAudio,urlApi});
+  const file={name:"resume.flac",type:"audio/flac",size:4,arrayBuffer:async()=>new ArrayBuffer(4)};
+  const asset=await manager.importFile(file,{id:"resume"});
+  manager.play(asset.id);
+  FakeNativeAudio.last.currentTime=7.25;
+  assert.equal(manager.pause(asset.id),7.25);
+  manager.resumeAsset(asset.id);
+  const playback=manager.playbacks.get(asset.id);
+  assert.equal(playback.offset,7.25);
+  const seek=FakeNativeAudio.last.listeners.get("loadedmetadata");
+  seek?.();
+  assert.equal(FakeNativeAudio.last.currentTime,7.25);
+  manager.stop(asset.id);
+  assert.equal(manager.assets.get(asset.id).resumeOffset,0);
+  manager.dispose();
+});
