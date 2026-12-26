@@ -370,8 +370,8 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
         <span class="project-name">名称未設定のプロジェクト</span>
         <span class="project-status" title="All changes saved"></span>
         <span class="topbar-divider"></span>
-        <button class="icon-button desktop-only" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
-        <button class="icon-button desktop-only" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5H10a6 6 0 0 0 0 12h2"/></svg></button>
+        <button class="icon-button desktop-only" type="button" aria-label="元に戻す" title="元に戻す（Ctrl+Z）"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button>
+        <button class="icon-button desktop-only" type="button" aria-label="やり直す" title="やり直す（Ctrl+Shift+Z）"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5m5 5H10a6 6 0 0 0 0 12h2"/></svg></button>
       </div>
 
       <nav class="mode-switch" aria-label="作業モード">
@@ -388,8 +388,8 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
         <button class="icon-button desktop-only" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
         <div class="transport-controls">
           <button class="run-button" id="playButton" aria-label="再生" title="再生"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">再生</span></button>
-          <button class="transport-button desktop-only" id="pauseButton" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
-          <button class="transport-button desktop-only" id="stopButton" aria-label="Stop" title="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+          <button class="transport-button desktop-only" type="button" id="pauseButton" aria-label="一時停止" title="一時停止"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+          <button class="transport-button desktop-only" type="button" id="stopButton" aria-label="停止" title="停止"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
         </div>
         <button class="icon-button mobile-only" id="mobileMore" aria-label="More actions" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       </div>
@@ -489,7 +489,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <button class="tool-select environment-button" id="environmentButton">昼光 <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
             <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Radiance HDR環境マップを読み込む">HDR…</button>
             <input id="hdrFileInput" type="file" accept=".hdr,.rgbe,image/vnd.radiance" hidden>
-            <button class="tool-button compact" title="Focus selection"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
+            <button class="tool-button compact" type="button" aria-label="選択物にフォーカス" title="選択物にフォーカス"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
           </div>
           <div class="viewport" id="viewport" aria-label="3D scene viewport">
             <canvas id="engineCanvas" class="engine-canvas" aria-label="Interactive 3D scene"></canvas>
@@ -779,6 +779,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 })();
 
   </script>
+  <script type="module" src="./engine/editor-workspace.js"></script>
   <script type="module" src="./engine/entry.js"></script>
 </body>
 </html>
