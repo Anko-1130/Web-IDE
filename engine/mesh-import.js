@@ -55,61 +55,129 @@ function parseIndex(raw, length, line, label) {
   return index;
 }
 
-export function parseOBJ(text, filename = "Imported OBJ") {
-  ensure(typeof text==="string","OBJ source must be text.");
-  ensure(text.length<=MAX_FILE_BYTES,"OBJ text exceeds the 128 MB import limit.");
-  const positions=[],uvs=[],normals=[];
-  const groups=[];
-  let current={name:filename.replace(/\.[^.]+$/,""),triangles:[]};
-  groups.push(current);
-  const lines=text.split(/\r?\n/);
-  let faceCount=0;
-  for(let lineIndex=0;lineIndex<lines.length;lineIndex++) {
-    const raw=lines[lineIndex].trim();
-    if(!raw||raw.startsWith("#")) continue;
-    const parts=raw.split(/\s+/);
-    const command=parts.shift();
-    if(command==="v") {
-      if(parts.length<3) throw new Error("OBJ line "+(lineIndex+1)+": vertex requires x, y and z.");
-      const point=parts.slice(0,3).map(Number);
-      if(!point.every(Number.isFinite)) throw new Error("OBJ line "+(lineIndex+1)+": vertex coordinates must be finite.");
-      positions.push(point);
-    } else if(command==="vt") {
-      const point=parts.slice(0,2).map(Number);
-      if(point.length<2||!point.every(Number.isFinite)) throw new Error("OBJ line "+(lineIndex+1)+": invalid texture coordinate.");
-      uvs.push(point);
-    } else if(command==="vn") {
-      const point=parts.slice(0,3).map(Number);
-      if(point.length<3||!point.every(Number.isFinite)) throw new Error("OBJ line "+(lineIndex+1)+": invalid normal.");
-      const length=Math.hypot(...point)||1;
-      normals.push(point.map(value=>value/length));
-    } else if(command==="o"||command==="g") {
-      const name=parts.join(" ").trim();
-      if(name) {
-        if(current.triangles.length===0) current.name=name;
-        else {current={name,triangles:[]};groups.push(current);}
+export function parseMTL(text, textureFiles = new Map()) {
+  ensure(typeof text === "string" && text.length <= MAX_FILE_BYTES, "MTL source is invalid or too large.");
+  const materials = new Map();
+  let current = null;
+  const textureDirectives = {
+    map_Kd: "baseColorMap", map_Bump: "normalMap", bump: "normalMap", norm: "normalMap",
+    map_Ks: "metallicRoughnessMap", map_Pr: "metallicRoughnessMap", map_Pm: "metallicRoughnessMap",
+    map_Ke: "emissiveMap", map_AO: "occlusionMap", map_ao: "occlusionMap"
+  };
+  for (const [index, rawLine] of text.split(/\r?\n/).entries()) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const split = line.search(/\s/);
+    const command = split < 0 ? line : line.slice(0, split);
+    const value = split < 0 ? "" : line.slice(split).trim();
+    if (command === "newmtl") {
+      ensure(value.length > 0, "MTL line " + (index + 1) + ": newmtl requires a name.");
+      current = { name: value, color: [0.8, 0.8, 0.8], opacity: 1, metalness: 0, roughness: 0.72 };
+      materials.set(value, current);
+      continue;
+    }
+    if (!current) continue;
+    const numbers = value.split(/\s+/).map(Number);
+    if (command === "Kd" && numbers.length >= 3 && numbers.slice(0, 3).every(Number.isFinite)) {
+      current.color = numbers.slice(0, 3).map(v => Math.max(0, v));
+    } else if (command === "Ke" && numbers.length >= 3 && numbers.slice(0, 3).every(Number.isFinite)) {
+      current.emissiveColor = numbers.slice(0, 3).map(v => Math.max(0, v));
+      current.emissiveIntensity = Math.max(...current.emissiveColor, 0);
+    } else if (command === "Ns" && Number.isFinite(numbers[0])) {
+      current.roughness = Math.max(0.045, Math.min(1, Math.sqrt(2 / (Math.max(0, numbers[0]) + 2))));
+    } else if (command === "Pr" && Number.isFinite(numbers[0])) {
+      current.roughness = Math.max(0.045, Math.min(1, numbers[0]));
+    } else if (command === "Pm" && Number.isFinite(numbers[0])) {
+      current.metalness = Math.max(0, Math.min(1, numbers[0]));
+    } else if (command === "d" && Number.isFinite(numbers[0])) {
+      current.opacity = Math.max(0, Math.min(1, numbers[0]));
+    } else if (command === "Tr" && Number.isFinite(numbers[0])) {
+      current.opacity = 1 - Math.max(0, Math.min(1, numbers[0]));
+    } else if (textureDirectives[command]) {
+      // MTL option parsing: consume known numeric/vector options before the filename.
+      const tokens = value.match(/"[^"]+"|'[^']+'|\S+/g) || [];
+      let cursor = 0;
+      while (cursor < tokens.length && tokens[cursor].startsWith("-")) {
+        const option = tokens[cursor++];
+        const arity = option === "-o" || option === "-s" || option === "-t" ? 3 :
+          option === "-mm" ? 2 : option === "-bm" || option === "-clamp" || option === "-type" ? 1 : 0;
+        cursor = Math.min(tokens.length, cursor + arity);
       }
-    } else if(command==="f") {
-      if(parts.length<3) throw new Error("OBJ line "+(lineIndex+1)+": face requires at least three vertices.");
-      if(++faceCount>MAX_VERTICES) throw new RangeError("OBJ exceeds the face import limit.");
-      const face=parts.map(token=>{
-        const fields=token.split("/");
-        const p=parseIndex(fields[0],positions.length,lineIndex+1,"position");
-        const uv=fields[1]?uvs[parseIndex(fields[1],uvs.length,lineIndex+1,"UV")]:null;
-        const n=fields[2]?normals[parseIndex(fields[2],normals.length,lineIndex+1,"normal")]:null;
-        return {p:positions[p],uv,n};
-      });
-      for(let index=1;index<face.length-1;index++) {
-        current.triangles.push([face[0],face[index],face[index+1]]);
-      }
+      const filename = tokens.slice(cursor).join(" ").replace(/^["']|["']$/g, "");
+      ensure(filename.length > 0, "MTL line " + (index + 1) + ": texture map has no filename.");
+      const key = "mtl-" + current.name + "-" + textureDirectives[command];
+      const existing = textureFiles.get(filename) || textureFiles.get(filename.split(/[\\/]/).pop());
+      current[textureDirectives[command]] = key;
+      if (existing) textureFiles.set(key, existing);
+      else textureFiles.set(key, { missing: true, name: filename });
     }
   }
-  ensure(positions.length>0,"OBJ file contains no vertex positions.");
-  return groups.filter(group=>group.triangles.length).map(group=>({
-    name:group.name||filename,
-    geometry:geometryFromTriangles(group.triangles,group.name),
-    position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
-    color:[0.72,0.74,0.78],metalness:0,roughness:0.72
+  return materials;
+}
+
+export function parseOBJ(text, filename = "Imported OBJ", materials = new Map()) {
+  ensure(typeof text === "string", "OBJ source must be text.");
+  ensure(text.length <= MAX_FILE_BYTES, "OBJ text exceeds the 128 MB import limit.");
+  const positions = [], uvs = [], normals = [];
+  const groups = new Map();
+  let objectName = filename.replace(/\.[^.]+$/, "");
+  let materialName = "";
+  const getGroup = () => {
+    const key = objectName + "\u0000" + materialName;
+    let group = groups.get(key);
+    if (!group) {
+      group = { name: objectName, materialName, triangles: [] };
+      groups.set(key, group);
+    }
+    return group;
+  };
+  let faceCount = 0;
+  const lines = text.split(/\r?\n/);
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const raw = lines[lineIndex].trim();
+    if (!raw || raw.startsWith("#")) continue;
+    const parts = raw.split(/\s+/);
+    const command = parts.shift();
+    if (command === "v") {
+      if (parts.length < 3) throw new Error("OBJ line " + (lineIndex + 1) + ": vertex requires x, y and z.");
+      const point = parts.slice(0, 3).map(Number);
+      if (!point.every(Number.isFinite)) throw new Error("OBJ line " + (lineIndex + 1) + ": vertex coordinates must be finite.");
+      positions.push(point);
+    } else if (command === "vt") {
+      const point = parts.slice(0, 2).map(Number);
+      if (point.length < 2 || !point.every(Number.isFinite)) throw new Error("OBJ line " + (lineIndex + 1) + ": invalid texture coordinate.");
+      uvs.push(point);
+    } else if (command === "vn") {
+      const point = parts.slice(0, 3).map(Number);
+      if (point.length < 3 || !point.every(Number.isFinite)) throw new Error("OBJ line " + (lineIndex + 1) + ": invalid normal.");
+      const length = Math.hypot(...point) || 1;
+      normals.push(point.map(value => value / length));
+    } else if (command === "o" || command === "g") {
+      const name = parts.join(" ").trim();
+      if (name) objectName = name;
+    } else if (command === "usemtl") {
+      materialName = parts.join(" ").trim();
+    } else if (command === "f") {
+      if (parts.length < 3) throw new Error("OBJ line " + (lineIndex + 1) + ": face requires at least three vertices.");
+      if (++faceCount > MAX_VERTICES) throw new RangeError("OBJ exceeds the face import limit.");
+      const face = parts.map(token => {
+        const fields = token.split("/");
+        const p = parseIndex(fields[0], positions.length, lineIndex + 1, "position");
+        const uv = fields[1] ? uvs[parseIndex(fields[1], uvs.length, lineIndex + 1, "UV")] : null;
+        const n = fields[2] ? normals[parseIndex(fields[2], normals.length, lineIndex + 1, "normal")] : null;
+        return { p: positions[p], uv, n };
+      });
+      const group = getGroup();
+      for (let index = 1; index < face.length - 1; index++) group.triangles.push([face[0], face[index], face[index + 1]]);
+    }
+  }
+  ensure(positions.length > 0, "OBJ file contains no vertex positions.");
+  return [...groups.values()].filter(group => group.triangles.length).map(group => ({
+    name: group.materialName ? group.name + " / " + group.materialName : group.name,
+    geometry: geometryFromTriangles(group.triangles, group.name),
+    position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    color: [0.72, 0.74, 0.78], metalness: 0, roughness: 0.72,
+    ...(materials.get(group.materialName) || {})
   }));
 }
 
@@ -161,38 +229,83 @@ const COMPONENTS={
 };
 const TYPE_SIZE={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT2:4,MAT3:9,MAT4:16};
 
-function readAccessor(document,buffers,index) {
-  const accessor=document.accessors?.[index];
-  ensure(accessor,"glTF accessor "+index+" is missing.");
-  ensure(!accessor.sparse,"Sparse glTF accessors are not supported by this importer.");
-  const component=COMPONENTS[accessor.componentType];
-  const components=TYPE_SIZE[accessor.type];
-  ensure(component&&components,"glTF accessor has an unsupported component type.");
-  ensure(Number.isInteger(accessor.count)&&accessor.count>=0&&accessor.count<=MAX_VERTICES,
+function readAccessor(document, buffers, index) {
+  const accessor = document.accessors?.[index];
+  ensure(accessor, "glTF accessor " + index + " is missing.");
+  const component = COMPONENTS[accessor.componentType];
+  const components = TYPE_SIZE[accessor.type];
+  ensure(component && components, "glTF accessor has an unsupported component type.");
+  ensure(Number.isInteger(accessor.count) && accessor.count >= 0 && accessor.count <= MAX_VERTICES,
     "glTF accessor count is invalid or exceeds the import limit.");
-  const viewInfo=document.bufferViews?.[accessor.bufferView];
-  ensure(viewInfo,"glTF accessor buffer view is missing.");
-  const buffer=buffers[viewInfo.buffer];
-  ensure(buffer,"glTF buffer data is missing.");
-  const stride=viewInfo.byteStride||component.bytes*components;
-  ensure(stride>=component.bytes*components&&stride%component.bytes===0,"glTF buffer stride is invalid.");
-  const start=(viewInfo.byteOffset||0)+(accessor.byteOffset||0);
-  const end=start+Math.max(0,accessor.count-1)*stride+component.bytes*components;
-  ensure(start>=0&&end<=buffer.byteLength,"glTF accessor reads outside its buffer.");
-  const dataView=new DataView(buffer);
-  const result=new Array(accessor.count);
-  for(let row=0;row<accessor.count;row++) {
-    const values=new Array(components);
-    for(let col=0;col<components;col++) {
-      let value=component.get(dataView,start+row*stride+col*component.bytes);
-      if(accessor.normalized&&component.normalized) {
-        const max=component.bytes===1?127:component.bytes===2?32767:4294967295;
-        if(component.signed) value=Math.max(-1,value/max);
-        else value=value/max;
+  const componentBytes = component.bytes;
+  const elementBytes = componentBytes * components;
+  const result = Array.from({ length: accessor.count }, () => new Array(components).fill(0));
+  const decodeElement = (dataView, start, componentInfo, normalized) => {
+    const values = new Array(components);
+    for (let column = 0; column < components; column++) {
+      let value = componentInfo.get(dataView, start + column * componentInfo.bytes);
+      if (normalized && componentInfo.normalized) {
+        const max = componentInfo.bytes === 1
+          ? (componentInfo.signed ? 127 : 255)
+          : componentInfo.bytes === 2
+            ? (componentInfo.signed ? 32767 : 65535)
+            : (componentInfo.signed ? 2147483647 : 4294967295);
+        value = componentInfo.signed ? Math.max(-1, value / max) : value / max;
       }
-      values[col]=value;
+      values[column] = value;
     }
-    result[row]=values;
+    return values;
+  };
+  if (Number.isInteger(accessor.bufferView)) {
+    const viewInfo = document.bufferViews?.[accessor.bufferView];
+    ensure(viewInfo, "glTF accessor buffer view is missing.");
+    const buffer = buffers[viewInfo.buffer];
+    ensure(buffer, "glTF buffer data is missing.");
+    const stride = viewInfo.byteStride || elementBytes;
+    ensure(stride >= elementBytes && stride % componentBytes === 0, "glTF buffer stride is invalid.");
+    const start = (viewInfo.byteOffset || 0) + (accessor.byteOffset || 0);
+    ensure(start % componentBytes === 0, "glTF accessor byteOffset is not component-aligned.");
+    const end = accessor.count ? start + (accessor.count - 1) * stride + elementBytes : start;
+    ensure(start >= 0 && end <= buffer.byteLength, "glTF accessor reads outside its buffer.");
+    const dataView = new DataView(buffer);
+    for (let row = 0; row < accessor.count; row++) {
+      result[row] = decodeElement(dataView, start + row * stride, component, accessor.normalized === true);
+    }
+  } else {
+    ensure(accessor.byteOffset === undefined || accessor.byteOffset === 0,
+      "glTF accessor without a bufferView cannot specify a non-zero byteOffset.");
+  }
+  if (accessor.sparse) {
+    const sparse = accessor.sparse;
+    ensure(Number.isInteger(sparse.count) && sparse.count >= 0 && sparse.count <= accessor.count,
+      "glTF sparse accessor count is invalid.");
+    const sparseIndexType = COMPONENTS[sparse.indices?.componentType];
+    ensure(sparseIndexType && [5121, 5123, 5125].includes(sparse.indices.componentType),
+      "glTF sparse indices must use unsigned byte, short, or int components.");
+    const indexView = document.bufferViews?.[sparse.indices.bufferView];
+    const valueView = document.bufferViews?.[sparse.values.bufferView];
+    ensure(indexView && valueView, "glTF sparse accessor buffer view is missing.");
+    ensure(indexView.byteStride === undefined && valueView.byteStride === undefined,
+      "glTF sparse buffer views cannot define byteStride.");
+    const indexBuffer = buffers[indexView.buffer], valueBuffer = buffers[valueView.buffer];
+    ensure(indexBuffer && valueBuffer, "glTF sparse accessor buffer is missing.");
+    const indexStart = (indexView.byteOffset || 0) + (sparse.indices.byteOffset || 0);
+    const valueStart = (valueView.byteOffset || 0) + (sparse.values.byteOffset || 0);
+    ensure(indexStart % sparseIndexType.bytes === 0 && valueStart % componentBytes === 0,
+      "glTF sparse accessor offsets are not component-aligned.");
+    ensure(indexStart + sparse.count * sparseIndexType.bytes <= indexBuffer.byteLength,
+      "glTF sparse index data exceeds its buffer.");
+    ensure(valueStart + sparse.count * elementBytes <= valueBuffer.byteLength,
+      "glTF sparse value data exceeds its buffer.");
+    const indexData = new DataView(indexBuffer), valueData = new DataView(valueBuffer);
+    let previous = -1;
+    for (let sparseIndex = 0; sparseIndex < sparse.count; sparseIndex++) {
+      const target = sparseIndexType.get(indexData, indexStart + sparseIndex * sparseIndexType.bytes);
+      ensure(Number.isInteger(target) && target >= 0 && target < accessor.count && target > previous,
+        "glTF sparse indices must be strictly increasing and within accessor bounds.");
+      previous = target;
+      result[target] = decodeElement(valueData, valueStart + sparseIndex * elementBytes, component, accessor.normalized === true);
+    }
   }
   return result;
 }
@@ -408,9 +521,78 @@ export async function parseGLTF(input, files = []) {
 export async function parseMeshFile(file, associatedFiles = [file]) {
   if(!file||typeof file.name!=="string") throw new TypeError("A mesh file is required.");
   if((file.size||0)>MAX_FILE_BYTES) throw new RangeError("A mesh file cannot exceed 128 MB.");
-  const extension=file.name.toLowerCase().split(".").pop();
-  if(extension==="obj") return {objects:parseOBJ(await file.text(),file.name),textures:new Map()};
-  if(extension==="glb") return await parseGLTF(await file.arrayBuffer(),associatedFiles);
-  if(extension==="gltf") return await parseGLTF(file,associatedFiles);
-  throw new Error("Unsupported mesh format. Supported formats are OBJ, glTF 2.0 and GLB 2.0.");
+  const extension = file.name.toLowerCase().split(".").pop();
+  if (extension === "fbx") {
+    const { parseFBX } = await import("./fbx-import.js");
+    return parseFBX(file);
+  }
+  if (extension === "obj") {
+    const fileMap = new Map();
+    for (const candidate of associatedFiles || []) {
+      fileMap.set(candidate.name, candidate);
+      fileMap.set(candidate.name.split(/[\\/]/).pop(), candidate);
+    }
+    const textureFiles = new Map();
+    const materials = new Map();
+    const objText = await file.text();
+    const libraries = objText.split(/\r?\n/).map(line => /^\s*mtllib\s+(.+?)\s*$/.exec(line)?.[1]).filter(Boolean);
+    for (const libraryEntry of libraries) {
+      const names = libraryEntry.match(/"[^"]+"|'[^']+'|\S+/g) || [];
+      for (const rawName of names) {
+        const name = rawName.replace(/^["']|["']$/g, "");
+        const library = fileMap.get(name) || fileMap.get(name.split(/[\\/]/).pop());
+        if (!library) throw new Error("OBJ material library '" + name + "' is missing. Select the .mtl file together with the .obj file.");
+        const parsed = parseMTL(await library.text(), new Map());
+        for (const [materialName, material] of parsed) materials.set(materialName, material);
+        for (const material of parsed.values()) {
+          for (const key of ["baseColorMap", "normalMap", "metallicRoughnessMap", "emissiveMap", "occlusionMap"]) {
+            const ref = material[key];
+            if (!ref) continue;
+            const filename = material._textureFiles?.[key];
+            if (filename) textureFiles.set(ref, fileMap.get(filename) || fileMap.get(filename.split(/[\\/]/).pop()));
+          }
+        }
+      }
+    }
+    // Resolve texture paths in a second pass so MTL files with quoted paths and map options work.
+    for (const [libraryEntry] of libraries.map(value => [value])) {
+      const names = libraryEntry.match(/"[^"]+"|'[^']+'|\S+/g) || [];
+      for (const rawName of names) {
+        const name = rawName.replace(/^["']|["']$/g, "");
+        const library = fileMap.get(name) || fileMap.get(name.split(/[\\/]/).pop());
+        if (!library) continue;
+        const mtlText = await library.text();
+        let activeName = "";
+        for (const line of mtlText.split(/\r?\n/)) {
+          const newMaterial = /^\s*newmtl\s+(.+?)\s*$/.exec(line);
+          if (newMaterial) { activeName = newMaterial[1]; continue; }
+          const mapDirective = /^\s*(map_Kd|map_Bump|bump|norm|map_Ks|map_Pr|map_Pm|map_Ke|map_AO|map_ao)\s+(.+?)\s*$/.exec(line);
+          if (!mapDirective || !activeName) continue;
+          const tokens = mapDirective[2].match(/"[^"]+"|'[^']+'|\S+/g) || [];
+          let cursor = 0;
+          while (cursor < tokens.length && tokens[cursor].startsWith("-")) {
+            const option = tokens[cursor++];
+            const arity = ["-o", "-s", "-t"].includes(option) ? 3 : option === "-mm" ? 2 :
+              ["-bm", "-clamp", "-type"].includes(option) ? 1 : 0;
+            cursor = Math.min(tokens.length, cursor + arity);
+          }
+          const textureName = tokens.slice(cursor).join(" ").replace(/^["']|["']$/g, "");
+          const role = ({ map_Kd: "baseColorMap", map_Bump: "normalMap", bump: "normalMap", norm: "normalMap",
+            map_Ks: "metallicRoughnessMap", map_Pr: "metallicRoughnessMap", map_Pm: "metallicRoughnessMap",
+            map_Ke: "emissiveMap", map_AO: "occlusionMap", map_ao: "occlusionMap" })[mapDirective[1]];
+          const key = "mtl-" + activeName + "-" + role;
+          const textureFile = fileMap.get(textureName) || fileMap.get(textureName.split(/[\\/]/).pop());
+          if (!textureFile) throw new Error("MTL texture '" + textureName + "' is missing. Select it with the OBJ and MTL files.");
+          textureFiles.set(key, textureFile);
+          const material = materials.get(activeName);
+          if (material) material[role] = key;
+        }
+      }
+    }
+    const objects = parseOBJ(objText, file.name, materials);
+    return { objects, textures: textureFiles, animations: [] };
+  }
+  if (extension === "glb") return await parseGLTF(await file.arrayBuffer(), associatedFiles);
+  if (extension === "gltf") return await parseGLTF(file, associatedFiles);
+  throw new Error("Unsupported mesh format. Supported formats are OBJ, FBX, glTF 2.0 and GLB 2.0.");
 }
