@@ -422,6 +422,8 @@ export class EngineRenderer {
       else child.parent=null;
     }
     this.scene.objects.splice(index,1);
+    const emitter=this.audioEmitters.get(object);
+    if(emitter)this.audioAssets?.stop(emitter.id);
     this.audioEmitters.delete(object);
     this.lastRenderBatches=null;
     return true;
