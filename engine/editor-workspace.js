@@ -1103,6 +1103,22 @@ export function initializeEditorWorkspace(root = document) {
     }, true);
   });
 
+  const folderRows = [
+    ...root.querySelectorAll('.left-tab-content[data-left-content="project"] .tree-row:not(.file-row)'),
+    ...root.querySelectorAll('[data-drawer-content="files"] .tree-row')
+  ].filter(row => row.nextElementSibling?.classList.contains("tree-children"));
+  folderRows.forEach(row => {
+    const children = row.nextElementSibling;
+    row.dataset.webideHandled = "true";
+    row.setAttribute("aria-expanded", String(!children.hidden));
+    row.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      children.hidden = !children.hidden;
+      row.setAttribute("aria-expanded", String(!children.hidden));
+    }, true);
+  });
+
   root.querySelectorAll(".scene-tree .tree-row, [data-drawer-content='hierarchy'] .tree-row").forEach(row => {
     row.dataset.webideHandled = "true";
   });
@@ -1177,6 +1193,11 @@ export function initializeEditorWorkspace(root = document) {
   });
 
   root.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      closeModal();
+      return;
+    }
+    if (event.target instanceof root.defaultView.Element && event.target.closest("#workspaceModal")) return;
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "s") {
       event.preventDefault();
@@ -1217,11 +1238,15 @@ export function initializeEditorWorkspace(root = document) {
     if (root.activeElement === codeInput || modifier || event.altKey) return;
     const tools = { q: "select", w: "move", e: "rotate", r: "scale" };
     const tool = tools[event.key.toLowerCase()];
-    if (tool) { event.preventDefault(); setTool(tool); }
+    if (tool) { event.preventDefault(); setTool(tool); return; }
+    if (event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      focusSelection();
+      return;
+    }
     if (event.key === "Delete" || event.key === "Backspace") {
       if (selectedObject) { event.preventDefault(); deleteSelection(); }
     }
-    if (event.key === "Escape") closeModal();
   });
 
   function applyPreferences() {
