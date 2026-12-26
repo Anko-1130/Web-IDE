@@ -84,6 +84,8 @@ test("local matrix rotation matches the renderer legacy Y then Z Euler conventio
   const { composeLocalMatrix } = await import("../engine/scene-transform.js");
   const { mat4Model } = await import("../engine/math.js");
   const value=object("Rotated",[2,3,4],[1.5,0.8,2]);
+  value.rotation[1]=0.63;
+  value.rotation[2]=-0.42;
   value.rotationY=0.63;
   value.rotationZ=-0.42;
   const expected=mat4Model(new Float32Array(16),value.position,value.rotationY,value.scale,value.rotationZ);
