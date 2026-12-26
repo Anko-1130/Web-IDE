@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { serializeScene, deserializeScene } from "../engine/scene-storage.js";
+
+const object=(name,id,position=[0,0,0])=>({
+  name,webIDEId:id,position:[...position],rotation:[0,0,0],scale:[1,1,1],
+  color:[0.5,0.6,0.7],emissiveColor:[0.1,0.2,0.3],emissiveIntensity:2,
+  metalness:0.3,roughness:0.4,normalMap:"normal-1",metallicRoughnessMap:"mr-1",
+  emissiveMap:"emissive-1",occlusionMap:"ao-1",normalScale:0.8,occlusionStrength:0.65,
+  scriptName:"Controller.ts",scriptSource:"class Controller extends Component {}"
+});
+
+test("scene serialization preserves deep hierarchy, transforms, material maps, scripts and geometry",()=>{
+  const root=object("Root","root",[5,0,0]);
+  const middle=object("Middle","middle",[0,2,0]);
+  const leaf=object("Leaf","leaf",[0,0,3]);
+  middle.parent=root;
+  leaf.parent=middle;
+  leaf.geometry={
+    name:"triangle",
+    vertices:new Float32Array([
+      0,0,0, 0,0,1, 0,0,
+      1,0,0, 0,0,1, 1,0,
+      0,1,0, 0,0,1, 0,1
+    ]),
+    count:3,topology:"triangle-list",boundsRadius:1
+  };
+  const scene={objects:[root,middle,leaf],lightDirection:[-0.4,-0.8,-0.2],
+    environmentTop:[0.2,0.3,0.4],environmentBottom:[0.05,0.06,0.07],
+    fogColor:[0.1,0.12,0.15],fogDensity:0.007,environmentIntensity:0.85};
+  const snapshot=serializeScene(scene);
+  const restored=deserializeScene(snapshot);
+  assert.equal(restored.length,3);
+  assert.equal(restored[1].parent,restored[0]);
+  assert.equal(restored[2].parent,restored[1]);
+  assert.deepEqual(restored[2].normalMap,"normal-1");
+  assert.deepEqual(restored[2].metallicRoughnessMap,"mr-1");
+  assert.deepEqual(restored[2].emissiveMap,"emissive-1");
+  assert.deepEqual(restored[2].occlusionMap,"ao-1");
+  assert.equal(restored[2].normalScale,0.8);
+  assert.equal(restored[2].occlusionStrength,0.65);
+  assert.equal(restored[2].scriptName,"Controller.ts");
+  assert.equal(restored[2].scriptSource,"class Controller extends Component {}");
+  assert.equal(restored[2].geometry.count,3);
+  assert.ok(restored[2].geometry.vertices instanceof Float32Array);
+  assert.deepEqual(restored[2].geometry.vertices,leaf.geometry.vertices);
+  assert.deepEqual(restored.sceneSettings.lightDirection,[-0.4,-0.8,-0.2]);
+  assert.equal(restored.sceneSettings.environmentIntensity,0.85);
+});
+
+test("scene serializer rejects cycles, duplicate IDs and parents outside the saved scene",()=>{
+  const a=object("A","same"),b=object("B","same");
+  assert.throws(()=>serializeScene({objects:[a,b]}),/unique/);
+  const parent=object("Parent","parent"),child=object("Child","child");
+  child.parent=parent;
+  assert.throws(()=>serializeScene({objects:[child]}),/same scene/);
+  a.webIDEId="a";b.webIDEId="b";a.parent=b;b.parent=a;
+  assert.throws(()=>serializeScene({objects:[a,b]}),/cycle/);
+});
+
+test("scene deserializer rejects missing parents, malformed geometry and duplicate IDs",()=>{
+  const base={version:1,objects:[
+    {id:"child",parentId:"missing",position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}
+  ]};
+  assert.throws(()=>deserializeScene(base),/missing parent/);
+  assert.throws(()=>deserializeScene({version:1,objects:[
+    {id:"a",position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},
+    {id:"a",position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}
+  ]}),/duplicate/);
+  assert.throws(()=>deserializeScene({version:1,objects:[
+    {id:"bad",position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
+      geometry:{vertices:new Float32Array([1,2,3]),count:1}}
+  ]}),/corrupt/);
+});
