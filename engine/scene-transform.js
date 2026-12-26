@@ -255,3 +255,37 @@ export function setLocalRotation(object, axis, radians) {
   object.localMatrix=null;
   return object.rotation;
 }
+
+/** Applies a world-axis rotation around the object's current world origin. */
+export function rotateObjectInWorld(object, axis, radians, objects) {
+  if (!object || !objects.includes(object) || !axis || axis.length < 3 ||
+      ![axis[0],axis[1],axis[2],radians].every(Number.isFinite)) {
+    throw new TypeError("World rotation requires an in-scene object, a finite axis and a finite angle.");
+  }
+  const length=Math.hypot(axis[0],axis[1],axis[2]);
+  if(length<EPSILON) throw new RangeError("World rotation axis cannot be zero.");
+  updateWorldTransforms(objects);
+  const x=axis[0]/length,y=axis[1]/length,z=axis[2]/length;
+  const c=Math.cos(radians),s=Math.sin(radians),t=1-c;
+  const rotation=new Float32Array([
+    t*x*x+c, t*x*y+s*z, t*x*z-s*y, 0,
+    t*x*y-s*z, t*y*y+c, t*y*z+s*x, 0,
+    t*x*z+s*y, t*y*z-s*x, t*z*z+c, 0,
+    0,0,0,1
+  ]);
+  const position=object._worldPosition;
+  const toOrigin=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,-position[0],-position[1],-position[2],1]);
+  const fromOrigin=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,position[0],position[1],position[2],1]);
+  const around=mat4Multiply(new Float32Array(16),fromOrigin,mat4Multiply(new Float32Array(16),rotation,toOrigin));
+  const nextWorld=mat4Multiply(new Float32Array(16),around,object._worldMatrix);
+  let nextLocal=nextWorld;
+  if(object.parent) {
+    const inverse=new Float32Array(16);
+    if(!mat4Invert(inverse,object.parent._worldMatrix)) throw new RangeError("Parent world transform is singular.");
+    nextLocal=mat4Multiply(new Float32Array(16),inverse,nextWorld);
+  }
+  object.localMatrix=new Float32Array(nextLocal);
+  decomposeLocalMatrix(object.localMatrix,object);
+  updateWorldTransforms(objects);
+  return object;
+}
