@@ -1,13 +1,30 @@
 import { createCube } from "./geometry.js";
 
 export class TextHistory {
-  constructor(value = "", limit = 180) {
+  constructor(value = "", limit = 80, maxStoredChars = 1_500_000) {
     this.limit = Math.max(10, limit);
+    this.maxStoredChars = Math.max(1, maxStoredChars);
     this.undoStack = [];
     this.redoStack = [];
+    this.undoStoredChars = 0;
+    this.redoStoredChars = 0;
     this.current = { value: String(value), start: 0, end: 0 };
     this.lastInputType = "";
     this.lastChangeAt = 0;
+  }
+
+  pushSnapshot(stack, snapshot, direction) {
+    const copy = { ...snapshot };
+    stack.push(copy);
+    if (direction === "undo") this.undoStoredChars += copy.value.length;
+    else this.redoStoredChars += copy.value.length;
+    const overLimit = () => stack.length > this.limit ||
+      (direction === "undo" ? this.undoStoredChars : this.redoStoredChars) > this.maxStoredChars;
+    while (stack.length > 1 && overLimit()) {
+      const removed = stack.shift();
+      if (direction === "undo") this.undoStoredChars -= removed.value.length;
+      else this.redoStoredChars -= removed.value.length;
+    }
   }
 
   record(value, start, end, inputType = "insertText", now = Date.now()) {
@@ -25,11 +42,9 @@ export class TextHistory {
       this.lastInputType === "deleteContentForward";
     const group = groupable && previousGroupable &&
       inputType === this.lastInputType && now - this.lastChangeAt <= 700;
-    if (!group) {
-      this.undoStack.push({ ...this.current });
-      if (this.undoStack.length > this.limit) this.undoStack.shift();
-    }
+    if (!group) this.pushSnapshot(this.undoStack, this.current, "undo");
     this.redoStack.length = 0;
+    this.redoStoredChars = 0;
     this.current = next;
     this.lastInputType = inputType;
     this.lastChangeAt = now;
@@ -38,8 +53,9 @@ export class TextHistory {
 
   undo() {
     if (!this.undoStack.length) return null;
-    this.redoStack.push({ ...this.current });
+    this.pushSnapshot(this.redoStack, this.current, "redo");
     this.current = this.undoStack.pop();
+    this.undoStoredChars -= this.current.value.length;
     this.lastInputType = "";
     this.lastChangeAt = 0;
     return { ...this.current };
@@ -47,8 +63,9 @@ export class TextHistory {
 
   redo() {
     if (!this.redoStack.length) return null;
-    this.undoStack.push({ ...this.current });
+    this.pushSnapshot(this.undoStack, this.current, "undo");
     this.current = this.redoStack.pop();
+    this.redoStoredChars -= this.current.value.length;
     this.lastInputType = "";
     this.lastChangeAt = 0;
     return { ...this.current };
@@ -57,6 +74,8 @@ export class TextHistory {
   reset(value, start = 0, end = start) {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
+    this.undoStoredChars = 0;
+    this.redoStoredChars = 0;
     this.current = { value: String(value), start, end };
     this.lastInputType = "";
     this.lastChangeAt = 0;
@@ -66,6 +85,7 @@ export class TextHistory {
 const STORAGE_KEY = "webide.workspace.v1";
 const MAX_DOCUMENTS = 24;
 const MAX_DOCUMENT_CHARS = 750000;
+const MAX_LOCAL_STORAGE_CHARS = 1800000;
 
 function safeName(value) {
   const cleaned = String(value || "無題.ts")
@@ -219,7 +239,7 @@ export function initializeEditorWorkspace(root = document) {
       preferences: { autoSave, fontSize, indentWidth },
       documents: documents.map(({ id, name, content }) => ({ id, name, content }))
     });
-    if (payload.length > 3800000) {
+    if (payload.length > MAX_LOCAL_STORAGE_CHARS) {
       toast("保存容量の上限に近いため、タブを整理してください。");
       return false;
     }
