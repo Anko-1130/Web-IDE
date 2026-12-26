@@ -158,9 +158,17 @@ export function deserializeScene(snapshot) {
       if (entry[key] === undefined) continue;
       const value = entry[key];
       if (["position", "rotation", "scale", "color", "emissiveColor", "waterAbsorptionColor"].includes(key)) object[key] = copyVector(value);
+      else if (key === "rotationQuaternion") object.rotationQuaternion = copyVector(value, 4);
       else if (key === "localMatrix") object.localMatrix = new Float32Array(copyVector(value, 16));
       else if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) object[key] = value;
       else throw new TypeError("Scene property '" + key + "' has an unsupported value.");
+    }
+    if(entry.gltfTRS){
+      object.gltfTRS={
+        position:copyVector(entry.gltfTRS.position),
+        rotation:copyVector(entry.gltfTRS.rotation,4),
+        scale:copyVector(entry.gltfTRS.scale)
+      };
     }
     object.webIDEId = entry.id;
     if (entry.geometry) {
