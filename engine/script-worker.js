@@ -244,7 +244,6 @@ function dispatchMessages() {
   }
 }
 
-const {bodyFor,integratePhysics,clearBodyForces,capturePositions,detectCollisions,stepPhysics}=self.__webidePhysicsCore;
 
 function notifyCollision(a, b, collision, phase, trigger) {
   const method = trigger
