@@ -156,7 +156,7 @@ function installStyles(root = document) {
     ".inspector-content input[data-transform-kind],.mobile-inspector-content input[data-transform-kind]{min-width:0;width:100%}",
     ".tool-button:focus-visible,.document-tab:focus-visible{outline:1px solid #aebbc5;outline-offset:1px}",
     ".component-section .component-heading{cursor:pointer}",
-    ".workspace-find[hidden],.workspace-toast[hidden]{display:none!important}",
+    ".workspace-find[hidden],.workspace-toast[hidden],.tree-children[hidden]{display:none!important}",
     ".editor-save-state{color:#8fae9a}",
     ".editor-cursor-status{color:#929aa3}",
     ".material-color-input{width:48px;height:28px;padding:2px;border:1px solid #454a50;border-radius:4px;background:#17191c}",
@@ -345,7 +345,7 @@ export function initializeEditorWorkspace(root = document) {
     updateDocumentTitle();
     syncHighlight();
     codeInput.focus();
-    persist(false);
+    if (autoSave) persist(false);
   }
 
   function createDocument(name) {
@@ -398,7 +398,7 @@ export function initializeEditorWorkspace(root = document) {
       syncHighlight();
     }
     renderTabs();
-    persist(false);
+    if (autoSave) persist(false);
   }
 
   function undo() {
@@ -1043,6 +1043,18 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="More object actions"], [aria-label="オブジェクト操作"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
   registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
   registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
+  registerButton(".toggle:not([data-object-visibility])", (_event, button) => {
+    const label = button.getAttribute("aria-label") || button.title || button.textContent.trim() || "この設定";
+    toast(label + "は現在の描画エンジンに接続されていません。表示だけを切り替える動作は行いません。");
+  });
+  registerButton("[data-insert]", (_event, button) => {
+    const insertion = String(button.dataset.insert || "").replace(/&quot;/g, '"');
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+    codeInput.setRangeText(insertion, start, end, "end");
+    dispatchEditorInput("insertText", insertion);
+    codeInput.focus();
+  });
   registerButton(".new-tab", () => createDocument());
   registerButton('[aria-label="Add file"]', addFileFromButton);
   registerButton('[aria-label="Create object"], [aria-label="Add entity"]', openPrimitiveMenu);
@@ -1254,7 +1266,7 @@ export function initializeEditorWorkspace(root = document) {
       node.style.fontSize = fontSize + "px";
       node.style.tabSize = String(indentWidth);
     });
-    persist(false);
+    if (autoSave) persist(false);
   }
 
   function bindEngine(instance) {
@@ -1268,6 +1280,11 @@ export function initializeEditorWorkspace(root = document) {
 
   root.defaultView.addEventListener("webide:engine-created", event => {
     bindEngine(event.detail?.engine);
+  });
+  root.defaultView.addEventListener("beforeunload", () => {
+    if (!autoSave) return;
+    getActive().content = codeInput.value;
+    persist(false);
   });
   if (root.defaultView.webIDEEngine) bindEngine(root.defaultView.webIDEEngine);
 
