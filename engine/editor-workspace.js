@@ -225,6 +225,12 @@ export function initializeEditorWorkspace(root = document) {
   let runtimeSnapshot = null;
   let gizmoDrag = null;
   let gizmoSvg = null;
+  let gizmoFrameState = new Float64Array(34);
+  let gizmoHasFrameState = false;
+  let lastGizmoObject = null;
+  let lastGizmoTool = "";
+  let lastGizmoSpace = "";
+  let gizmoFrameUnsubscribe = null;
   let nextSceneNodeId = 1;
   const assetRecords = { meshes: [], textures: [], audio: [] };
   const assetById = new Map();
@@ -1363,7 +1369,9 @@ export function initializeEditorWorkspace(root = document) {
     const names = { select: "選択", move: "移動", rotate: "回転", scale: "拡大・縮小" };
     const toolsLabel = find("#activeToolLabel");
     if (toolsLabel) toolsLabel.textContent = names[tool];
-    toast(names[tool] + "ツールを選択しました。数値入力はインスペクターから行えます。");
+    gizmoHasFrameState=false;
+    drawTransformGizmo();
+    toast(names[tool] + "ツールを選択しました。選択中のオブジェクトの軸をドラッグして操作できます。");
   }
 
   const SVG_NS="http://www.w3.org/2000/svg";
@@ -1404,9 +1412,10 @@ export function initializeEditorWorkspace(root = document) {
 
   function drawTransformGizmo() {
     if(!gizmoSvg)return;
-    if(!engine||!selectedObject||!["scene","split"].includes(root.body.dataset.mode)) {
+    if(!engine||!selectedObject||selectedObject.visible===false||!["scene","split"].includes(root.body.dataset.mode)) {
       gizmoSvg.classList.remove("is-active");
-      gizmoSvg.replaceChildren();
+      if(gizmoSvg.childNodes.length)gizmoSvg.replaceChildren();
+      gizmoHasFrameState=false;
       return;
     }
     const viewport=find("#viewport");
@@ -1415,7 +1424,6 @@ export function initializeEditorWorkspace(root = document) {
       gizmoSvg.classList.remove("is-active");
       return;
     }
-    updateWorldTransforms(engine.scene.objects);
     const worldPosition=getWorldPosition(selectedObject);
     const center=projectWorldPoint(worldPosition);
     if(!center) {
@@ -1427,6 +1435,17 @@ export function initializeEditorWorkspace(root = document) {
     gizmoSvg.setAttribute("viewBox","0 0 "+rect.width+" "+rect.height);
     gizmoSvg.setAttribute("width",String(rect.width));
     gizmoSvg.setAttribute("height",String(rect.height));
+    const stateValues=[...engine.viewProjection,...(selectedObject._worldMatrix||[]),rect.width,rect.height];
+    let dirty=!gizmoHasFrameState||lastGizmoObject!==selectedObject||lastGizmoTool!==selectedTool||lastGizmoSpace!==transformSpace;
+    if(!dirty){
+      for(let index=0;index<stateValues.length;index++){
+        if(gizmoFrameState[index]!==stateValues[index]){dirty=true;break;}
+      }
+    }
+    if(!dirty)return;
+    gizmoHasFrameState=true;
+    lastGizmoObject=selectedObject;lastGizmoTool=selectedTool;lastGizmoSpace=transformSpace;
+    for(let index=0;index<stateValues.length;index++)gizmoFrameState[index]=stateValues[index];
     gizmoSvg.replaceChildren();
     const worldLength=Math.max(0.65,Math.min(3.5,engine.camera.distance*0.16));
     if(selectedTool==="rotate") {
@@ -1577,7 +1596,6 @@ export function initializeEditorWorkspace(root = document) {
     }
     updateWorldTransforms(engine.scene.objects);
     updateInspector(selectedObject);
-    renderSceneTree();
     drawTransformGizmo();
   }
 
@@ -2242,7 +2260,10 @@ export function initializeEditorWorkspace(root = document) {
 
   function bindEngine(instance) {
     engine = instance;
+    bindTransformGizmo(instance);
+    setRuntimeButtons("stopped");
     renderSceneTree();
+    renderImportedAssets();
     const all = sceneObjects();
     const preferred = all.find(({ object }) => object.name === "Hero Cube")?.object || all[0]?.object || null;
     selectObject(preferred);
@@ -2253,6 +2274,8 @@ export function initializeEditorWorkspace(root = document) {
     bindEngine(event.detail?.engine);
   });
   root.defaultView.addEventListener("beforeunload", () => {
+    scriptRuntime?.dispose();
+    gizmoFrameUnsubscribe?.();
     if (!autoSave) return;
     getActive().content = codeInput.value;
     persist(false);
