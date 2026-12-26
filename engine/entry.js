@@ -48,6 +48,8 @@ function updateCanvas(nextCanvas) {
 
 async function startEngine() {
   engine = new EngineRenderer(canvas, { onCanvas: updateCanvas, onState: updateState });
+  window.webIDEEngine = engine;
+  window.dispatchEvent(new CustomEvent("webide:engine-created", { detail: { engine } }));
   try {
     await engine.initialize("auto");
     viewport?.classList.add("engine-ready");
