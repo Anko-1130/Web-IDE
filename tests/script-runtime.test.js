@@ -94,3 +94,10 @@ test("worker startup rejects invalid entities and disposal terminates the active
   assert.equal(runtime.disposed,true);
   assert.equal(FakeWorker.last.terminated,true);
 });
+
+test("worker input vector maps forward and backward to the Y axis used by the starter component", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const worker = await readFile(new URL("../engine/script-worker.js", import.meta.url), "utf8");
+  assert.ok(worker.includes("return new Vector3(this.getAxis(left, right), this.getAxis(back, forward), 0);"));
+  assert.ok(worker.includes("getVector(left, right, forward, back)"));
+});
