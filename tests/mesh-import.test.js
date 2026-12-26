@@ -83,7 +83,7 @@ test("mesh file dispatcher supports OBJ, FBX, glTF and GLB", async () => {
 });
 
 test("OBJ MTL imports material factors and resolves quoted texture sidecars", async () => {
-  const obj = new File([[
+  const obj = new File([
     "mtllib materials.mtl",
     "o PaintedQuad",
     "v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0",
