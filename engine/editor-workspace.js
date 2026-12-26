@@ -890,6 +890,7 @@ export function initializeEditorWorkspace(root = document) {
     const row=root.createElement("button");
     row.type="button";
     row.className="tree-row";
+    row.dataset.webideHandled="true";
     row.dataset.sceneObjectId=object.webIDEId;
     row.setAttribute("role","treeitem");
     row.setAttribute("aria-level",String(depth+1));
@@ -916,7 +917,8 @@ export function initializeEditorWorkspace(root = document) {
     });
     row.addEventListener("dragover",event=>{
       const movingId=event.dataTransfer?.getData("application/x-webide-scene-node");
-      if(movingId&&movingId!==object.webIDEId&&!descendantsOf(selectedObject||object).has(object)){
+      const moving=sceneObjects().find(item=>item.webIDEId===movingId);
+      if(moving&&moving!==object&&!descendantsOf(moving).has(object)){
         event.preventDefault();
         row.classList.add("is-drag-over");
       }
@@ -1194,8 +1196,10 @@ export function initializeEditorWorkspace(root = document) {
 
   function selectObject(object) {
     selectedObject = object || null;
+    gizmoHasFrameState=false;
     renderSceneTree();
     updateInspector(selectedObject);
+    drawTransformGizmo();
     if (selectedObject) {
       toast("「" + (selectedObject.name || "オブジェクト") + "」を選択しました。");
     }
@@ -1396,7 +1400,7 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function axisForGizmo(axisIndex) {
-    if(transformSpace==="local") {
+    if(transformSpace==="local"||selectedTool==="scale") {
       const local=getWorldAxis(selectedObject,axisIndex);
       if(local)return [...local];
     }
@@ -1612,7 +1616,7 @@ export function initializeEditorWorkspace(root = document) {
     root.defaultView.addEventListener("pointermove",moveGizmoDrag,{passive:false});
     root.defaultView.addEventListener("pointerup",endGizmoDrag);
     root.defaultView.addEventListener("pointercancel",endGizmoDrag);
-    instance.addFrameCallback(drawTransformGizmo);
+    gizmoFrameUnsubscribe=instance.addFrameCallback(drawTransformGizmo);
     drawTransformGizmo();
   }
 
@@ -2048,6 +2052,9 @@ export function initializeEditorWorkspace(root = document) {
     transformSpace = transformSpace === "world" ? "local" : "world";
     const button = find("#spaceToggle");
     if (button?.firstChild) button.firstChild.textContent = transformSpace === "world" ? "ワールド " : "ローカル ";
+    gizmoHasFrameState=false;
+    updateInspector(selectedObject);
+    drawTransformGizmo();
     toast(transformSpace === "local"
       ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
       : "ワールド座標を選択しました。");
