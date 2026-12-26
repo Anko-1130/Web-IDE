@@ -260,7 +260,8 @@ export async function parseGLTF(input, files = []) {
       throw new Error("Required glTF extension is unsupported: "+extension);
     }
   }
-  const totalFiles=files.reduce((sum,file)=>sum+(file.size||0),input?.size||input?.byteLength||0);
+  const inputBytes=input?.size||input?.byteLength||0;
+  const totalFiles=inputBytes+files.reduce((sum,file)=>sum+(file===input?0:(file.size||0)),0);
   ensure(totalFiles<=MAX_TOTAL_BUFFER_BYTES,"glTF asset set exceeds the 256 MB import limit.");
   const fileMap=new Map();
   for(const file of files) {
@@ -303,6 +304,15 @@ export async function parseGLTF(input, files = []) {
       record.children.push(nodeRecords[childIndex]);
     }
   }
+  const nodeVisit=new Uint8Array(nodeRecords.length);
+  const validateHierarchy=record=>{
+    if(nodeVisit[record.index]===1)throw new Error("glTF node hierarchy contains a cycle.");
+    if(nodeVisit[record.index]===2)return;
+    nodeVisit[record.index]=1;
+    for(const child of record.children)validateHierarchy(child);
+    nodeVisit[record.index]=2;
+  };
+  for(const record of nodeRecords)validateHierarchy(record);
   for(const record of nodeRecords) {
     if(!Number.isInteger(record.node.mesh)) continue;
     const mesh=document.meshes?.[record.node.mesh];
