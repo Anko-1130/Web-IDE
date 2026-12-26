@@ -1,3 +1,5 @@
+import { decomposeLocalMatrix } from "./scene-transform.js";
+
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_TOTAL_BUFFER_BYTES = 256 * 1024 * 1024;
 const MAX_VERTICES = 1_500_000;
@@ -281,14 +283,18 @@ export async function parseGLTF(input, files = []) {
     buffers.push(bytes);
   }
   const textureFiles=new Map();
-  const nodeRecords=(document.nodes||[]).map((node,index)=>({
-    index,node,
-    name:String(node.name||("Node "+(index+1))).slice(0,96),
-    parent:null,children:[],
-    geometry:null,material:null,
-    position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
-    localMatrix:matrixFromNode(node)
-  }));
+  const nodeRecords=(document.nodes||[]).map((node,index)=>{
+    const record={
+      index,node,
+      name:String(node.name||("Node "+(index+1))).slice(0,96),
+      parent:null,children:[],
+      geometry:null,material:null,
+      position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
+      localMatrix:matrixFromNode(node)
+    };
+    decomposeLocalMatrix(record.localMatrix,record);
+    return record;
+  });
   for(const record of nodeRecords) {
     for(const childIndex of record.node.children||[]) {
       ensure(Number.isInteger(childIndex)&&nodeRecords[childIndex],"glTF child node index is invalid.");
@@ -355,6 +361,7 @@ export async function parseGLTF(input, files = []) {
       ...(record.material||{}),
       position:[...record.position],rotation:[...record.rotation],scale:[...record.scale],
       localMatrix:record.localMatrix?new Float32Array(record.localMatrix):null,
+      webideGroup:!record.geometry,
       parent
     };
     instance.parent=parent;
