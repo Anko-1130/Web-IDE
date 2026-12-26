@@ -92,16 +92,16 @@ export function composeLocalMatrix(object, timeSeconds = 0, out = new Float32Arr
   const cy=Math.cos(y),sy=Math.sin(y);
   const cz=Math.cos(z),sz=Math.sin(z);
   out.fill(0);
-  // R = Rz * Ry * Rx in column-major layout.
-  out[0]=cz*cy*scale[0];
-  out[1]=sz*cy*scale[0];
-  out[2]=-sy*scale[0];
-  out[4]=(cz*sy*sx-sz*cx)*scale[1];
-  out[5]=(sz*sy*sx+cz*cx)*scale[1];
-  out[6]=cy*sx*scale[1];
-  out[8]=(cz*sy*cx+sz*sx)*scale[2];
-  out[9]=(sz*sy*cx-cz*sx)*scale[2];
-  out[10]=cy*cx*scale[2];
+  // Preserve the renderer's established Ry * Rz * Rx column-major convention.
+  out[0]=cy*cz*scale[0];
+  out[1]=sz*scale[0];
+  out[2]=-sy*cz*scale[0];
+  out[4]=(-cy*sz*cx+sy*sx)*scale[1];
+  out[5]=cz*cx*scale[1];
+  out[6]=(sy*sz*cx+cy*sx)*scale[1];
+  out[8]=(cy*sz*sx+sy*cx)*scale[2];
+  out[9]=-cz*sx*scale[2];
+  out[10]=(-sy*sz*sx+cy*cx)*scale[2];
   out[12]=position[0];out[13]=position[1];out[14]=position[2];out[15]=1;
   return out;
 }
@@ -201,16 +201,16 @@ export function decomposeLocalMatrix(matrix, object) {
   const r00=matrix[0]/sx,r10=matrix[1]/sx,r20=matrix[2]/sx;
   const r01=matrix[4]/sy,r11=matrix[5]/sy,r21=matrix[6]/sy;
   const r02=matrix[8]/sz,r12=matrix[9]/sz,r22=matrix[10]/sz;
-  const sineY=Math.max(-1,Math.min(1,-r20));
-  const rotationY=Math.asin(sineY);
-  const cosineY=Math.cos(rotationY);
-  let rotationX,rotationZ;
-  if(Math.abs(cosineY)>1e-5) {
-    rotationX=Math.atan2(r21,r22);
-    rotationZ=Math.atan2(r10,r00);
+  const sineZ=Math.max(-1,Math.min(1,r10));
+  const rotationZ=Math.asin(sineZ);
+  const cosineZ=Math.cos(rotationZ);
+  let rotationX,rotationY;
+  if(Math.abs(cosineZ)>1e-5) {
+    rotationY=Math.atan2(-r20,r00);
+    rotationX=Math.atan2(-r12,r11);
   } else {
     rotationX=0;
-    rotationZ=Math.atan2(-r01,r11);
+    rotationY=Math.atan2(r02,-r01*Math.sign(sineZ||1));
   }
   object.position ||= [0,0,0];
   object.scale ||= [1,1,1];
