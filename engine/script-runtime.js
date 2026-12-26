@@ -154,6 +154,8 @@ export class GameScriptRuntime {
       throw new Error("シーンにスクリプトを実行できるオブジェクトがありません。");
     }
     const transpiled=transpileTypeScriptSubset(source);
+    const sceneObjects=entities.map(entity=>entity.object).filter(Boolean);
+    updateWorldTransforms(sceneObjects);
     const normalized=entities.map(normalizeEntity);
     const ids=new Set(normalized.map(entity=>entity.id));
     if (ids.size!==normalized.length) throw new Error("シーン内の実行対象IDが重複しています。");
@@ -245,20 +247,40 @@ export class GameScriptRuntime {
     this.window.clearTimeout(this.watchdog);
     this.watchdog=0;
     const byId=new Map(this.entities.map(item=>[item.id,item.object]));
-    for (const state of message.entities||[]) {
+    const depth = object => {
+      let value = 0, parent = object.parent, guard = 0;
+      while (parent && guard++ < this.entities.length) { value++; parent = parent.parent; }
+      return value;
+    };
+    const states = (message.entities||[]).filter(state => byId.has(state.id)).sort((a,b) =>
+      depth(byId.get(a.id)) - depth(byId.get(b.id))
+    );
+    let previousDepth = -1;
+    for (const state of states) {
       const object=byId.get(state.id);
-      if (!object) continue;
       if (!Array.isArray(state.position)||!Array.isArray(state.rotation)||!Array.isArray(state.scale)) continue;
       const values=[...state.position,...state.rotation,...state.scale];
       if (!values.every(Number.isFinite)) continue;
-      object.position=state.position;
-      object.rotation=state.rotation;
+      const currentDepth=depth(object);
+      if (previousDepth !== -1 && currentDepth !== previousDepth) {
+        updateWorldTransforms(this.entities.map(item=>item.object));
+      }
+      try {
+        setWorldPosition(object,state.position);
+      } catch (error) {
+        this.fail(error);
+        return;
+      }
+      object.rotation=[...state.rotation];
       object.rotationX=state.rotation[0];
       object.rotationY=state.rotation[1];
       object.rotationZ=state.rotation[2];
-      object.scale=state.scale;
+      object.scale=[...state.scale];
       object.localMatrix=null;
+      previousDepth=currentDepth;
     }
+    try { updateWorldTransforms(this.entities.map(item=>item.object)); }
+    catch (error) { this.fail(error); return; }
     this.onFrame(message.entities||[]);
     if (this.running && !this.paused) this.scheduleFrame();
   }
