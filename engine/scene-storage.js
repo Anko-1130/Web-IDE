@@ -142,6 +142,14 @@ export function deserializeScene(snapshot) {
     }
   }
   updateWorldTransforms(objects);
+  const rawSettings = snapshot.settings || {};
+  const sceneSettings = {};
+  for (const key of ["lightDirection", "environmentTop", "environmentBottom", "fogColor"]) {
+    if (rawSettings[key] != null) sceneSettings[key] = copyVector(rawSettings[key]);
+  }
+  sceneSettings.fogDensity = Number.isFinite(rawSettings.fogDensity) ? rawSettings.fogDensity : 0;
+  sceneSettings.environmentIntensity = Number.isFinite(rawSettings.environmentIntensity) ? rawSettings.environmentIntensity : 1;
+  Object.defineProperty(objects, "sceneSettings", { value: sceneSettings, enumerable: false });
   return objects;
 }
 
