@@ -111,7 +111,7 @@ test("HDR environment and texture streaming use precomputed GPU resources", asyn
   assert.match(webgl,/gl\.generateMipmap/);
   assert.match(webgpu,/setEnvironmentIBL/);
   assert.match(webgpu,/createMipmapPipeline/);
-  assert.match(webgpu,/format:"rgba8unorm-srgb"/);
+  assert.match(webgpu,/format:"rgba8unorm"/);\n  assert.match(webgpu,/viewDimension:"2d-array"/);\n  assert.match(webgpu,/getMaterialMapArray\(material\)/);
   assert.match(renderer,/loadEnvironmentHDR/);
   assert.match(renderer,/loadTexture/);
 });
