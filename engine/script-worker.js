@@ -43,7 +43,7 @@ const Input = {
   isPressed(name) { return Boolean(inputState[name]); },
   getAxis(negative, positive) { return (inputState[positive] ? 1 : 0) - (inputState[negative] ? 1 : 0); },
   getVector(left, right, forward, back) {
-    return new Vector3(this.getAxis(left, right), 0, this.getAxis(back, forward));
+    return new Vector3(this.getAxis(left, right), this.getAxis(back, forward), 0);
   }
 };
 const Time = { deltaTime: 0, elapsed: 0, frame: 0 };
