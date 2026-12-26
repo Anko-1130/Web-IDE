@@ -1,251 +1,221 @@
 const MAX_SCRIPT_CHARS = 500_000;
 const FRAME_TIMEOUT_MS = 500;
+const START_TIMEOUT_MS = 5_000;
+
+const TYPE = "(?:number|string|boolean|void|Vector3|Rigidbody|Component|any|unknown)";
 
 export function transpileTypeScriptSubset(source) {
-  if(typeof source!=="string") throw new TypeError("Script source must be a string.");
-  if(source.length>MAX_SCRIPT_CHARS) throw new RangeError("A script cannot exceed 500 KB.");
-  if(/^\s*import\s/m.test(source)||/^\s*export\s/m.test(source)) {
-    throw new Error("モジュールの import / export は現在のゲームスクリプトで使用できません。コンポーネントを同じファイルに定義してください。");
+  if (typeof source !== "string") throw new TypeError("Script source must be a string.");
+  if (source.length > MAX_SCRIPT_CHARS) throw new RangeError("A script cannot exceed 500 KB.");
+  if (/^\s*(?:import|export)\s/m.test(source)) {
+    throw new Error("モジュールの import / export は現在のゲームスクリプトで使用できません。");
   }
-  let output=source;
-  output=output.replace(/@(?:exposed|serialized|serialize)(?:\s*\([^)]*\))?\s*/g,"");
-  output=output.replace(/\b(?:private|public|protected|readonly|override)\s+/g,"");
-  const types="(?:number|string|boolean|void|Vector3|Rigidbody|Component|any|unknown)";
-  output=output.replace(new RegExp("([A-Za-z_$][\\\\w$]*)\\\\s*:\\\\s*"+types+"(?:\\\\[\\\\])?(?=\\\\s*(?:=|;|,|\\\\n))","g"),"$1");
-  output=output.replace(new RegExp("([A-Za-z_$][\\\\w$]*)\\\\s*:\\\\s*"+types+"(?:\\\\[\\\\])?(?=\\\\s*[,)=])","g"),"$1");
-  output=output.replace(new RegExp("\\\\)\\\\s*:\\\\s*"+types+"(?=\\\\s*[{=>])","g"),")");
-  output=output.replace(/\s+as\s+(?:number|string|boolean|Vector3|Rigidbody|Component|any|unknown)\b/g,"");
-  output=output.replace(/\bimplements\s+[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*/g,"");
+  let output = source
+    .replace(/@(?:exposed|serialized|serialize)(?:\s*\([^)]*\))?\s*/g, "")
+    .replace(/\b(?:private|public|protected|readonly|override)\s+/g, "")
+    .replace(new RegExp("\\b([A-Za-z_$][\\w$]*)\\s*:\\s*" + TYPE + "(?:\\[\\])?(?=\\s*(?:=|;|,|\\n|\\)))", "g"), "$1")
+    .replace(new RegExp("\\)\\s*:\\s*" + TYPE + "(?=\\s*[{=>])", "g"), ")")
+    .replace(/\s+as\s+(?:number|string|boolean|Vector3|Rigidbody|Component|any|unknown)\b/g, "")
+    .replace(/\bimplements\s+[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*/g, "");
+  if (output.length > MAX_SCRIPT_CHARS) throw new RangeError("Transpiled script exceeds the 500 KB limit.");
   return output;
 }
 
-const WORKER_SOURCE = String.raw\`
-"use strict";
-const sendHost = self.postMessage.bind(self);
-self.fetch = undefined;
-self.XMLHttpRequest = undefined;
-self.WebSocket = undefined;
-self.EventSource = undefined;
-self.Worker = undefined;
-self.SharedWorker = undefined;
-self.importScripts = () => { throw new Error("外部スクリプトの読み込みは無効です。"); };
-self.indexedDB = undefined;
-self.caches = undefined;
-try { if (self.navigator && self.navigator.sendBeacon) self.navigator.sendBeacon = () => false; } catch {}
-
-class Vector3 {
-  constructor(x=0,y=0,z=0){this.x=Number(x)||0;this.y=Number(y)||0;this.z=Number(z)||0;}
-  set(x,y,z){this.x=x;this.y=y;this.z=z;return this;}
-  copy(value){return this.set(value.x,value.y,value.z);}
-  clone(){return new Vector3(this.x,this.y,this.z);}
-  add(value){this.x+=value.x;this.y+=value.y;this.z+=value.z;return this;}
-  subtract(value){this.x-=value.x;this.y-=value.y;this.z-=value.z;return this;}
-  multiplyScalar(value){this.x*=value;this.y*=value;this.z*=value;return this;}
-  length(){return Math.hypot(this.x,this.y,this.z);}
-  normalize(){const n=this.length()||1;return this.multiplyScalar(1/n);}
-}
-class Component {
-  constructor(){this.entity=null;this.transform=null;this.enabled=true;}
-  onStart(){}
-  onUpdate(){}
-  onStop(){}
-}
-class Rigidbody {
-  constructor(entity){this.entity=entity;this.velocity=new Vector3();}
-  move(velocity,deltaTime){const position=this.entity.transform.position;position.add(velocity.clone().multiplyScalar(deltaTime));}
-  addForce(force,deltaTime=1){this.velocity.add(force.clone().multiplyScalar(deltaTime));}
-}
-const inputState={};
-const Input={
-  isPressed(name){return Boolean(inputState[name]);},
-  getAxis(negative,positive){return (inputState[positive]?1:0)-(inputState[negative]?1:0);},
-  getVector(left,right,forward,back){return new Vector3(this.getAxis(left,right),0,this.getAxis(back,forward));}
-};
-const Time={deltaTime:0,elapsed:0,frame:0};
-const Engine={
-  log(...values){sendHost({type:"console",level:"log",message:values.map(String).join(" ")});},
-  warn(...values){sendHost({type:"console",level:"warning",message:values.map(String).join(" ")});},
-  error(...values){sendHost({type:"console",level:"error",message:values.map(String).join(" ")});}
-};
-let entities=[];
-let components=[];
-let active=false;
-
-function makeEntity(descriptor){
-  const transform={
-    position:new Vector3(...descriptor.position),
-    rotation:new Vector3(...descriptor.rotation),
-    scale:new Vector3(...descriptor.scale),
-    forward:new Vector3(0,0,-1),
-    right:new Vector3(1,0,0)
-  };
-  const entity={
-    id:descriptor.id,name:descriptor.name,transform,
-    get(type){if(type===Rigidbody)return this._rigidbody||(this._rigidbody=new Rigidbody(this));return null;}
-  };
-  return entity;
-}
-function serializeEntities(){
-  return entities.map(entity=>({
-    id:entity.id,
-    position:[entity.transform.position.x,entity.transform.position.y,entity.transform.position.z],
-    rotation:[entity.transform.rotation.x,entity.transform.rotation.y,entity.transform.rotation.z],
-    scale:[entity.transform.scale.x,entity.transform.scale.y,entity.transform.scale.z]
-  }));
-}
-function stopComponents(){
-  for(const item of components){try{item.component.onStop?.();}catch(error){Engine.error(error?.message||error);}}
-  active=false;
-}
-function handleMessage(event){
-  const message=event.data;
-  if(!message||typeof message!=="object")return;
-  if(message.type==="start"){
-    stopComponents();
-    try{
-      const source=message.source;
-      const names=[...source.matchAll(/\\bclass\\s+([A-Za-z_$][\\w$]*)\\s+extends\\s+Component\\b/g)].map(match=>match[1]);
-      const transpiled=message.transpiled;
-      const factory=new Function("Component","Vector3","Rigidbody","Input","Time","Engine",transpiled+"\\nreturn ["+names.join(",")+"];");
-      const classes=factory(Component,Vector3,Rigidbody,Input,Time,Engine);
-      if(!Array.isArray(classes)||classes.some(Type=>typeof Type!=="function")){
-        throw new Error("コンポーネントクラスを構築できませんでした。");
-      }
-      entities=(message.entities||[]).map(makeEntity);
-      components=[];
-      for(const entity of entities){
-        for(const Type of classes){
-          const component=new Type();
-          component.entity=entity;component.transform=entity.transform;
-          components.push({component,entity});
-        }
-      }
-      Time.elapsed=0;Time.frame=0;Time.deltaTime=0;
-      active=true;
-      for(const item of components)item.component.onStart?.();
-      sendHost({type:"started",componentCount:components.length,entityCount:entities.length});
-    }catch(error){
-      stopComponents();
-      sendHost({type:"error",message:error?.stack||error?.message||String(error)});
+function normalizeEntity(entity,index) {
+  if (!entity || typeof entity !== "object" || !entity.object) {
+    throw new TypeError("実行対象のシーンオブジェクトが正しくありません。");
+  }
+  const position=entity.object.position||[0,0,0];
+  const rotation=entity.object.rotation||[
+    Number(entity.object.rotationX)||0,
+    Number(entity.object.rotationY)||0,
+    Number(entity.object.rotationZ)||0
+  ];
+  const scale=entity.object.scale||[1,1,1];
+  for (const [label,values] of [["position",position],["rotation",rotation],["scale",scale]]) {
+    if (!values || values.length<3 || ![values[0],values[1],values[2]].every(Number.isFinite)) {
+      throw new TypeError("実行対象の"+label+"に不正な値があります。");
     }
-  }else if(message.type==="frame"&&active){
-    try{
-      const dt=Math.max(0,Math.min(0.05,Number(message.deltaTime)||0));
-      Object.assign(inputState,message.input||{});
-      Time.deltaTime=dt;Time.elapsed+=dt;Time.frame++;
-      for(const item of components){
-        if(item.component.enabled===false)continue;
-        item.component.onUpdate?.(dt);
-      }
-      sendHost({type:"frameComplete",entities:serializeEntities()});
-    }catch(error){
-      stopComponents();
-      sendHost({type:"error",message:error?.stack||error?.message||String(error)});
-    }
-  }else if(message.type==="stop")stopComponents();
+  }
+  return {
+    id:String(entity.id||("entity-"+index)),
+    name:String(entity.name||entity.object.name||("Entity "+(index+1))),
+    object:entity.object,
+    position:[...position].slice(0,3),
+    rotation:[...rotation].slice(0,3),
+    scale:[...scale].slice(0,3)
+  };
 }
-self.onmessage=handleMessage;
-\`;
 
 export class GameScriptRuntime {
   constructor(options={}) {
     this.window=options.window||globalThis.window;
+    this.WorkerClass=options.WorkerClass||globalThis.Worker;
+    this.URLClass=options.URLClass||globalThis.URL;
+    this.BlobClass=options.BlobClass||globalThis.Blob;
     this.onState=options.onState||(()=>{});
     this.onConsole=options.onConsole||(()=>{});
     this.onFrame=options.onFrame||(()=>{});
     this.worker=null;
-    this.workerUrl=null;
     this.running=false;
     this.paused=false;
     this.pendingFrame=false;
     this.frameId=0;
     this.lastFrameTime=0;
     this.watchdog=0;
-    this.input={};
+    this.startTimeout=0;
+    this.input=Object.create(null);
     this.entities=[];
     this.startResolve=null;
     this.startReject=null;
     this.disposed=false;
+    this.generation=0;
   }
 
-  async start(source,entities) {
-    if(this.disposed)throw new Error("Game script runtime is disposed.");
-    if(!Array.isArray(entities)||!entities.length)throw new Error("シーンにスクリプトを実行できるオブジェクトがありません。");
+  async start(source,entities,assignments=null) {
+    if (this.disposed) throw new Error("Game script runtime is disposed.");
+    if (typeof this.WorkerClass!=="function" || typeof this.BlobClass!=="function" ||
+        !this.URLClass?.createObjectURL) {
+      throw new Error("このブラウザーではゲームスクリプト用Workerを利用できません。");
+    }
+    if (!Array.isArray(entities) || !entities.length) {
+      throw new Error("シーンにスクリプトを実行できるオブジェクトがありません。");
+    }
     const transpiled=transpileTypeScriptSubset(source);
+    const normalized=entities.map(normalizeEntity);
+    const ids=new Set(normalized.map(entity=>entity.id));
+    if (ids.size!==normalized.length) throw new Error("シーン内の実行対象IDが重複しています。");
+    const componentNames=[...source.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Component\b/g)].map(match=>match[1]);
+    if (!componentNames.length) throw new Error("Componentを継承したクラスが見つかりません。");
+    const componentAssignments=assignments||normalized.flatMap(entity=>
+      componentNames.map(className=>({entityId:entity.id,className}))
+    );
+    for (const assignment of componentAssignments) {
+      if (!ids.has(String(assignment.entityId)) || !componentNames.includes(assignment.className)) {
+        throw new Error("スクリプトの割り当て先またはクラス名が不正です。");
+      }
+    }
+
     this.stop();
-    const blob=new Blob([WORKER_SOURCE],{type:"text/javascript"});
-    this.workerUrl=URL.createObjectURL(blob);
-    this.worker=new Worker(this.workerUrl);
-    this.entities=entities.map(entity=>({id:entity.id,name:entity.name,object:entity.object}));
-    this.worker.onmessage=event=>this.handleWorkerMessage(event.data);
-    this.worker.onerror=event=>{
+    const generation=++this.generation;
+    const workerUrl=new URL("./script-worker.js",import.meta.url);
+    const worker=new this.WorkerClass(workerUrl,{name:"webide-game-runtime"});
+    this.worker=worker;
+    this.entities=normalized;
+    this.input=Object.create(null);
+    worker.onmessage=event=>{
+      if (generation!==this.generation || worker!==this.worker) return;
+      this.handleWorkerMessage(event.data);
+    };
+    worker.onerror=event=>{
+      if (generation!==this.generation || worker!==this.worker) return;
+      event.preventDefault?.();
       this.fail(new Error(event.message||"スクリプト実行ワーカーでエラーが発生しました。"));
     };
-    this.worker.postMessage({
+    worker.onmessageerror=()=>{
+      if (generation===this.generation && worker===this.worker) {
+        this.fail(new Error("スクリプト実行ワーカーとのデータ通信に失敗しました。"));
+      }
+    };
+    const payload={
       type:"start",
-      source,
+      source:String(source),
       transpiled,
-      entities:entities.map(entity=>({
-        id:entity.id,name:entity.name,
-        position:[...(entity.position||[0,0,0])],
-        rotation:[...(entity.rotation||[0,0,0])],
-        scale:[...(entity.scale||[1,1,1])]
-      }))
-    });
-    await new Promise((resolve,reject)=>{
+      assignments:componentAssignments.map(item=>({entityId:String(item.entityId),className:item.className})),
+      entities:normalized.map(({id,name,position,rotation,scale})=>({id,name,position,rotation,scale}))
+    };
+    const started=new Promise((resolve,reject)=>{
       this.startResolve=resolve;
       this.startReject=reject;
-      this.watchdog=this.window.setTimeout(()=>{
-        this.fail(new Error("スクリプトの初期化がタイムアウトしました。"));
-      },5000);
+      this.startTimeout=this.window.setTimeout(()=>{
+        this.fail(new Error("スクリプト初期化が5秒以内に完了しませんでした。"));
+      },START_TIMEOUT_MS);
     });
-    this.running=true;this.paused=false;this.lastFrameTime=0;
+    try {
+      worker.postMessage(payload);
+      await started;
+    } catch (error) {
+      this.terminateWorker();
+      throw error;
+    }
+    if (generation!==this.generation || worker!==this.worker) {
+      throw new Error("スクリプト起動が中断されました。");
+    }
+    this.running=true;
+    this.paused=false;
+    this.lastFrameTime=0;
     this.onState({state:"playing"});
     this.scheduleFrame();
     return true;
   }
 
   handleWorkerMessage(message) {
-    if(!message||typeof message!=="object")return;
-    if(message.type==="started") {
-      this.window.clearTimeout(this.watchdog);this.watchdog=0;
-      const resolve=this.startResolve;this.startResolve=null;this.startReject=null;
+    if (!message || typeof message!=="object") return;
+    if (message.type==="started") {
+      this.window.clearTimeout(this.startTimeout);
+      this.startTimeout=0;
+      const resolve=this.startResolve;
+      this.startResolve=null;
+      this.startReject=null;
       resolve?.(message);
-    } else if(message.type==="frameComplete") {
-      this.pendingFrame=false;
-      this.window.clearTimeout(this.watchdog);this.watchdog=0;
-      const byId=new Map(this.entities.map(item=>[item.id,item.object]));
-      for(const state of message.entities||[]) {
-        const object=byId.get(state.id);
-        if(!object)continue;
-        object.position=state.position;
-        object.rotation=state.rotation;
-        object.rotationY=state.rotation[1];
-        object.rotationZ=state.rotation[2];
-        object.scale=state.scale;
-        object.localMatrix=null;
-      }
-      this.onFrame(message.entities||[]);
-      if(this.running&&!this.paused)this.scheduleFrame();
-    } else if(message.type==="console") {
-      this.onConsole(message);
-    } else if(message.type==="error") {
-      this.fail(new Error(message.message||"Game script failed."));
+      return;
     }
+    if (message.type==="console") {
+      this.onConsole({level:message.level||"log",message:String(message.message||"")});
+      return;
+    }
+    if (message.type==="error") {
+      this.fail(new Error(message.message||"Game script failed."));
+      return;
+    }
+    if (message.type!=="frameComplete") return;
+    this.pendingFrame=false;
+    this.window.clearTimeout(this.watchdog);
+    this.watchdog=0;
+    const byId=new Map(this.entities.map(item=>[item.id,item.object]));
+    for (const state of message.entities||[]) {
+      const object=byId.get(state.id);
+      if (!object) continue;
+      if (!Array.isArray(state.position)||!Array.isArray(state.rotation)||!Array.isArray(state.scale)) continue;
+      const values=[...state.position,...state.rotation,...state.scale];
+      if (!values.every(Number.isFinite)) continue;
+      object.position=state.position;
+      object.rotation=state.rotation;
+      object.rotationX=state.rotation[0];
+      object.rotationY=state.rotation[1];
+      object.rotationZ=state.rotation[2];
+      object.scale=state.scale;
+      object.localMatrix=null;
+    }
+    this.onFrame(message.entities||[]);
+    if (this.running && !this.paused) this.scheduleFrame();
   }
 
   setInput(name,pressed) {
-    this.input[String(name)]=Boolean(pressed);
+    const key=String(name);
+    if (key.length>64) throw new RangeError("Input action names are limited to 64 characters.");
+    this.input[key]=Boolean(pressed);
+  }
+
+  clearInput() {
+    this.input=Object.create(null);
   }
 
   scheduleFrame() {
-    if(!this.running||this.paused||this.pendingFrame||!this.worker)return;
+    if (!this.running || this.paused || this.pendingFrame || !this.worker) return;
     this.frameId=this.window.requestAnimationFrame(now=>{
-      if(!this.running||this.paused||!this.worker)return;
-      const deltaTime=this.lastFrameTime?Math.min(0.05,Math.max(0,(now-this.lastFrameTime)*0.001)):0;
+      this.frameId=0;
+      if (!this.running || this.paused || !this.worker) return;
+      const deltaTime=this.lastFrameTime
+        ? Math.min(0.05,Math.max(0,(now-this.lastFrameTime)*0.001)) : 0;
       this.lastFrameTime=now;
       this.pendingFrame=true;
-      this.worker.postMessage({type:"frame",deltaTime,input:{...this.input}});
+      try {
+        this.worker.postMessage({type:"frame",deltaTime,input:{...this.input}});
+      } catch (error) {
+        this.fail(error);
+        return;
+      }
       this.watchdog=this.window.setTimeout(()=>{
         this.fail(new Error("ゲームスクリプトの更新が500 ms以内に完了しませんでした。無限ループや重い処理を確認してください。"));
       },FRAME_TIMEOUT_MS);
@@ -253,20 +223,21 @@ export class GameScriptRuntime {
   }
 
   pause() {
-    if(!this.running||this.paused)return false;
+    if (!this.running || this.paused) return false;
     this.paused=true;
-    if(this.frameId)this.window.cancelAnimationFrame(this.frameId);
+    if (this.frameId) this.window.cancelAnimationFrame(this.frameId);
     this.frameId=0;
-    this.window.clearTimeout(this.watchdog);this.watchdog=0;
-    this.audioPause?.();
+    this.window.clearTimeout(this.watchdog);
+    this.watchdog=0;
+    this.clearInput();
     this.onState({state:"paused"});
     return true;
   }
 
   resume() {
-    if(!this.running||!this.paused)return false;
-    this.paused=false;this.lastFrameTime=0;
-    this.audioResume?.();
+    if (!this.running || !this.paused) return false;
+    this.paused=false;
+    this.lastFrameTime=0;
     this.onState({state:"playing"});
     this.scheduleFrame();
     return true;
@@ -275,36 +246,47 @@ export class GameScriptRuntime {
   fail(error) {
     this.onConsole({level:"error",message:error.message||String(error)});
     this.onState({state:"error",error});
-    const reject=this.startReject;this.startReject=null;this.startResolve=null;
+    const reject=this.startReject;
+    this.startReject=null;
+    this.startResolve=null;
     reject?.(error);
-    this.running=false;this.paused=false;
+    this.running=false;
+    this.paused=false;
     this.terminateWorker();
   }
 
   terminateWorker() {
-    if(this.frameId)this.window.cancelAnimationFrame(this.frameId);
+    if (this.frameId) this.window.cancelAnimationFrame(this.frameId);
     this.frameId=0;
-    if(this.watchdog)this.window.clearTimeout(this.watchdog);
+    if (this.watchdog) this.window.clearTimeout(this.watchdog);
+    if (this.startTimeout) this.window.clearTimeout(this.startTimeout);
     this.watchdog=0;
-    this.worker?.terminate();
+    this.startTimeout=0;
+    const worker=this.worker;
     this.worker=null;
-    if(this.workerUrl)URL.revokeObjectURL(this.workerUrl);
-    this.workerUrl=null;
+    this.generation++;
+    if (worker) {
+      worker.onmessage=null;
+      worker.onerror=null;
+      worker.onmessageerror=null;
+      worker.terminate();
+    }
     this.pendingFrame=false;
   }
 
   stop() {
-    if(this.worker) {
-      try{this.worker.postMessage({type:"stop"});}catch{}
-    }
-    this.running=false;this.paused=false;
+    const wasActive=this.running||this.paused||Boolean(this.worker);
+    this.running=false;
+    this.paused=false;
+    this.clearInput();
     this.terminateWorker();
-    this.onState({state:"stopped"});
+    if (wasActive) this.onState({state:"stopped"});
   }
 
   dispose() {
-    if(this.disposed)return;
-    this.stop();this.disposed=true;
-    this.input={};this.entities=[];
+    if (this.disposed) return;
+    this.stop();
+    this.disposed=true;
+    this.entities=[];
   }
 }
