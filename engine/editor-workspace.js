@@ -1,4 +1,9 @@
 import { createCube, createSphere, createPlane, createPyramid } from "./geometry.js";
+import { GameScriptRuntime } from "./script-runtime.js";
+import {
+  updateWorldTransforms, getWorldPosition, getWorldAxis,
+  setWorldPosition, setObjectParent, setLocalRotation, rotateObjectInWorld
+} from "./scene-transform.js";
 
 export class TextHistory {
   constructor(value = "", limit = 80, maxStoredChars = 1_500_000) {
@@ -168,7 +173,29 @@ function installStyles(root = document) {
     ".material-number-input{width:88px;max-width:45%;font-variant-numeric:tabular-nums}",
     ".tree-row.is-hidden{opacity:.48}",
     ".object-header .mesh-icon{display:grid;place-items:center}",
-    ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}"
+    ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}",
+    ".scene-tree-node{min-width:0}.scene-tree-node>.tree-children{margin-left:10px;padding-left:10px;border-left:1px solid #3c4653}",
+    ".tree-row[data-scene-object-id]{display:flex;width:100%;min-width:0;text-align:left;gap:7px;align-items:center;touch-action:pan-y}",
+    ".tree-row[data-scene-object-id] .scene-node-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}",
+    ".tree-row.is-drag-over{outline:1px solid #b8c7d9;background:#364657}",
+    ".scene-parent-select{width:100%;min-width:0;background:#17191c;color:#e6e9ec;border:1px solid #454a50;border-radius:4px;padding:7px}",
+    ".transform-gizmo-overlay{position:absolute;inset:0;width:100%;height:100%;z-index:7;overflow:visible;pointer-events:none;touch-action:none}",
+    ".transform-gizmo-overlay.is-active{pointer-events:auto}",
+    ".gizmo-axis-line{fill:none;stroke-width:3;stroke-linecap:round;pointer-events:none}",
+    ".gizmo-hit-line{fill:none;stroke:transparent;stroke-width:24;stroke-linecap:round;pointer-events:stroke;cursor:grab}",
+    ".gizmo-rotation-hit{fill:none;stroke:transparent;stroke-width:20;pointer-events:stroke;cursor:grab}",
+    ".gizmo-center{fill:#e5eaf0;stroke:#151a20;stroke-width:2}",
+    ".game-controls{position:absolute;z-index:8;inset:auto 12px 16px;display:none;align-items:end;justify-content:space-between;pointer-events:none}",
+    ".game-controls.is-active{display:flex}.game-dpad{display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,46px);gap:4px;pointer-events:auto}",
+    ".game-pad-button,.game-action-button{border:1px solid #9aaaba88;border-radius:12px;background:#131c28cc;color:#eef3f8;backdrop-filter:blur(8px);font-size:16px;touch-action:none;user-select:none;-webkit-user-select:none}",
+    ".game-pad-button[data-game-input=moveForward]{grid-column:2;grid-row:1}.game-pad-button[data-game-input=moveLeft]{grid-column:1;grid-row:2}.game-pad-button[data-game-input=moveBack]{grid-column:2;grid-row:2}.game-pad-button[data-game-input=moveRight]{grid-column:3;grid-row:2}",
+    ".game-action-stack{display:flex;flex-direction:column;gap:9px;pointer-events:auto;align-items:center}",
+    ".game-action-button{min-width:68px;min-height:54px;padding:8px 12px;font-size:12px}",
+    ".game-controls .game-hint{position:absolute;left:0;bottom:156px;color:#c5d0df;font-size:10px;text-shadow:0 1px 3px #000}",
+    ".asset-list{display:grid;gap:6px;padding:8px 2px}.asset-row{display:flex;align-items:center;gap:8px;min-width:0;padding:7px;border:1px solid #343b46;border-radius:5px;background:#1b2028;color:#dce3eb;font-size:11px}",
+    ".asset-row-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.asset-row button{padding:5px 7px;border:1px solid #485464;border-radius:4px;background:#303b49;color:#e8edf3;font-size:10px}",
+    ".runtime-state{color:#cbd5e1;font-size:10px}.runtime-state[data-state=playing]{color:#78dba5}.runtime-state[data-state=error]{color:#ff9da4}",
+    "@media(max-width:700px){.transform-gizmo-overlay{z-index:9}.gizmo-hit-line{stroke-width:32}.gizmo-rotation-hit{stroke-width:26}.game-controls{inset:auto 10px 10px}.game-dpad{grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}.game-action-button{min-width:78px;min-height:62px;font-size:13px}.scene-tree-node>.tree-children{margin-left:12px;padding-left:10px}.scene-parent-select{min-height:42px;font-size:13px}}
   ].join("");
   root.head.append(style);
 }
@@ -192,6 +219,16 @@ export function initializeEditorWorkspace(root = document) {
   let engine = null;
   let selectedObject = null;
   let selectedTool = "select";
+  let scriptRuntime = null;
+  let runtimeState = "stopped";
+  let runtimeStartPromise = null;
+  let runtimeSnapshot = null;
+  let gizmoDrag = null;
+  let gizmoSvg = null;
+  let nextSceneNodeId = 1;
+  const assetRecords = { meshes: [], textures: [], audio: [] };
+  const assetById = new Map();
+  const audioPlaybackState = new Map();
   let snapEnabled = false;
   let transformSpace = "world";
   let saveTimer = 0;
@@ -818,36 +855,152 @@ export function initializeEditorWorkspace(root = document) {
 
   function sceneObjects() {
     if (!engine?.scene?.objects) return [];
-    return engine.scene.objects
-      .map((object, index) => ({ object, index }))
-      .filter(({ object }) => object && object.geometry && !object.instanceBatchGroup);
+    const objects=engine.scene.objects.filter(object =>
+      object && typeof object==="object" && !object.instanceBatchGroup &&
+      (object.geometry?.vertices || object.webideGroup || object.children?.length)
+    );
+    objects.forEach((object,index)=>{
+      if(!object.webIDEId) object.webIDEId="scene-node-"+(nextSceneNodeId++);
+      object.parent=object.parent&&engine.scene.objects.includes(object.parent)?object.parent:null;
+    });
+    return objects;
+  }
+
+  function descendantsOf(object) {
+    const result=new Set();
+    const visit=parent=>{
+      for(const item of sceneObjects()){
+        if(item.parent===parent&&!result.has(item)){
+          result.add(item);
+          visit(item);
+        }
+      }
+    };
+    visit(object);
+    return result;
+  }
+
+  function createSceneTreeRow(object,index,depth) {
+    const row=root.createElement("button");
+    row.type="button";
+    row.className="tree-row";
+    row.dataset.sceneObjectId=object.webIDEId;
+    row.setAttribute("role","treeitem");
+    row.setAttribute("aria-level",String(depth+1));
+    row.setAttribute("aria-pressed",String(object===selectedObject));
+    row.setAttribute("aria-selected",String(object===selectedObject));
+    row.classList.toggle("is-hidden",object.visible===false);
+    row.draggable=true;
+    const dot=root.createElement("span");
+    dot.className="object-dot "+(object.geometry?"mesh-dot":"camera-dot");
+    const label=root.createElement("span");
+    label.className="scene-node-name";
+    const names={Ground:"地面",Grid:"グリッド","Hero Cube":"キューブ","Pearl Sphere":"球体",Pyramid:"ピラミッド"};
+    label.textContent=names[object.name]||object.name||("オブジェクト "+(index+1));
+    const group=sceneObjects().some(item=>item.parent===object);
+    if(group) row.insertAdjacentText("beforeend"," ▾");
+    row.append(dot,label);
+    row.addEventListener("click",()=>selectObject(object));
+    row.addEventListener("keydown",event=>{
+      if(event.key==="Enter"||event.key===" "){event.preventDefault();selectObject(object);}
+    });
+    row.addEventListener("dragstart",event=>{
+      event.dataTransfer?.setData("application/x-webide-scene-node",object.webIDEId);
+      if(event.dataTransfer) event.dataTransfer.effectAllowed="move";
+    });
+    row.addEventListener("dragover",event=>{
+      const movingId=event.dataTransfer?.getData("application/x-webide-scene-node");
+      if(movingId&&movingId!==object.webIDEId&&!descendantsOf(selectedObject||object).has(object)){
+        event.preventDefault();
+        row.classList.add("is-drag-over");
+      }
+    });
+    row.addEventListener("dragleave",()=>row.classList.remove("is-drag-over"));
+    row.addEventListener("drop",event=>{
+      event.preventDefault();
+      row.classList.remove("is-drag-over");
+      const movingId=event.dataTransfer?.getData("application/x-webide-scene-node");
+      const moving=sceneObjects().find(item=>item.webIDEId===movingId);
+      if(!moving||moving===object||descendantsOf(moving).has(object)) return;
+      try{
+        engine.setObjectParent(moving,object);
+        renderSceneTree();
+        selectObject(moving);
+      }catch(error){toast("階層を変更できません："+error.message);}
+    });
+    return row;
   }
 
   function renderSceneTree() {
     if (!engine) return;
-    const containers = [
+    const objects=sceneObjects();
+    const containers=[
       find(".scene-tree"),
       find('[data-drawer-content="hierarchy"] .tree-list')
     ].filter(Boolean);
-    containers.forEach(container => {
+    containers.forEach(container=>{
       container.replaceChildren();
-      sceneObjects().forEach(({ object, index }) => {
-        const row = root.createElement("button");
-        row.type = "button";
-        row.className = "tree-row";
-        row.dataset.sceneObjectId = String(index);
-        row.setAttribute("aria-pressed", String(object === selectedObject));
-        row.classList.toggle("is-hidden", object.visible === false);
-        const dot = root.createElement("span");
-        dot.className = "object-dot mesh-dot";
-        const label = root.createElement("span");
-        const names = { Ground: "地面", Grid: "グリッド", "Hero Cube": "キューブ", "Pearl Sphere": "球体", Pyramid: "ピラミッド" };
-        label.textContent = names[object.name] || object.name || ("オブジェクト " + (index + 1));
-        row.append(dot, label);
-        row.addEventListener("click", () => selectObject(object));
-        container.append(row);
-      });
+      const visited=new Set();
+      const appendBranch=(parent,parentNode,depth)=>{
+        const children=objects.filter(item=>(item.parent||null)===parent);
+        children.forEach((object,index)=>{
+          if(visited.has(object)) return;
+          visited.add(object);
+          const node=root.createElement("div");
+          node.className="scene-tree-node";
+          node.append(createSceneTreeRow(object,index,depth));
+          const nested=objects.some(item=>item.parent===object);
+          if(nested){
+            const childList=root.createElement("div");
+            childList.className="tree-children";
+            appendBranch(object,childList,depth+1);
+            node.append(childList);
+          }
+          parentNode.append(node);
+        });
+      };
+      appendBranch(null,container,0);
+      for(const object of objects){
+        if(!visited.has(object)){
+          const node=root.createElement("div");
+          node.className="scene-tree-node";
+          node.append(createSceneTreeRow(object,objects.indexOf(object),0));
+          container.append(node);
+        }
+      }
     });
+  }
+
+  function updateParentControls(container,object) {
+    const select=container.querySelector("[data-parent-select]");
+    if(!select)return;
+    select.replaceChildren();
+    const none=root.createElement("option");
+    none.value="";none.textContent="なし（ルート）";
+    select.append(none);
+    const excluded=object?descendantsOf(object):new Set();
+    for(const candidate of sceneObjects()){
+      if(candidate===object||excluded.has(candidate)) continue;
+      const option=root.createElement("option");
+      option.value=candidate.webIDEId;
+      option.textContent=candidate.name||"無題オブジェクト";
+      select.append(option);
+    }
+    select.disabled=!object;
+    select.value=object?.parent?.webIDEId||"";
+    if(select.dataset.bound!=="true"){
+      select.dataset.bound="true";
+      select.addEventListener("change",()=>{
+        if(!selectedObject||!engine)return;
+        const parent=sceneObjects().find(item=>item.webIDEId===select.value)||null;
+        try{
+          engine.setObjectParent(selectedObject,parent);
+          updateInspector(selectedObject);
+          renderSceneTree();
+          toast(parent?"親オブジェクトを設定しました。":"ルート階層へ移動しました。");
+        }catch(error){toast("親子関係を変更できません："+error.message);updateInspector(selectedObject);}
+      });
+    }
   }
 
   function bindTransformFields(container) {
