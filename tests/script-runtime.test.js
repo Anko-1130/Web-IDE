@@ -24,8 +24,8 @@ test("TypeScript subset transpiles the Web IDE starter component into valid Java
 });
 
 test("transpiler rejects module imports, exports, and oversized source", () => {
-  assert.throws(()=>transpileTypeScriptSubset("import x from './x.js';"), error=>error.message.includes("import / export") export/);
-  assert.throws(()=>transpileTypeScriptSubset("export class X extends Component {}"), error=>error.message.includes("import / export") export/);
+  assert.throws(()=>transpileTypeScriptSubset("import x from './x.js';"), error=>error.message.includes("import / export"));
+  assert.throws(()=>transpileTypeScriptSubset("export class X extends Component {}"), error=>error.message.includes("import / export"));
   assert.throws(()=>transpileTypeScriptSubset(" ".repeat(500_001)),/500 KB/);
 });
 
