@@ -1622,13 +1622,85 @@ export class WebGL2Backend {
     this.environmentReady=true;
   }
 
+  disposeMaterialMapArrays() {
+    for(const resource of this.materialMapArrays.values()) resource.dispose?.();
+    this.materialMapArrays.clear();
+    this.defaultMaterialMapArray?.dispose?.();
+    this.defaultMaterialMapArray=null;
+  }
+
   setMaterialTexture(id, resource) {
     if(!id) return;
-    if(!resource) {
-      this.materialTextures.delete(id);
-      return;
+    if(resource) this.materialTextures.set(id,resource);
+    else this.materialTextures.delete(id);
+    this.disposeMaterialMapArrays();
+  }
+
+  getMaterialMapArray(material) {
+    const roles=["baseColorMap","normalMap","metallicRoughnessMap","emissiveMap","occlusionMap"];
+    const ids=roles.map(role=>material?.[role]?.id||material?.[role]||"");
+    const key=ids.join("|");
+    if(!ids.some(Boolean) && this.defaultMaterialMapArray) return this.defaultMaterialMapArray;
+    if(ids.some(Boolean) && this.materialMapArrays.has(key)) return this.materialMapArrays.get(key);
+    const gl=this.gl;
+    const resources=ids.map(id=>id?this.materialTextures.get(id):null);
+    const width=Math.max(1,...resources.filter(Boolean).map(item=>item.width));
+    const height=Math.max(1,...resources.filter(Boolean).map(item=>item.height));
+    const maxSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if(width>maxSize||height>maxSize) throw new RangeError("Material texture dimensions exceed the WebGL2 texture limit.");
+    const levels=Math.floor(Math.log2(Math.max(width,height)))+1;
+    const texture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,texture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY,levels,gl.RGBA8,width,height,5);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    const previousRead=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const previousDraw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const previousViewport=gl.getParameter(gl.VIEWPORT);
+    const previousActive=gl.getParameter(gl.ACTIVE_TEXTURE);
+    const readFramebuffer=this.materialMapReadFramebuffer||(this.materialMapReadFramebuffer=gl.createFramebuffer());
+    const drawFramebuffer=this.materialMapDrawFramebuffer||(this.materialMapDrawFramebuffer=gl.createFramebuffer());
+    const defaults=[
+      [1,1,1,1],[0.5,0.5,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,1]
+    ];
+    try {
+      for(let layer=0;layer<5;layer++) {
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,drawFramebuffer);
+        gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,texture,0,layer);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        if(gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error("Material texture array framebuffer is incomplete.");
+        }
+        if(resources[layer]) {
+          const source=resources[layer];
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER,readFramebuffer);
+          gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,source.texture,0);
+          gl.readBuffer(gl.COLOR_ATTACHMENT0);
+          if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
+            throw new Error("Source material texture framebuffer is incomplete.");
+          }
+          gl.blitFramebuffer(0,0,source.width,source.height,0,0,width,height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
+        } else {
+          gl.clearBufferfv(gl.COLOR,0,new Float32Array(defaults[layer]));
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,texture);
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    } catch(error) {
+      gl.deleteTexture(texture);
+      throw error;
+    } finally {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,previousRead);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,previousDraw);
+      gl.viewport(previousViewport[0],previousViewport[1],previousViewport[2],previousViewport[3]);
+      gl.activeTexture(previousActive);
     }
-    this.materialTextures.set(id,resource);
+    const result={texture,width,height,dispose:()=>gl.deleteTexture(texture)};
+    if(ids.some(Boolean)) this.materialMapArrays.set(key,result);
+    else this.defaultMaterialMapArray=result;
+    return result;
   }
 
   async uploadTexture(asset) {
@@ -1637,7 +1709,7 @@ export class WebGL2Backend {
     const texture=gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D,texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.SRGB8_ALPHA8,gl.RGBA,gl.UNSIGNED_BYTE,asset.bitmap);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,asset.bitmap);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -1860,11 +1932,10 @@ export class WebGL2Backend {
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
       gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
       gl.uniform4f(this.uniforms.uWeather,weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0);
-      const textureId=material.baseColorMap?.id||material.baseColorMap;
-      const textureResource=textureId?this.materialTextures.get(textureId):null;
+      const textureArray=this.getMaterialMapArray(material);
       gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D,textureResource?.texture||this.whiteTexture);
-      gl.uniform1f(this.uniforms.uHasBaseColorMap,textureResource?1:0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,textureArray.texture);
+      gl.uniform2f(this.uniforms.uMapParams,material.normalScale??1,material.occlusionStrength??1);
       gl.bindVertexArray(resource.vao);
       gl.drawArraysInstanced(resource.topology==="line-list"?gl.LINES:gl.TRIANGLES,0,resource.count,batch.instanceCount);
       this.drawCalls++;
@@ -2022,11 +2093,10 @@ export class WebGL2Backend {
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
       const weather = scene.weather || {};
       gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
-      const textureId=material.baseColorMap?.id||material.baseColorMap;
-      const textureResource=textureId?this.materialTextures.get(textureId):null;
+      const textureArray=this.getMaterialMapArray(material);
       gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D,textureResource?.texture||this.whiteTexture);
-      gl.uniform1f(this.uniforms.uHasBaseColorMap,textureResource?1:0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,textureArray.texture);
+      gl.uniform2f(this.uniforms.uMapParams,material.normalScale??1,material.occlusionStrength??1);
       if (batch.transparent) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -2171,6 +2241,9 @@ export class WebGL2Backend {
     if(this.whiteTexture) this.gl.deleteTexture(this.whiteTexture);
     for(const resource of this.materialTextures.values()) resource.dispose?.();
     this.materialTextures.clear();
+    this.disposeMaterialMapArrays();
+    if(this.materialMapReadFramebuffer) this.gl.deleteFramebuffer(this.materialMapReadFramebuffer);
+    if(this.materialMapDrawFramebuffer) this.gl.deleteFramebuffer(this.materialMapDrawFramebuffer);
     if (this.shadowFramebuffer) this.gl.deleteFramebuffer(this.shadowFramebuffer);
     if (this.shadowProgram) this.gl.deleteProgram(this.shadowProgram);
     if (this.program) this.gl.deleteProgram(this.program);
