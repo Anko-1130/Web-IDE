@@ -1,0 +1,1556 @@
+import { createCube, createSphere, createPlane, createPyramid } from "./geometry.js";
+
+export class TextHistory {
+  constructor(value = "", limit = 80, maxStoredChars = 1_500_000) {
+    this.limit = Math.max(10, limit);
+    this.maxStoredChars = Math.max(1, maxStoredChars);
+    this.undoStack = [];
+    this.redoStack = [];
+    this.undoStoredChars = 0;
+    this.redoStoredChars = 0;
+    this.current = { value: String(value), start: 0, end: 0 };
+    this.lastInputType = "";
+    this.lastChangeAt = 0;
+  }
+
+  pushSnapshot(stack, snapshot, direction) {
+    const copy = { ...snapshot };
+    stack.push(copy);
+    if (direction === "undo") this.undoStoredChars += copy.value.length;
+    else this.redoStoredChars += copy.value.length;
+    const overLimit = () => stack.length > this.limit ||
+      (direction === "undo" ? this.undoStoredChars : this.redoStoredChars) > this.maxStoredChars;
+    while (stack.length > 1 && overLimit()) {
+      const removed = stack.shift();
+      if (direction === "undo") this.undoStoredChars -= removed.value.length;
+      else this.redoStoredChars -= removed.value.length;
+    }
+  }
+
+  record(value, start, end, inputType = "insertText", now = Date.now()) {
+    const next = { value: String(value), start: Number(start) || 0, end: Number(end) || 0 };
+    if (next.value === this.current.value) {
+      this.current.start = next.start;
+      this.current.end = next.end;
+      return false;
+    }
+    const groupable = inputType === "insertText" ||
+      inputType === "deleteContentBackward" ||
+      inputType === "deleteContentForward";
+    const previousGroupable = this.lastInputType === "insertText" ||
+      this.lastInputType === "deleteContentBackward" ||
+      this.lastInputType === "deleteContentForward";
+    const group = groupable && previousGroupable &&
+      inputType === this.lastInputType && now - this.lastChangeAt <= 700;
+    if (!group) this.pushSnapshot(this.undoStack, this.current, "undo");
+    this.redoStack.length = 0;
+    this.redoStoredChars = 0;
+    this.current = next;
+    this.lastInputType = inputType;
+    this.lastChangeAt = now;
+    return true;
+  }
+
+  undo() {
+    if (!this.undoStack.length) return null;
+    this.pushSnapshot(this.redoStack, this.current, "redo");
+    this.current = this.undoStack.pop();
+    this.undoStoredChars -= this.current.value.length;
+    this.lastInputType = "";
+    this.lastChangeAt = 0;
+    return { ...this.current };
+  }
+
+  redo() {
+    if (!this.redoStack.length) return null;
+    this.pushSnapshot(this.undoStack, this.current, "undo");
+    this.current = this.redoStack.pop();
+    this.redoStoredChars -= this.current.value.length;
+    this.lastInputType = "";
+    this.lastChangeAt = 0;
+    return { ...this.current };
+  }
+
+  reset(value, start = 0, end = start) {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.undoStoredChars = 0;
+    this.redoStoredChars = 0;
+    this.current = { value: String(value), start, end };
+    this.lastInputType = "";
+    this.lastChangeAt = 0;
+  }
+}
+
+const STORAGE_KEY = "webide.workspace.v1";
+const MAX_DOCUMENTS = 24;
+const MAX_DOCUMENT_CHARS = 750000;
+const MAX_LOCAL_STORAGE_CHARS = 1800000;
+
+function safeName(value) {
+  const cleaned = String(value || "無題.ts")
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 64);
+  return cleaned || "無題.ts";
+}
+
+function createId() {
+  return "doc-" + Date.now().toString(36) + "-" + (++createId.counter).toString(36);
+}
+createId.counter = 0;
+
+function readWorkspace(storage, fallbackName, fallbackContent) {
+  try {
+    const raw = storage && storage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed.version !== 1 || !Array.isArray(parsed.documents)) return null;
+    const documents = parsed.documents
+      .filter(item => item && typeof item.name === "string" &&
+        typeof item.content === "string" && item.content.length <= MAX_DOCUMENT_CHARS)
+      .slice(0, MAX_DOCUMENTS)
+      .map(item => ({
+        id: typeof item.id === "string" ? item.id : createId(),
+        name: safeName(item.name),
+        content: item.content,
+        dirty: false
+      }));
+    if (!documents.length) return null;
+    const activeId = documents.some(item => item.id === parsed.activeId)
+      ? parsed.activeId : documents[0].id;
+    return { documents, activeId, preferences: parsed.preferences || {} };
+  } catch {
+    return null;
+  }
+}
+
+function installStyles(root = document) {
+  if (root.getElementById("workspaceInteractionStyles")) return;
+  const style = root.createElement("style");
+  style.id = "workspaceInteractionStyles";
+  style.textContent = [
+    ".document-tab{position:relative;max-width:220px;min-width:96px;padding:0 5px 0 9px;cursor:pointer}",
+    ".document-tab[aria-selected=true]{background:#1a1b1e;color:#e4e6e8;border-top-color:#aebbc5}",
+    ".document-tab-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:left;background:transparent;color:inherit;font-size:10px}",
+    ".tab-close{width:22px;height:22px;flex:0 0 auto;border-radius:3px}",
+    ".tab-close:hover{background:#3a3030;color:#f0b5a9}",
+    ".workspace-toast{position:fixed;z-index:1000;left:50%;bottom:28px;transform:translateX(-50%);max-width:min(92vw,560px);padding:10px 14px;border:1px solid #51565d;border-radius:6px;background:#25282d;color:#e7eaed;box-shadow:0 8px 28px #0008;font:12px/1.5 var(--ui);text-align:center}",
+    ".workspace-modal-backdrop{position:fixed;z-index:1100;inset:0;display:grid;place-items:center;padding:18px;background:#080a0dcc}",
+    ".workspace-modal{width:min(460px,100%);max-height:min(80vh,680px);overflow:auto;padding:18px;border:1px solid #41454b;border-radius:8px;background:#22252a;box-shadow:0 18px 70px #0009}",
+    ".workspace-modal h2{margin:0 0 14px;font-size:16px;color:#edf0f2}",
+    ".workspace-modal p{color:#aeb5bd;line-height:1.6}",
+    ".workspace-modal-row{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0;padding:10px 0;border-bottom:1px solid #34383d}",
+    ".workspace-modal-row label{color:#d4d9de}",
+    ".workspace-modal input[type=range]{width:150px;accent-color:#aebbc5}",
+    ".workspace-modal select{background:#17191c;color:#e6e9ec;border:1px solid #454a50;border-radius:4px;padding:6px}",
+    ".workspace-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}",
+    ".workspace-modal button{padding:7px 12px;border:1px solid #454a50;border-radius:4px;background:#30343a;color:#e6e9ec}",
+    ".workspace-modal button.primary{background:#46545e;border-color:#62727d}",
+    ".workspace-find{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #34383d;background:#25282c}",
+    ".workspace-find input{min-width:0;flex:1;padding:7px 9px;border:1px solid #454a50;border-radius:4px;background:#17191c;color:#edf0f2}",
+    ".workspace-find button{padding:6px 9px;border:1px solid #454a50;border-radius:4px;background:#30343a;color:#dce1e5}",
+    ".console-entry{padding:4px 10px;border-bottom:1px solid #2b3036;color:#bfc7cf;font:11px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}",
+    ".console-entry[data-level=error]{color:#f2a29a}",
+    ".console-entry[data-level=warning]{color:#e7c17c}",
+    ".console-placeholder{padding:10px 12px;color:#929aa3;font-size:11px}",
+    ".tree-row[data-scene-object-id]{cursor:pointer}",
+    ".tree-row[data-scene-object-id]:focus-visible{outline:1px solid #aebbc5}",
+    ".inspector-content input[data-transform-kind],.mobile-inspector-content input[data-transform-kind]{min-width:0;width:100%}",
+    ".tool-button:focus-visible,.document-tab:focus-visible{outline:1px solid #aebbc5;outline-offset:1px}",
+    ".component-section .component-heading{cursor:pointer}",
+    ".workspace-find[hidden],.workspace-toast[hidden],.tree-children[hidden]{display:none!important}",
+    ".editor-save-state{color:#8fae9a}",
+    ".status-dot.has-errors{background:#ff727e;box-shadow:0 0 0 2px #ff727e33}",
+    ".editor-cursor-status{color:#929aa3}",
+    ".material-color-input{width:48px;height:28px;padding:2px;border:1px solid #454a50;border-radius:4px;background:#17191c}",
+    ".material-number-input{width:88px;max-width:45%;font-variant-numeric:tabular-nums}",
+    ".tree-row.is-hidden{opacity:.48}",
+    ".object-header .mesh-icon{display:grid;place-items:center}",
+    ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}"
+  ].join("");
+  root.head.append(style);
+}
+
+export function initializeEditorWorkspace(root = document) {
+  const codeInput = root.getElementById("codeInput");
+  const tabBar = root.querySelector(".document-tabs");
+  if (!codeInput || !tabBar) return null;
+  installStyles(root);
+
+  const storage = (() => {
+    try { return root.defaultView?.localStorage || globalThis.localStorage; }
+    catch { return null; }
+  })();
+  const initialContent = codeInput.value;
+  const restored = readWorkspace(storage, "PlayerController.ts", initialContent);
+  let documents = restored?.documents || [{
+    id: createId(), name: "PlayerController.ts", content: initialContent, dirty: true
+  }];
+  let activeId = restored?.activeId || documents[0].id;
+  let engine = null;
+  let selectedObject = null;
+  let selectedTool = "select";
+  let snapEnabled = false;
+  let transformSpace = "world";
+  let saveTimer = 0;
+  let toastTimer = 0;
+  let runtimeErrorCount = 0;
+  let autoSave = restored?.preferences?.autoSave !== false;
+  let fontSize = Number.isFinite(restored?.preferences?.fontSize)
+    ? Math.max(10, Math.min(18, restored.preferences.fontSize)) : 12;
+  let indentWidth = restored?.preferences?.indentWidth === 4 ? 4 : 2;
+
+  const find = selector => root.querySelector(selector);
+  const getActive = () => documents.find(item => item.id === activeId) || documents[0];
+  let history = new TextHistory(getActive().content);
+  const newTabButton = tabBar.querySelector(".new-tab");
+  const docActions = tabBar.querySelector(".document-actions");
+
+  function toast(message) {
+    let node = root.getElementById("workspaceToast");
+    if (!node) {
+      node = root.createElement("div");
+      node.id = "workspaceToast";
+      node.className = "workspace-toast";
+      node.setAttribute("role", "status");
+      node.setAttribute("aria-live", "polite");
+      root.body.append(node);
+    }
+    node.textContent = message;
+    node.hidden = false;
+    root.defaultView.clearTimeout(toastTimer);
+    toastTimer = root.defaultView.setTimeout(() => { node.hidden = true; }, 3200);
+  }
+
+  function updateDirtyUI() {
+    const active = getActive();
+    const dot = find(".editor-status-unsaved");
+    if (dot) dot.hidden = !active.dirty;
+    tabBar.querySelectorAll("[data-document-id]").forEach(tab => {
+      const item = documents.find(doc => doc.id === tab.dataset.documentId);
+      const mark = tab.querySelector(".unsaved-dot");
+      if (mark) mark.hidden = !item?.dirty;
+      tab.setAttribute("aria-selected", String(tab.dataset.documentId === activeId));
+      tab.classList.toggle("is-active", tab.dataset.documentId === activeId);
+    });
+    const saveLabel = find("#editorSaveState");
+    if (saveLabel) saveLabel.textContent = active.dirty ? "未保存" : "ブラウザー内に保存済み";
+    const undoButton = find("#undoButton");
+    const redoButton = find("#redoButton");
+    if (undoButton) {
+      undoButton.disabled = history.undoStack.length === 0;
+      undoButton.setAttribute("aria-disabled", String(undoButton.disabled));
+    }
+    if (redoButton) {
+      redoButton.disabled = history.redoStack.length === 0;
+      redoButton.setAttribute("aria-disabled", String(redoButton.disabled));
+    }
+  }
+
+  function persist(showMessage = false) {
+    if (!storage || typeof storage.setItem !== "function") {
+      toast("このブラウザーではローカル保存を利用できません。");
+      return false;
+    }
+    const payload = JSON.stringify({
+      version: 1,
+      activeId,
+      preferences: { autoSave, fontSize, indentWidth },
+      documents: documents.map(({ id, name, content }) => ({ id, name, content }))
+    });
+    if (payload.length > MAX_LOCAL_STORAGE_CHARS) {
+      toast("保存容量の上限に近いため、タブを整理してください。");
+      return false;
+    }
+    try {
+      storage.setItem(STORAGE_KEY, payload);
+      documents.forEach(item => { item.dirty = false; });
+      updateDirtyUI();
+      if (showMessage) toast("下書きをこのブラウザーに保存しました。GitHubには同期されません。");
+      return true;
+    } catch (error) {
+      toast("ローカル保存に失敗しました：" + (error?.message || "保存領域を確認してください。"));
+      return false;
+    }
+  }
+
+  function queueSave() {
+    root.defaultView.clearTimeout(saveTimer);
+    if (!autoSave) return;
+    saveTimer = root.defaultView.setTimeout(() => persist(false), 650);
+  }
+
+  function syncHighlight() {
+    codeInput.dispatchEvent(new root.defaultView.Event("input", { bubbles: true }));
+    updateCursor();
+  }
+
+  function updateCursor() {
+    const before = codeInput.value.slice(0, codeInput.selectionStart);
+    const line = before.split("\n").length;
+    const column = before.length - before.lastIndexOf("\n");
+    const value = "行 " + line + "、列 " + column;
+    const cursor = find("#editorCursorStatusText");
+    const status = find("#editorPositionStatus");
+    if (cursor) cursor.textContent = value;
+    if (status) status.textContent = value;
+    const indentStatus = find("#editorIndentStatus");
+    if (indentStatus) indentStatus.textContent = "インデント: " + indentWidth + " スペース";
+  }
+
+  function renderTabs() {
+    tabBar.querySelectorAll(".document-tab").forEach(node => node.remove());
+    documents.forEach(item => {
+      const tab = root.createElement("div");
+      tab.className = "document-tab" + (item.id === activeId ? " is-active" : "");
+      tab.dataset.documentId = item.id;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("tabindex", "0");
+      tab.setAttribute("aria-selected", String(item.id === activeId));
+      const type = root.createElement("span");
+      type.className = "file-type ts";
+      type.textContent = "TS";
+      const label = root.createElement("button");
+      label.type = "button";
+      label.className = "document-tab-label";
+      label.textContent = item.name;
+      label.setAttribute("aria-label", item.name + " を開く");
+      const dot = root.createElement("span");
+      dot.className = "unsaved-dot";
+      dot.hidden = !item.dirty;
+      dot.title = "未保存の変更";
+      const close = root.createElement("button");
+      close.type = "button";
+      close.className = "tab-close";
+      close.textContent = "×";
+      close.title = "タブを閉じる";
+      close.setAttribute("aria-label", item.name + " を閉じる");
+      tab.append(type, label, dot, close);
+      tab.addEventListener("click", event => {
+        if (event.target.closest(".tab-close")) closeDocument(item.id);
+        else activateDocument(item.id);
+      });
+      tab.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          activateDocument(item.id);
+        }
+      });
+      tabBar.insertBefore(tab, newTabButton || docActions || null);
+    });
+    updateDirtyUI();
+  }
+
+  function updateDocumentTitle() {
+    const active = getActive();
+    const breadcrumb = find(".breadcrumbs strong");
+    if (breadcrumb) breadcrumb.textContent = active.name;
+    const language = find(".language-status");
+    const languageName = /\.tsx?$/i.test(active.name) ? "TypeScript" : "テキスト";
+    if (language) language.textContent = languageName;
+    const statusLanguage = find("#editorLanguageStatus");
+    if (statusLanguage) statusLanguage.textContent = languageName;
+    const cursor = find("#editorCursorStatusText");
+    if (cursor) updateCursor();
+  }
+
+  function activateDocument(id) {
+    const next = documents.find(item => item.id === id);
+    if (!next || id === activeId) return;
+    const current = getActive();
+    current.content = codeInput.value;
+    activeId = id;
+    codeInput.value = next.content;
+    history = new TextHistory(next.content);
+    renderTabs();
+    updateDocumentTitle();
+    syncHighlight();
+    codeInput.focus();
+    if (autoSave) persist(false);
+  }
+
+  function createDocument(name) {
+    if (documents.length >= MAX_DOCUMENTS) {
+      toast("同時に開けるタブは " + MAX_DOCUMENTS + " 個までです。");
+      return;
+    }
+    const candidate = safeName(name || ("Script-" + (documents.length + 1) + ".ts"));
+    let finalName = candidate;
+    let suffix = 2;
+    while (documents.some(item => item.name.toLowerCase() === finalName.toLowerCase())) {
+      const dot = candidate.lastIndexOf(".");
+      finalName = dot > 0
+        ? candidate.slice(0, dot) + "-" + suffix + candidate.slice(dot)
+        : candidate + "-" + suffix;
+      suffix += 1;
+    }
+    const item = { id: createId(), name: finalName, content: "", dirty: true };
+    documents.push(item);
+    activeId = item.id;
+    codeInput.value = "";
+    history = new TextHistory("");
+    renderTabs();
+    updateDocumentTitle();
+    syncHighlight();
+    queueSave();
+    codeInput.focus();
+    const codeMode = find('[data-mode-button="code"]');
+    codeMode?.click();
+    toast("新しいローカル草稿「" + finalName + "」を作成しました。");
+    return item;
+  }
+
+  function closeDocument(id) {
+    if (documents.length === 1) {
+      toast("最後のタブは閉じられません。");
+      return;
+    }
+    const item = documents.find(doc => doc.id === id);
+    if (!item) return;
+    if (item.dirty && !root.defaultView.confirm("「" + item.name + "」には未保存の変更があります。タブを閉じますか？")) return;
+    const remaining = documents.filter(doc => doc.id !== id);
+    documents = remaining;
+    if (activeId === id) {
+      activeId = remaining[Math.max(0, remaining.length - 1)].id;
+      const active = getActive();
+      codeInput.value = active.content;
+      history = new TextHistory(active.content);
+      updateDocumentTitle();
+      syncHighlight();
+    }
+    renderTabs();
+    if (autoSave) persist(false);
+  }
+
+  function undo() {
+    const snapshot = history.undo();
+    if (!snapshot) { toast("これ以上元に戻せません。"); return; }
+    codeInput.value = snapshot.value;
+    codeInput.setSelectionRange(snapshot.start, snapshot.end);
+    const active = getActive();
+    active.content = snapshot.value;
+    active.dirty = true;
+    syncHighlight();
+    renderTabs();
+    queueSave();
+  }
+
+  function redo() {
+    const snapshot = history.redo();
+    if (!snapshot) { toast("やり直せる操作がありません。"); return; }
+    codeInput.value = snapshot.value;
+    codeInput.setSelectionRange(snapshot.start, snapshot.end);
+    const active = getActive();
+    active.content = snapshot.value;
+    active.dirty = true;
+    syncHighlight();
+    renderTabs();
+    queueSave();
+  }
+
+  function dispatchEditorInput(inputType, data) {
+    const InputEventConstructor = root.defaultView?.InputEvent;
+    const inputEvent = typeof InputEventConstructor === "function"
+      ? new InputEventConstructor("input", { bubbles: true, inputType, data })
+      : new root.defaultView.Event("input", { bubbles: true });
+    codeInput.dispatchEvent(inputEvent);
+  }
+
+  function setEditorText(next, start, end) {
+    codeInput.value = next;
+    codeInput.setSelectionRange(start, end);
+    codeInput.dispatchEvent(new root.defaultView.Event("input", { bubbles: true }));
+    codeInput.focus();
+  }
+
+  function indentSelection(outdent = false) {
+    const value = codeInput.value;
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    let lineEnd = value.indexOf("\n", end);
+    if (lineEnd < 0) lineEnd = value.length;
+    const block = value.slice(lineStart, lineEnd);
+    const lines = block.split("\n");
+    const indent = " ".repeat(indentWidth);
+    const changed = lines.map(line => {
+      if (outdent) return line.startsWith(indent) ? line.slice(indent.length) : line.replace(/^\t/, "");
+      return indent + line;
+    }).join("\n");
+    setEditorText(value.slice(0, lineStart) + changed + value.slice(lineEnd),
+      Math.max(lineStart, start + (outdent ? -indentWidth : indentWidth)),
+      Math.max(lineStart, end + (outdent ? -indentWidth * lines.length : indentWidth * lines.length)));
+  }
+
+  function duplicateCurrentLine() {
+    const value = codeInput.value;
+    const start = value.lastIndexOf("\n", Math.max(0, codeInput.selectionStart - 1)) + 1;
+    let end = value.indexOf("\n", codeInput.selectionStart);
+    if (end < 0) end = value.length;
+    const line = value.slice(start, end);
+    const insert = line + "\n";
+    setEditorText(value.slice(0, end) + insert + value.slice(end), start + insert.length, start + insert.length);
+  }
+
+  function openFindBar() {
+    let bar = find("#workspaceFindBar");
+    if (!bar) {
+      bar = root.createElement("div");
+      bar.id = "workspaceFindBar";
+      bar.className = "workspace-find";
+      const input = root.createElement("input");
+      input.type = "search";
+      input.placeholder = "このファイル内を検索";
+      input.setAttribute("aria-label", "検索語");
+      const count = root.createElement("span");
+      count.className = "find-count";
+      count.textContent = "0 件";
+      const next = root.createElement("button");
+      next.type = "button";
+      next.textContent = "次へ";
+      const close = root.createElement("button");
+      close.type = "button";
+      close.textContent = "閉じる";
+      bar.append(input, count, next, close);
+      const editorToolbar = find(".editor-toolbar");
+      editorToolbar?.after(bar);
+      const runSearch = backwards => {
+        const needle = input.value;
+        const haystack = codeInput.value.toLocaleLowerCase();
+        const term = needle.toLocaleLowerCase();
+        if (!term) { count.textContent = "0 件"; return; }
+        const positions = [];
+        let cursor = 0;
+        while ((cursor = haystack.indexOf(term, cursor)) !== -1) {
+          positions.push(cursor);
+          cursor += Math.max(1, term.length);
+        }
+        count.textContent = positions.length + " 件";
+        if (!positions.length) return;
+        const current = codeInput.selectionStart;
+        const index = backwards
+          ? [...positions].reverse().find(pos => pos < current) ?? positions[positions.length - 1]
+          : positions.find(pos => pos >= current) ?? positions[0];
+        codeInput.focus();
+        codeInput.setSelectionRange(index, index + term.length);
+      };
+      next.addEventListener("click", () => runSearch(false));
+      input.addEventListener("input", () => runSearch(false));
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter") { event.preventDefault(); runSearch(event.shiftKey); }
+        if (event.key === "Escape") { bar.hidden = true; codeInput.focus(); }
+      });
+      close.addEventListener("click", () => { bar.hidden = true; codeInput.focus(); });
+    }
+    bar.hidden = false;
+    bar.querySelector("input")?.focus();
+  }
+
+  function openModal(title, buildContent) {
+    closeModal();
+    const backdrop = root.createElement("div");
+    backdrop.className = "workspace-modal-backdrop";
+    backdrop.id = "workspaceModal";
+    backdrop.setAttribute("role", "presentation");
+    const panel = root.createElement("section");
+    panel.className = "workspace-modal";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-labelledby", "workspaceModalTitle");
+    const heading = root.createElement("h2");
+    heading.id = "workspaceModalTitle";
+    heading.textContent = title;
+    const body = root.createElement("div");
+    const footer = root.createElement("div");
+    footer.className = "workspace-modal-actions";
+    const close = root.createElement("button");
+    close.type = "button";
+    close.textContent = "閉じる";
+    close.addEventListener("click", closeModal);
+    panel.append(heading, body, footer);
+    footer.append(close);
+    backdrop.append(panel);
+    backdrop.addEventListener("click", event => {
+      if (event.target === backdrop) closeModal();
+    });
+    root.body.append(backdrop);
+    buildContent(body, footer);
+    close.focus();
+    return backdrop;
+  }
+
+  function closeModal() {
+    find("#workspaceModal")?.remove();
+  }
+  function appendConsoleEntry(level, message) {
+    if (level === "error") {
+      runtimeErrorCount += 1;
+      const errorStatus = find("#editorErrorStatus");
+      if (errorStatus) errorStatus.textContent = runtimeErrorCount + " 件のエラー";
+      find(".status-dot")?.classList.add("has-errors");
+    }
+    const panels = [
+      find('[data-dock-content="console"]'),
+      find('[data-sheet-content="console"]')
+    ].filter(Boolean);
+    if (!panels.length) return;
+    const timestamp = new Date().toLocaleTimeString();
+    panels.forEach(panel => {
+      panel.querySelector("[data-console-placeholder], .empty-console")?.remove();
+      const row = root.createElement("div");
+      row.className = "console-entry";
+      row.dataset.level = level === "error" || level === "warning" ? level : "log";
+      row.textContent = "[" + timestamp + "] " + String(message);
+      panel.append(row);
+      while (panel.querySelectorAll(".console-entry").length > 200) {
+        panel.querySelector(".console-entry")?.remove();
+      }
+    });
+    const desktopPanel = find('[data-dock-content="console"]');
+    const count = find(".dock-tabs .count-pill");
+    if (count && desktopPanel) count.textContent = String(desktopPanel.querySelectorAll(".console-entry").length);
+    const filter = find('[aria-label="コンソールを検索"]');
+    if (filter?.value) applyConsoleFilter(filter.value);
+  }
+
+  function applyConsoleFilter(query) {
+    const normalized = String(query || "").trim().toLocaleLowerCase();
+    find('[data-dock-content="console"]')?.querySelectorAll(".console-entry").forEach(row => {
+      row.hidden = normalized !== "" && !row.textContent.toLocaleLowerCase().includes(normalized);
+    });
+  }
+
+  function clearConsole() {
+    const panels = [
+      find('[data-dock-content="console"]'),
+      find('[data-sheet-content="console"]')
+    ].filter(Boolean);
+    if (!panels.length) return;
+    panels.forEach(panel => {
+      panel.replaceChildren();
+      const placeholder = root.createElement("div");
+      placeholder.className = "console-placeholder";
+      placeholder.dataset.consolePlaceholder = "";
+      placeholder.textContent = "コンソールの出力はありません。";
+      panel.append(placeholder);
+    });
+    const count = find(".dock-tabs .count-pill");
+    if (count) count.textContent = "0";
+    runtimeErrorCount = 0;
+    const errorStatus = find("#editorErrorStatus");
+    if (errorStatus) errorStatus.textContent = "エラーなし";
+    find(".status-dot")?.classList.remove("has-errors");
+    const filter = find('[aria-label="コンソールを検索"]');
+    if (filter) filter.value = "";
+    toast("コンソールの出力を消去しました。");
+  }
+
+  function toggleOutputPanel(_event, button) {
+    const dock = find(".bottom-dock");
+    if (!dock) return;
+    const collapsed = !dock.classList.contains("is-collapsed");
+    dock.classList.toggle("is-collapsed", collapsed);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.title = collapsed ? "出力パネルを展開" : "出力パネルを折りたたむ";
+    button.setAttribute("aria-label", button.title);
+  }
+
+  function toggleEnvironmentFog(_event, button) {
+    const enabled = button.getAttribute("aria-pressed") !== "true";
+    const setter = root.defaultView.webIDESetFogEnabled;
+    if (typeof setter !== "function") {
+      toast("環境設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    setter(enabled);
+  }
+
+  function syncEnvironmentControls(detail = {}) {
+    const preset = find("[data-environment-preset]");
+    const exposure = find('[data-environment-kind="exposure"]');
+    const exposureValue = find("#environmentExposureValue");
+    const fog = find("[data-environment-fog]");
+    if (Number.isInteger(detail.index) && preset) preset.value = String(detail.index);
+    if (Number.isFinite(detail.exposure)) {
+      if (exposure) exposure.value = String(detail.exposure);
+      if (exposureValue) exposureValue.textContent = Number(detail.exposure).toFixed(2);
+    }
+    const intensity = find('[data-environment-kind="intensity"]');
+    if (Number.isFinite(detail.intensity) && intensity) {
+      intensity.value = Number(detail.intensity).toFixed(2);
+    }
+    if (typeof detail.fogEnabled === "boolean" && fog) {
+      fog.classList.toggle("is-on", detail.fogEnabled);
+      fog.setAttribute("aria-pressed", String(detail.fogEnabled));
+    }
+  }
+
+  function applyEnvironmentPreset() {
+    const preset = find("[data-environment-preset]");
+    const apply = root.defaultView.webIDEApplyEnvironment;
+    if (!preset || typeof apply !== "function") {
+      toast("環境設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    apply(Number(preset.value));
+  }
+
+  function applyEnvironmentExposure() {
+    const exposure = find('[data-environment-kind="exposure"]');
+    const value = find("#environmentExposureValue");
+    const setter = root.defaultView.webIDESetExposure;
+    if (!exposure || typeof setter !== "function") {
+      toast("露出設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    const actual = setter(Number(exposure.value));
+    if (actual !== false && value) value.textContent = Number(actual).toFixed(2);
+  }
+
+  function applyEnvironmentIntensity() {
+    const input = find('[data-environment-kind="intensity"]');
+    const setter = root.defaultView.webIDESetEnvironmentIntensity;
+    if (!input || typeof setter !== "function") {
+      toast("環境光設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    const raw = input.value.trim();
+    const actual = setter(Number(raw));
+    if (actual === false || raw === "") {
+      toast("環境光の強度には 0 ～ 4 の数値を入力してください。");
+      return;
+    }
+    input.value = Number(actual).toFixed(2);
+  }
+
+
+  function openSettings() {
+    openModal("エディター設定", (body, footer) => {
+      const fontRow = root.createElement("div");
+      fontRow.className = "workspace-modal-row";
+      const fontLabel = root.createElement("label");
+      fontLabel.textContent = "コードの文字サイズ";
+      const fontControl = root.createElement("input");
+      fontControl.type = "range";
+      fontControl.min = "10";
+      fontControl.max = "18";
+      fontControl.value = String(fontSize);
+      const fontValue = root.createElement("span");
+      fontValue.textContent = fontSize + " px";
+      fontControl.addEventListener("input", () => {
+        fontSize = Number(fontControl.value);
+        fontValue.textContent = fontSize + " px";
+        applyPreferences();
+      });
+      fontRow.append(fontLabel, fontControl, fontValue);
+      const indentRow = root.createElement("div");
+      indentRow.className = "workspace-modal-row";
+      const indentLabel = root.createElement("label");
+      indentLabel.textContent = "インデント幅";
+      const indentSelect = root.createElement("select");
+      [2, 4].forEach(width => {
+        const option = root.createElement("option");
+        option.value = String(width);
+        option.textContent = width + " スペース";
+        option.selected = width === indentWidth;
+        indentSelect.append(option);
+      });
+      indentSelect.addEventListener("change", () => {
+        indentWidth = Number(indentSelect.value) === 4 ? 4 : 2;
+        applyPreferences();
+      });
+      indentRow.append(indentLabel, indentSelect);
+      const autoRow = root.createElement("div");
+      autoRow.className = "workspace-modal-row";
+      const autoLabel = root.createElement("label");
+      autoLabel.textContent = "ブラウザー内へ自動保存";
+      const autoCheck = root.createElement("input");
+      autoCheck.type = "checkbox";
+      autoCheck.checked = autoSave;
+      autoCheck.addEventListener("change", () => {
+        autoSave = autoCheck.checked;
+        if (autoSave) queueSave();
+        persist(false);
+      });
+      autoRow.append(autoLabel, autoCheck);
+      const note = root.createElement("p");
+      note.textContent = "コード草稿はこのブラウザーの保存領域に保存されます。GitHubや他の端末には自動同期されません。";
+      body.append(fontRow, indentRow, autoRow, note);
+      const save = root.createElement("button");
+      save.type = "button";
+      save.className = "primary";
+      save.textContent = "設定を保存";
+      save.addEventListener("click", () => { persist(false); closeModal(); toast("エディター設定を保存しました。"); });
+      footer.append(save);
+    });
+  }
+
+  function openCommandPalette() {
+    openModal("コマンド", (body) => {
+      const commands = [
+        ["保存", () => persist(true)],
+        ["現在のスクリプトをダウンロード", exportActiveDocument],
+        ["新しいスクリプト", () => createDocument()],
+        ["コード画面", () => find('[data-mode-button="code"]')?.click()],
+        ["シーン画面", () => find('[data-mode-button="scene"]')?.click()],
+        ["分割表示", () => toggleSplitMode()],
+        ["選択中のオブジェクトにフォーカス", () => focusSelection()],
+        ["オブジェクトを追加", openPrimitiveMenu],
+        ["エディター設定", () => openSettings()]
+      ];
+      commands.forEach(([label, action]) => {
+        const button = root.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.margin = "5px 0";
+        button.addEventListener("click", () => { closeModal(); action(); });
+        body.append(button);
+      });
+      const hint = root.createElement("p");
+      hint.textContent = "Ctrl / ⌘ + Shift + P でいつでも開けます。";
+      body.append(hint);
+    });
+  }
+
+  function sceneObjects() {
+    if (!engine?.scene?.objects) return [];
+    return engine.scene.objects
+      .map((object, index) => ({ object, index }))
+      .filter(({ object }) => object && object.geometry && !object.instanceBatchGroup);
+  }
+
+  function renderSceneTree() {
+    if (!engine) return;
+    const containers = [
+      find(".scene-tree"),
+      find('[data-drawer-content="hierarchy"] .tree-list')
+    ].filter(Boolean);
+    containers.forEach(container => {
+      container.replaceChildren();
+      sceneObjects().forEach(({ object, index }) => {
+        const row = root.createElement("button");
+        row.type = "button";
+        row.className = "tree-row";
+        row.dataset.sceneObjectId = String(index);
+        row.setAttribute("aria-pressed", String(object === selectedObject));
+        row.classList.toggle("is-hidden", object.visible === false);
+        const dot = root.createElement("span");
+        dot.className = "object-dot mesh-dot";
+        const label = root.createElement("span");
+        const names = { Ground: "地面", Grid: "グリッド", "Hero Cube": "キューブ", "Pearl Sphere": "球体", Pyramid: "ピラミッド" };
+        label.textContent = names[object.name] || object.name || ("オブジェクト " + (index + 1));
+        row.append(dot, label);
+        row.addEventListener("click", () => selectObject(object));
+        container.append(row);
+      });
+    });
+  }
+
+  function bindTransformFields(container) {
+    if (!container) return;
+    const groups = [...container.querySelectorAll(".vector-group")];
+    const kinds = ["position", "rotation", "scale"];
+    groups.forEach(group => {
+      const label = group.querySelector("label")?.textContent?.trim() || "";
+      const kind = label.includes("位置") ? "position" :
+        label.includes("回転") ? "rotation" :
+        label.includes("スケール") ? "scale" : null;
+      if (!kind || !kinds.includes(kind)) return;
+      [...group.querySelectorAll(".vector-fields input")].forEach((input, axis) => {
+        input.type = "number";
+        input.step = kind === "rotation" ? "1" : "0.01";
+        input.inputMode = "decimal";
+        input.dataset.transformKind = kind;
+        input.dataset.transformAxis = String(axis);
+        if (input.dataset.transformBound === "true") return;
+        input.dataset.transformBound = "true";
+        if (kind === "rotation" && axis !== 1) {
+          input.disabled = true;
+          input.title = "現在のレンダラーではY軸回転のみ編集できます。";
+        } else {
+          input.disabled = false;
+          input.addEventListener("change", () => applyTransformInput(input));
+        }
+      });
+    });
+  }
+
+  function colorToHex(color) {
+    const toSrgb = value => value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+    const channel = value => Math.max(0, Math.min(255, Math.round(toSrgb(Math.max(0, Number(value) || 0)) * 255)))
+      .toString(16).padStart(2, "0");
+    return "#" + channel(color?.[0]) + channel(color?.[1]) + channel(color?.[2]);
+  }
+
+  function colorFromHex(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return null;
+    const toLinear = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    return [1, 3, 5].map(index => toLinear(parseInt(hex.slice(index, index + 2), 16) / 255));
+  }
+
+  function applyMaterialInput(input) {
+    if (!selectedObject) return;
+    const kind = input.dataset.materialKind;
+    if (kind === "color") {
+      const color = colorFromHex(input.value);
+      if (!color) { updateInspector(selectedObject); return; }
+      selectedObject.color = color;
+      return;
+    }
+    const ranges = {
+      metalness: [0, 1],
+      roughness: [0.045, 1],
+      emissiveIntensity: [0, 100],
+      wetness: [0, 1],
+      puddleStrength: [0, 1],
+      rippleStrength: [0, 1]
+    };
+    const range = ranges[kind];
+    const raw = Number(input.value);
+    if (!range || input.value.trim() === "" || !Number.isFinite(raw)) {
+      updateInspector(selectedObject);
+      toast("マテリアル値には有効な数値を入力してください。");
+      return;
+    }
+    const value = Math.max(range[0], Math.min(range[1], raw));
+    selectedObject[kind] = value;
+    if (kind === "emissiveIntensity" && value > 0 && !selectedObject.emissiveColor) {
+      selectedObject.emissiveColor = [1, 1, 1];
+    }
+    updateInspector(selectedObject);
+  }
+
+  function bindMaterialFields(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-material-kind]").forEach(input => {
+      if (input.dataset.materialBound === "true") return;
+      input.dataset.materialBound = "true";
+      input.addEventListener("change", () => applyMaterialInput(input));
+    });
+  }
+
+  function toggleObjectVisibility(_event, button) {
+    if (!selectedObject) {
+      toast("シーン階層からオブジェクトを選択してください。");
+      return;
+    }
+    selectedObject.visible = selectedObject.visible === false;
+    updateInspector(selectedObject);
+    renderSceneTree();
+    toast(selectedObject.visible ? "オブジェクトを表示しました。" : "オブジェクトを非表示にしました。");
+  }
+
+  function openObjectActionsMenu() {
+    if (!selectedObject) { toast("シーン階層からオブジェクトを選択してください。"); return; }
+    openModal("オブジェクト操作", body => {
+      const commands = [
+        ["選択物にフォーカス", focusSelection],
+        ["複製", () => addPrimitive(selectedObject)],
+        ["削除", deleteSelection]
+      ];
+      commands.forEach(([label, action]) => {
+        const button = root.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.margin = "6px 0";
+        button.addEventListener("click", () => { closeModal(); action(); });
+        body.append(button);
+      });
+    });
+  }
+
+  function updateInspector(object) {
+    [find(".inspector-content"), find(".mobile-inspector-content")].filter(Boolean).forEach(container => {
+      const title = container.querySelector(".object-header strong") ||
+        (container === find(".mobile-inspector-content") ? null : null);
+      if (title) title.textContent = object?.name || "選択なし";
+      const type = container.querySelector(".object-header span");
+      if (type) type.textContent = object ? "メッシュ" : "オブジェクトを選択してください";
+      const drawerLabel = find(".drawer-object-label");
+      if (drawerLabel && container === find(".mobile-inspector-content")) {
+        drawerLabel.textContent = object?.name || "選択なし";
+      }
+      bindTransformFields(container);
+      bindMaterialFields(container);
+      const fields = [...container.querySelectorAll("input[data-transform-kind]")];
+      fields.forEach(input => {
+        if (!object) { input.value = ""; input.disabled = true; return; }
+        input.disabled = input.dataset.transformKind === "rotation" && input.dataset.transformAxis !== "1";
+        const axis = Number(input.dataset.transformAxis);
+        const kind = input.dataset.transformKind;
+        let value = 0;
+        if (kind === "position") value = object.position?.[axis] ?? 0;
+        if (kind === "scale") value = object.scale?.[axis] ?? 1;
+        if (kind === "rotation") value = axis === 1 ? (object.rotationY || 0) * 180 / Math.PI : 0;
+        input.value = Number(value).toFixed(2);
+      });
+      container.querySelectorAll("[data-material-kind]").forEach(input => {
+        const kind = input.dataset.materialKind;
+        input.disabled = !object;
+        if (!object) {
+          input.value = kind === "color" ? "#808080" : "";
+          return;
+        }
+        if (kind === "color") {
+          input.value = colorToHex(object.color || [0.5, 0.5, 0.5]);
+          return;
+        }
+        const value = object[kind] ?? (kind === "roughness" ? 1 : 0);
+        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : 2);
+      });
+      const visibility = container.querySelector("[data-object-visibility]");
+      if (visibility) {
+        const visible = object ? object.visible !== false : false;
+        visibility.disabled = !object;
+        visibility.classList.toggle("is-on", visible);
+        visibility.setAttribute("aria-pressed", String(visible));
+      }
+    });
+    const header = find(".object-header strong");
+    if (header && !object) header.textContent = "選択なし";
+  }
+
+  function selectObject(object) {
+    selectedObject = object || null;
+    renderSceneTree();
+    updateInspector(selectedObject);
+    if (selectedObject) {
+      toast("「" + (selectedObject.name || "オブジェクト") + "」を選択しました。");
+    }
+  }
+
+  function applyTransformInput(input) {
+    if (!selectedObject || !engine) return;
+    const value = Number(input.value);
+    if (!Number.isFinite(value) || Math.abs(value) > 1000000) {
+      updateInspector(selectedObject);
+      toast("変換値には -1,000,000 ～ 1,000,000 の数値を入力してください。");
+      return;
+    }
+    const kind = input.dataset.transformKind;
+    const axis = Number(input.dataset.transformAxis);
+    const step = kind === "rotation" ? 15 : kind === "scale" ? 0.1 : 0.5;
+    const adjusted = snapEnabled ? Math.round(value / step) * step : value;
+    if (kind === "position") selectedObject.position[axis] = adjusted;
+    if (kind === "scale") selectedObject.scale[axis] = adjusted;
+    if (kind === "rotation" && axis === 1) selectedObject.rotationY = adjusted * Math.PI / 180;
+    updateInspector(selectedObject);
+  }
+
+  function focusSelection() {
+    if (!selectedObject || !engine) {
+      toast("シーン階層からオブジェクトを選択してください。");
+      return;
+    }
+    if (typeof engine.focusObject !== "function" || !engine.focusObject(selectedObject)) {
+      toast("選択中のオブジェクトにフォーカスできません。");
+      return;
+    }
+    find('[data-mode-button="scene"]')?.click();
+    toast("選択中のオブジェクトにカメラを合わせました。");
+  }
+
+  function addPrimitive(source = null, definition = null) {
+    if (!engine?.scene?.objects) {
+      toast("3Dエンジンの初期化が完了していません。");
+      return;
+    }
+    const count = engine.scene.objects.filter(item => item?.webideCreated).length + 1;
+    const base = source || definition || {
+      name: "Cube " + count,
+      geometry: createCube(),
+      position: [0, 1, 0],
+      scale: [1, 1, 1],
+      color: [0.28, 0.48, 0.62],
+      metalness: 0.2,
+      roughness: 0.38,
+      rotationY: 0
+    };
+    const object = {
+      ...base,
+      name: source ? source.name + " の複製" : base.name.replace(/ [0-9]+$/, "") + " " + count,
+      position: [...base.position],
+      scale: [...base.scale],
+      color: [...(base.color || [0.5, 0.5, 0.5])],
+      webideCreated: true
+    };
+    engine.scene.objects.push(object);
+    renderSceneTree();
+    selectObject(object);
+    engine.focusObject?.(object);
+    toast(source ? "オブジェクトを複製しました。" : "「" + object.name + "」をシーンに追加しました。");
+  }
+
+  function openPrimitiveMenu() {
+    if (!engine) { toast("3Dエンジンの初期化が完了していません。"); return; }
+    const primitives = [
+      { name: "立方体", label: "立方体", geometry: () => createCube(), position: [0, 1, 0], color: [0.28, 0.48, 0.62], metalness: 0.2, roughness: 0.38 },
+      { name: "球体", label: "球体", geometry: () => createSphere(32, 20), position: [0, 1, 0], color: [0.62, 0.51, 0.36], metalness: 0.28, roughness: 0.24 },
+      { name: "平面", label: "平面", geometry: () => createPlane(4), position: [0, 0, 0], color: [0.32, 0.38, 0.4], metalness: 0.05, roughness: 0.78 },
+      { name: "ピラミッド", label: "ピラミッド", geometry: () => createPyramid(), position: [0, 1, 0], color: [0.32, 0.48, 0.37], metalness: 0.1, roughness: 0.62 }
+    ];
+    openModal("オブジェクトを追加", (body) => {
+      const note = root.createElement("p");
+      note.textContent = "選択したプリミティブを現在のシーンに追加します。追加後はインスペクターで位置・回転・スケール・マテリアルを編集できます。";
+      body.append(note);
+      primitives.forEach(item => {
+        const button = root.createElement("button");
+        button.type = "button";
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.margin = "6px 0";
+        button.textContent = item.label;
+        button.addEventListener("click", () => {
+          closeModal();
+          addPrimitive(null, {
+            name: item.name,
+            geometry: item.geometry(),
+            position: [...item.position],
+            scale: [1, 1, 1],
+            color: [...item.color],
+            metalness: item.metalness,
+            roughness: item.roughness,
+            rotationY: 0
+          });
+        });
+        body.append(button);
+      });
+    });
+  }
+
+  function exportActiveDocument() {
+    const active = getActive();
+    try {
+      const BlobConstructor = root.defaultView.Blob;
+      const urlApi = root.defaultView.URL;
+      const blob = new BlobConstructor([codeInput.value], { type: "text/plain;charset=utf-8" });
+      const url = urlApi.createObjectURL(blob);
+      const link = root.createElement("a");
+      link.href = url;
+      link.download = safeName(active.name);
+      link.hidden = true;
+      root.body.append(link);
+      link.click();
+      link.remove();
+      root.defaultView.setTimeout(() => urlApi.revokeObjectURL(url), 1000);
+      toast("「" + active.name + "」をダウンロードしました。");
+    } catch (error) {
+      toast("ファイルを書き出せませんでした：" + (error?.message || "ブラウザーを確認してください。"));
+    }
+  }
+
+  function deleteSelection() {
+    if (!selectedObject || !engine) return;
+    if (!selectedObject.webideCreated) {
+      toast("初期シーンのオブジェクトは削除できません。追加したオブジェクトのみ削除できます。");
+      return;
+    }
+    const index = engine.scene.objects.indexOf(selectedObject);
+    if (index < 0) return;
+    const removed = selectedObject;
+    engine.scene.objects.splice(index, 1);
+    selectedObject = null;
+    renderSceneTree();
+    updateInspector(null);
+    toast("「" + removed.name + "」を削除しました。");
+  }
+
+  function setTool(tool) {
+    if (!["select", "move", "rotate", "scale"].includes(tool)) return;
+    selectedTool = tool;
+    root.querySelectorAll(".tool-button[data-tool]").forEach(button => {
+      const active = button.dataset.tool === tool;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    const names = { select: "選択", move: "移動", rotate: "回転", scale: "拡大・縮小" };
+    const toolsLabel = find("#activeToolLabel");
+    if (toolsLabel) toolsLabel.textContent = names[tool];
+    toast(names[tool] + "ツールを選択しました。数値入力はインスペクターから行えます。");
+  }
+
+  function toggleSplitMode() {
+    if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
+      toast("分割表示は画面幅 1024 px 以上で利用できます。");
+      return;
+    }
+    const isSplit = root.body.dataset.mode === "split";
+    find('[data-mode-button="' + (isSplit ? "code" : "split") + '"]')?.click();
+  }
+
+  function registerButton(selector, handler, capture = true) {
+    root.querySelectorAll(selector).forEach(button => {
+      button.dataset.webideHandled = "true";
+      button.addEventListener("click", event => {
+        if (capture) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        handler(event, button);
+      }, capture);
+    });
+  }
+
+  function handleAssetTile(_event, button) {
+    const label = button.textContent.trim();
+    if (/メッシュ|Meshes/i.test(label)) {
+      openPrimitiveMenu();
+      return;
+    }
+    if (/マテリアル|Materials/i.test(label)) {
+      if (!engine) { toast("3Dエンジンの初期化が完了していません。"); return; }
+      const object = selectedObject ||
+        sceneObjects().find(({ object: item }) => item.name === "Hero Cube")?.object ||
+        sceneObjects()[0]?.object;
+      if (!object) { toast("シーンに編集できるメッシュがありません。"); return; }
+      selectObject(object);
+      if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
+        find("#mobileMore")?.click();
+      } else {
+        find('[data-inspector-tab="inspector"]')?.click();
+      }
+      return;
+    }
+    if (/テクスチャ|Textures/i.test(label)) {
+      toast("一般テクスチャの読み込みには未対応です。環境HDRはSceneツールバーの「HDR…」から読み込めます。");
+      return;
+    }
+    if (/オーディオ|Audio/i.test(label)) {
+      toast("音声アセットの読み込み・再生機能はまだ実装されていません。");
+      return;
+    }
+    toast("このアセット種別はまだ利用できません。");
+  }
+
+  function addFileFromButton() {
+    createDocument();
+  }
+
+  registerButton('#undoButton, [aria-label="Undo"], [aria-label="元に戻す"]', undo);
+  registerButton('#redoButton, [aria-label="Redo"], [aria-label="やり直す"]', redo);
+  registerButton('[aria-label="Settings"], [aria-label="エディター設定"]', openSettings);
+  registerButton('[aria-label="More object actions"], [aria-label="オブジェクト操作"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
+  registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
+  registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
+  registerButton(".toggle[data-environment-fog]", toggleEnvironmentFog);
+  registerButton(".toggle:not([data-object-visibility]):not([data-environment-fog])", (_event, button) => {
+    const label = button.getAttribute("aria-label") || button.title || button.textContent.trim() || "この設定";
+    toast(label + "は現在の描画エンジンに接続されていません。表示だけを切り替える動作は行いません。");
+  });
+  registerButton("[data-insert]", (_event, button) => {
+    const insertion = String(button.dataset.insert || "").replace(/&quot;/g, '"');
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+    codeInput.setRangeText(insertion, start, end, "end");
+    dispatchEditorInput("insertText", insertion);
+    codeInput.focus();
+  });
+  registerButton(".new-tab", () => createDocument());
+  registerButton('[aria-label="Add file"], [aria-label="スクリプトを追加"]', addFileFromButton);
+  registerButton('[aria-label="Create object"], [aria-label="Add entity"], [aria-label="オブジェクトを追加"]', openPrimitiveMenu);
+  registerButton('[aria-label="Split editor"]', toggleSplitMode);
+  registerButton('[aria-label="More editor options"]', openCommandPalette);
+  registerButton('[aria-label="出力を消去"]', clearConsole);
+  registerButton('[aria-label="出力パネルを折りたたむ"]', toggleOutputPanel);
+  registerButton(".component-heading", (_event, button) => {
+    const section = button.closest(".component-section");
+    if (!section) return;
+    const collapsed = !section.classList.contains("collapsed");
+    section.classList.toggle("collapsed", collapsed);
+    const body = section.querySelector(".component-body");
+    if (body) body.classList.toggle("is-hidden", collapsed);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    const chevron = button.querySelector(".component-chevron");
+    if (chevron) chevron.textContent = collapsed ? "›" : "⌄";
+  });
+  registerButton('button[title="Focus selection"], button[title="選択物にフォーカス"]', focusSelection);
+  registerButton(".tool-button[data-tool]", (_event, button) => setTool(button.dataset.tool));
+  registerButton("#snapToggle", () => {
+    snapEnabled = !snapEnabled;
+    const button = find("#snapToggle");
+    button?.classList.toggle("is-active", snapEnabled);
+    button?.setAttribute("aria-pressed", String(snapEnabled));
+    toast(snapEnabled ? "スナップを有効にしました（位置 0.5、回転 15°、スケール 0.1）。" : "スナップを無効にしました。");
+  });
+  registerButton("#spaceToggle", () => {
+    transformSpace = transformSpace === "world" ? "local" : "world";
+    const button = find("#spaceToggle");
+    if (button?.firstChild) button.firstChild.textContent = transformSpace === "world" ? "ワールド " : "ローカル ";
+    toast(transformSpace === "local"
+      ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
+      : "ワールド座標を選択しました。");
+  });
+  registerButton("#playButton, #pauseButton, #stopButton", () => {
+    toast("ゲームスクリプトの実行・一時停止機能はまだ接続されていません。シーン描画と編集は利用できます。");
+  });
+  registerButton('[aria-label="Import asset"], [aria-label="アセットを読み込む"]', () => {
+    toast("現在読み込める環境アセットはRadiance HDRです。シーンツールバーの「HDR…」から読み込んでください。");
+  });
+  registerButton(".asset-tile, .mobile-asset-grid button", handleAssetTile);
+  registerButton(".color-field, .add-component", (_event, button) => {
+    const label = button.textContent.trim() || button.getAttribute("aria-label") || "この操作";
+    toast(label + "はまだエンジン設定に接続されていません。表示だけが切り替わる動作は行いません。");
+  });
+
+  const fileRows = new Set([
+    ...root.querySelectorAll(".tree-row.file-row"),
+    ...root.querySelectorAll('[data-drawer-content="files"] .tree-row')
+  ].filter(button => button.querySelector(".file-type")));
+  fileRows.forEach(button => {
+    button.dataset.webideHandled = "true";
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const name = button.querySelector("span:last-child")?.textContent?.trim() || "無題.ts";
+      let item = documents.find(doc => doc.name === name);
+      if (!item) {
+        item = { id: createId(), name: safeName(name), content: "", dirty: false };
+        documents.push(item);
+        if (documents.length > MAX_DOCUMENTS) documents.shift();
+        toast("「" + item.name + "」を空のローカル草稿として開きました。");
+      }
+      activateDocument(item.id);
+      find('[data-mode-button="code"]')?.click();
+      renderTabs();
+    }, true);
+  });
+
+  const folderRows = [
+    ...root.querySelectorAll('.left-tab-content[data-left-content="project"] .tree-row:not(.file-row)'),
+    ...root.querySelectorAll('[data-drawer-content="files"] .tree-row')
+  ].filter(row => row.nextElementSibling?.classList.contains("tree-children"));
+  folderRows.forEach(row => {
+    const children = row.nextElementSibling;
+    row.dataset.webideHandled = "true";
+    row.setAttribute("aria-expanded", String(!children.hidden));
+    row.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      children.hidden = !children.hidden;
+      row.setAttribute("aria-expanded", String(!children.hidden));
+    }, true);
+  });
+
+  root.querySelectorAll(".scene-tree .tree-row, [data-drawer-content='hierarchy'] .tree-row").forEach(row => {
+    row.dataset.webideHandled = "true";
+  });
+
+  root.querySelectorAll(".component-heading, [data-mode-button], [data-left-tab], [data-inspector-tab], [data-dock-tab], [data-drawer-tab], [data-open-drawer], [data-open-sheet], .close-overlay, .sheet-handle-button, [data-insert], #environmentButton, #importHdrButton, #openHierarchy, #mobileMore").forEach(button => {
+    button.dataset.webideHandled = "true";
+  });
+
+
+  root.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled || button.dataset.webideHandled === "true" || button.closest("#workspaceModal")) return;
+    const label = button.getAttribute("aria-label") || button.title || button.textContent.trim() || "この操作";
+    toast(label + "はまだ利用できません。機能が接続されるまで状態は変更しません。");
+  });
+
+  codeInput.addEventListener("input", event => {
+    const active = getActive();
+    history.record(codeInput.value, codeInput.selectionStart, codeInput.selectionEnd,
+      event.inputType || "insertText");
+    active.content = codeInput.value;
+    active.dirty = true;
+    updateDirtyUI();
+    queueSave();
+    updateCursor();
+  });
+  ["click", "keyup", "select"].forEach(type => codeInput.addEventListener(type, updateCursor));
+  codeInput.addEventListener("scroll", () => {
+    const highlight = find("#codeHighlight");
+    const lineNumbers = find("#lineNumbers");
+    if (highlight) highlight.scrollTop = codeInput.scrollTop;
+    if (lineNumbers) lineNumbers.style.transform = "translateY(" + (-codeInput.scrollTop) + "px)";
+  });
+  codeInput.addEventListener("keydown", event => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      if (event.shiftKey) indentSelection(true);
+      else {
+        const start = codeInput.selectionStart;
+        const end = codeInput.selectionEnd;
+        codeInput.setRangeText(" ".repeat(indentWidth), start, end, "end");
+        dispatchEditorInput("insertText", " ".repeat(indentWidth));
+      }
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const before = codeInput.value.slice(0, codeInput.selectionStart);
+      const currentLine = before.slice(before.lastIndexOf("\n") + 1);
+      let indent = (currentLine.match(/^[ \t]*/) || [""])[0];
+      if (/[{[(]\s*$/.test(currentLine)) indent += " ".repeat(indentWidth);
+      if (/^\s*[})\]]/.test(codeInput.value.slice(codeInput.selectionEnd)) && indent.length >= indentWidth) {
+        indent = indent.slice(0, -indentWidth);
+      }
+      const start = codeInput.selectionStart;
+      const end = codeInput.selectionEnd;
+      codeInput.setRangeText("\n" + indent, start, end, "end");
+      dispatchEditorInput("insertLineBreak", null);
+    } else {
+      const pairs = { "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'" };
+      if (pairs[event.key] && codeInput.selectionStart === codeInput.selectionEnd) {
+        const start = codeInput.selectionStart;
+        const closer = pairs[event.key];
+        codeInput.setRangeText(event.key + closer, start, start, "select");
+        codeInput.setSelectionRange(start + 1, start + 1);
+        dispatchEditorInput("insertText", event.key + closer);
+        event.preventDefault();
+      } else if ([")", "]", "}"].includes(event.key) &&
+        codeInput.value[codeInput.selectionStart] === event.key) {
+        codeInput.setSelectionRange(codeInput.selectionStart + 1, codeInput.selectionStart + 1);
+        event.preventDefault();
+      }
+    }
+  });
+
+  root.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      closeModal();
+      return;
+    }
+    if (event.target instanceof root.defaultView.Element && event.target.closest("#workspaceModal")) return;
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      persist(true);
+      return;
+    }
+    if (modifier && event.shiftKey && event.key.toLowerCase() === "p") {
+      event.preventDefault();
+      openCommandPalette();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      openFindBar();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo(); else undo();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === "y") {
+      event.preventDefault();
+      redo();
+      return;
+    }
+    if (modifier && event.key.toLowerCase() === "d") {
+      if (root.activeElement === codeInput) {
+        event.preventDefault();
+        duplicateCurrentLine();
+      } else if (selectedObject) {
+        event.preventDefault();
+        addPrimitive(selectedObject);
+      }
+      return;
+    }
+    if (event.target instanceof root.defaultView.Element && event.target.closest("input, textarea, select, [contenteditable='true'], #workspaceModal")) return;
+    if (root.activeElement === codeInput || modifier || event.altKey) return;
+    const tools = { q: "select", w: "move", e: "rotate", r: "scale" };
+    const tool = tools[event.key.toLowerCase()];
+    if (tool) { event.preventDefault(); setTool(tool); return; }
+    if (event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      focusSelection();
+      return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (selectedObject) { event.preventDefault(); deleteSelection(); }
+    }
+  });
+
+  function applyPreferences() {
+    [codeInput, find("#codeHighlight"), find("#lineNumbers")].filter(Boolean).forEach(node => {
+      node.style.fontSize = fontSize + "px";
+      node.style.tabSize = String(indentWidth);
+    });
+    if (autoSave) persist(false);
+  }
+
+  function bindEngine(instance) {
+    engine = instance;
+    renderSceneTree();
+    const all = sceneObjects();
+    const preferred = all.find(({ object }) => object.name === "Hero Cube")?.object || all[0]?.object || null;
+    selectObject(preferred);
+    updateInspector(preferred);
+  }
+
+  root.defaultView.addEventListener("webide:engine-created", event => {
+    bindEngine(event.detail?.engine);
+  });
+  root.defaultView.addEventListener("beforeunload", () => {
+    if (!autoSave) return;
+    getActive().content = codeInput.value;
+    persist(false);
+  });
+  root.defaultView.addEventListener("webide:environment-changed", event => {
+    syncEnvironmentControls(event.detail || {});
+  });
+  root.defaultView.addEventListener("webide:environment-intensity-changed", event => {
+    const input = find('[data-environment-kind="intensity"]');
+    if (input && Number.isFinite(event.detail?.intensity)) {
+      input.value = Number(event.detail.intensity).toFixed(2);
+    }
+  });
+  find("[data-environment-preset]")?.addEventListener("change", applyEnvironmentPreset);
+  find('[data-environment-kind="exposure"]')?.addEventListener("input", applyEnvironmentExposure);
+  find('[data-environment-kind="intensity"]')?.addEventListener("change", applyEnvironmentIntensity);
+  const consoleFilter = find('[aria-label="コンソールを検索"]');
+  consoleFilter?.addEventListener("input", () => applyConsoleFilter(consoleFilter.value));
+  root.defaultView.addEventListener("error", event => {
+    appendConsoleEntry("error", event.message || "JavaScript エラー");
+  });
+  root.defaultView.addEventListener("unhandledrejection", event => {
+    appendConsoleEntry("error", event.reason?.message || String(event.reason || "未処理の非同期エラー"));
+  });
+  root.defaultView.addEventListener("webide:console", event => {
+    appendConsoleEntry(event.detail?.level || "log", event.detail?.message || "");
+  });
+
+  if (root.defaultView.webIDEEngine) bindEngine(root.defaultView.webIDEEngine);
+
+  // Save-state and editor controls that were previously presentational only.
+  const editorTools = find(".editor-tools");
+  if (editorTools && !find("#editorCursorStatusText")) {
+    const separator = root.createElement("span");
+    separator.className = "editor-separator";
+    const cursor = root.createElement("span");
+    cursor.id = "editorCursorStatusText";
+    cursor.className = "editor-cursor-status";
+    editorTools.append(separator, cursor);
+  }
+  const oldDot = find(".document-tab .unsaved-dot");
+  if (oldDot) oldDot.classList.add("editor-status-unsaved");
+  if (newTabButton) {
+    newTabButton.dataset.webideHandled = "true";
+  }
+  if (find("#playButton")) find("#playButton").dataset.webideHandled = "true";
+
+  codeInput.value = getActive().content;
+  codeInput.style.fontSize = fontSize + "px";
+  codeInput.style.tabSize = String(indentWidth);
+  renderTabs();
+  updateDocumentTitle();
+  syncHighlight();
+  applyPreferences();
+  updateInspector(null);
+  return {
+    get documents() { return documents.map(({ id, name, content }) => ({ id, name, content })); },
+    get activeDocument() { return getActive(); },
+    save: () => persist(true),
+    createDocument,
+    focusSelection,
+    addPrimitive
+  };
+}
+
+if (typeof document !== "undefined") initializeEditorWorkspace(document);
