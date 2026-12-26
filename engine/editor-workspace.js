@@ -641,7 +641,10 @@ export function initializeEditorWorkspace(root = document) {
       environmentBottom:engine.scene.environmentBottom,
       fogColor:engine.scene.fogColor,
       fogDensity:engine.scene.fogDensity,
-      environmentIntensity:engine.scene.environmentIntensity
+      environmentIntensity:engine.scene.environmentIntensity,
+      animations:[...engine.animationClips.values()].filter(clip=>
+        clip.channels.every(channel=>sceneObjects.includes(channel.targetObject))
+      )
     };
     const saved=await sceneStorage.save(name,scene,engine.getPersistentAssets());
     persist(false);
@@ -692,6 +695,8 @@ export function initializeEditorWorkspace(root = document) {
     await engine.restorePersistentAssets(loaded.assets);
     const systemObjects=engine.scene.objects.filter(object=>object.webideSystemObject);
     engine.scene.objects=[...systemObjects,...loaded.objects];
+    engine.animationClips.clear();
+    for(const clip of loaded.animations||[])engine.animationClips.set(clip.name,clip);
     const settings=loaded.objects.sceneSettings||{};
     for(const key of ["lightDirection","environmentTop","environmentBottom","fogColor"]) {
       if(settings[key]) engine.scene[key]=[...settings[key]];
