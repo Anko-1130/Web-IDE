@@ -1,6 +1,7 @@
 import { createCube, createSphere, createPlane, createPyramid } from "./geometry.js";
 import { GameScriptRuntime } from "./script-runtime.js";
 import { SceneStorage } from "./scene-storage.js";
+import { projectGizmoPoint, projectedAxisDelta, wrappedAngleDelta, snapScalar, scaleAxisValue } from "./gizmo-math.js";
 import {
   updateWorldTransforms, getWorldPosition, getWorldAxis,
   setWorldPosition, setObjectParent, setLocalRotation, rotateObjectInWorld
@@ -1543,17 +1544,7 @@ export function initializeEditorWorkspace(root = document) {
     if(!engine?.viewProjection)return null;
     const rect=find("#viewport")?.getBoundingClientRect();
     if(!rect?.width||!rect.height)return null;
-    const m=engine.viewProjection;
-    const x=point[0],y=point[1],z=point[2];
-    const clipX=m[0]*x+m[4]*y+m[8]*z+m[12];
-    const clipY=m[1]*x+m[5]*y+m[9]*z+m[13];
-    const clipW=m[3]*x+m[7]*y+m[11]*z+m[15];
-    if(!Number.isFinite(clipW)||clipW<=0.001)return null;
-    const ndcX=clipX/clipW,ndcY=clipY/clipW;
-    const px=(ndcX*0.5+0.5)*rect.width;
-    const py=(0.5-ndcY*0.5)*rect.height;
-    if(!Number.isFinite(px)||!Number.isFinite(py))return null;
-    return {x:px,y:py};
+    return projectGizmoPoint(engine.viewProjection,point,rect.width,rect.height);
   }
 
   function axisForGizmo(axisIndex) {
@@ -1713,10 +1704,8 @@ export function initializeEditorWorkspace(root = document) {
     if(drag.kind==="rotate") {
       const rect=find("#viewport").getBoundingClientRect();
       const angle=Math.atan2(event.clientY-rect.top-drag.screenCenter.y,event.clientX-rect.left-drag.screenCenter.x);
-      let total=angle-drag.pointerAngle;
-      while(total>Math.PI)total-=Math.PI*2;
-      while(total<-Math.PI)total+=Math.PI*2;
-      if(snapEnabled)total=Math.round(total/(Math.PI/12))*(Math.PI/12);
+      let total=wrappedAngleDelta(angle,drag.pointerAngle);
+      if(snapEnabled)total=snapScalar(total,Math.PI/12);
       const delta=total-drag.appliedAngle;
       if(Math.abs(delta)<1e-5)return;
       try {
@@ -1724,15 +1713,14 @@ export function initializeEditorWorkspace(root = document) {
         drag.appliedAngle=total;
       } catch(error) { toast("回転を適用できません："+error.message); }
     } else {
-      if(!drag.screenAxis||drag.screenLength<3)return;
       const dx=event.clientX-drag.startX,dy=event.clientY-drag.startY;
-      const unitX=drag.screenAxis.x/drag.screenLength,unitY=drag.screenAxis.y/drag.screenLength;
-      let worldDelta=(dx*unitX+dy*unitY)*drag.worldLength/drag.screenLength;
+      let worldDelta=projectedAxisDelta(dx,dy,drag.screenAxis,drag.worldLength,3);
+      if(worldDelta===null)return;
       if(drag.kind==="move") {
         if(snapEnabled) {
           const current=drag.initialWorldPosition;
           const step=0.5;
-          worldDelta=Math.round(worldDelta/step)*step;
+          worldDelta=snapScalar(worldDelta,step);
           const position=[
             current[0]+drag.axis[0]*worldDelta,
             current[1]+drag.axis[1]*worldDelta,
@@ -1747,10 +1735,9 @@ export function initializeEditorWorkspace(root = document) {
           ]);
         }
       } else if(drag.kind==="scale") {
-        const step= snapEnabled?0.1:0;
-        let next=drag.initialScale[drag.axisIndex]+worldDelta*0.35;
-        if(step)next=Math.round(next/step)*step;
-        next=Math.max(0.01,next);
+        const next=scaleAxisValue(drag.initialScale[drag.axisIndex],worldDelta,{
+          sensitivity:0.35,snapStep:snapEnabled?0.1:0,minValue:0.01
+        });
         selectedObject.scale[drag.axisIndex]=next;
         selectedObject.localMatrix=null;
       }
