@@ -51,8 +51,6 @@ export class GameScriptRuntime {
   constructor(options={}) {
     this.window=options.window||globalThis.window;
     this.WorkerClass=options.WorkerClass||globalThis.Worker;
-    this.URLClass=options.URLClass||globalThis.URL;
-    this.BlobClass=options.BlobClass||globalThis.Blob;
     this.onState=options.onState||(()=>{});
     this.onConsole=options.onConsole||(()=>{});
     this.onFrame=options.onFrame||(()=>{});
@@ -74,8 +72,7 @@ export class GameScriptRuntime {
 
   async start(source,entities,assignments=null) {
     if (this.disposed) throw new Error("Game script runtime is disposed.");
-    if (typeof this.WorkerClass!=="function" || typeof this.BlobClass!=="function" ||
-        !this.URLClass?.createObjectURL) {
+    if (typeof this.WorkerClass!=="function" || typeof URL!=="function") {
       throw new Error("このブラウザーではゲームスクリプト用Workerを利用できません。");
     }
     if (!Array.isArray(entities) || !entities.length) {
@@ -265,6 +262,10 @@ export class GameScriptRuntime {
     const worker=this.worker;
     this.worker=null;
     this.generation++;
+    const rejectPending=this.startReject;
+    this.startReject=null;
+    this.startResolve=null;
+    rejectPending?.(new Error("ゲームスクリプトの起動を中断しました。"));
     if (worker) {
       worker.onmessage=null;
       worker.onerror=null;
