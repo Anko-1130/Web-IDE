@@ -32,6 +32,7 @@ self.SharedWorker = undefined;
 self.importScripts = () => { throw new Error("外部スクリプトの読み込みは無効です。"); };
 self.indexedDB = undefined;
 self.caches = undefined;
+const sendHost = message => self.postMessage(message);
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = Number(x) || 0; this.y = Number(y) || 0; this.z = Number(z) || 0; }
