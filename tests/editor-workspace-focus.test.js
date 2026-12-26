@@ -45,3 +45,15 @@ test("focusObject clamps extremely large framing distances", () => {
   assert.equal(engine.focusObject(object), true);
   assert.equal(engine.camera.distance, 65);
 });
+
+test("hidden scene objects are omitted from the renderer visibility list", () => {
+  const visible = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 1 } };
+  const hidden = { ...visible, position: [1, 0, 0], visible: false };
+  const engine = Object.create(EngineRenderer.prototype);
+  engine.scene = { objects: [visible, hidden] };
+  engine.visibleObjects = [];
+  engine.frustumPlanes = [];
+  engine.rainSystem = { rainIntensity: 1 };
+  engine.updateVisibleObjects();
+  assert.deepEqual(engine.visibleObjects, [visible]);
+});
