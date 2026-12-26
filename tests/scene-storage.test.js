@@ -72,3 +72,42 @@ test("scene deserializer rejects missing parents, malformed geometry and duplica
       geometry:{vertices:new Float32Array([1,2,3]),count:1}}
   ]}),/corrupt/);
 });
+
+test("scene persistence restores skinned vertex data, joint links and animation targets",()=>{
+  const bone=object("Bone","bone",[0,1,0]);
+  const mesh=object("Mesh","mesh");
+  const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+  const vertices=new Float32Array([
+    0,0,0, 0,0,1, 0,0,
+    1,0,0, 0,0,1, 1,0,
+    0,1,0, 0,0,1, 0,1
+  ]);
+  mesh.rotationQuaternion=[0,0,0,1];
+  mesh.gltfTRS={position:[0,0,0],rotation:[0,0,0,1],scale:[1,1,1]};
+  mesh.geometry={name:"Skin",vertices:new Float32Array(vertices),bindVertices:new Float32Array(vertices),
+    skinJoints:new Uint16Array([0,0,0,0,0,0,0,0,0,0,0,0]),
+    skinWeights:new Float32Array([1,0,0,0,1,0,0,0,1,0,0,0]),
+    count:3,topology:"triangle-list",boundsRadius:1,version:7};
+  mesh.skin={name:"Rig",joints:[bone],inverseBindMatrices:[identity],skeletonIndex:0};
+  const clip={
+    name:"Move",
+    duration:1,
+    channels:[{
+      targetObject:mesh,path:"translation",interpolation:"LINEAR",
+      times:new Float32Array([0,1]),values:new Float32Array([0,0,0,2,0,0])
+    }]
+  };
+  const snapshot=serializeScene({objects:[bone,mesh],animations:[clip]});
+  const restored=deserializeScene(snapshot);
+  const restoredBone=restored.find(item=>item.webIDEId==="bone");
+  const restoredMesh=restored.find(item=>item.webIDEId==="mesh");
+  assert.equal(restoredMesh.skin.joints[0],restoredBone);
+  assert.deepEqual(restoredMesh.geometry.skinJoints,mesh.geometry.skinJoints);
+  assert.deepEqual(restoredMesh.geometry.skinWeights,mesh.geometry.skinWeights);
+  assert.deepEqual(restoredMesh.geometry.bindVertices,mesh.geometry.bindVertices);
+  assert.equal(restoredMesh.geometry.version,7);
+  assert.deepEqual(restoredMesh.gltfTRS,mesh.gltfTRS);
+  assert.deepEqual(restoredMesh.rotationQuaternion,[0,0,0,1]);
+  assert.equal(restored.sceneAnimations.length,1);
+  assert.equal(restored.sceneAnimations[0].channels[0].targetObject,restoredMesh);
+});
