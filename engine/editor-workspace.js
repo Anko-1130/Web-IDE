@@ -161,6 +161,7 @@ function installStyles(root = document) {
     ".editor-cursor-status{color:#929aa3}",
     ".material-color-input{width:48px;height:28px;padding:2px;border:1px solid #454a50;border-radius:4px;background:#17191c}",
     ".material-number-input{width:88px;max-width:45%;font-variant-numeric:tabular-nums}",
+    ".tree-row.is-hidden{opacity:.48}",
     ".object-header .mesh-icon{display:grid;place-items:center}",
     ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}"
   ].join("");
@@ -672,6 +673,7 @@ export function initializeEditorWorkspace(root = document) {
         row.className = "tree-row";
         row.dataset.sceneObjectId = String(index);
         row.setAttribute("aria-pressed", String(object === selectedObject));
+        row.classList.toggle("is-hidden", object.visible === false);
         const dot = root.createElement("span");
         dot.className = "object-dot mesh-dot";
         const label = root.createElement("span");
@@ -714,14 +716,16 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function colorToHex(color) {
-    const channel = value => Math.max(0, Math.min(255, Math.round((Number(value) || 0) * 255)))
+    const toSrgb = value => value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+    const channel = value => Math.max(0, Math.min(255, Math.round(toSrgb(Math.max(0, Number(value) || 0)) * 255)))
       .toString(16).padStart(2, "0");
     return "#" + channel(color?.[0]) + channel(color?.[1]) + channel(color?.[2]);
   }
 
   function colorFromHex(hex) {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return null;
-    return [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
+    const toLinear = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    return [1, 3, 5].map(index => toLinear(parseInt(hex.slice(index, index + 2), 16) / 255));
   }
 
   function applyMaterialInput(input) {
@@ -743,7 +747,7 @@ export function initializeEditorWorkspace(root = document) {
     };
     const range = ranges[kind];
     const raw = Number(input.value);
-    if (!range || !Number.isFinite(raw)) {
+    if (!range || input.value.trim() === "" || !Number.isFinite(raw)) {
       updateInspector(selectedObject);
       toast("マテリアル値には有効な数値を入力してください。");
       return;
@@ -825,7 +829,10 @@ export function initializeEditorWorkspace(root = document) {
       container.querySelectorAll("[data-material-kind]").forEach(input => {
         const kind = input.dataset.materialKind;
         input.disabled = !object;
-        if (!object) return;
+        if (!object) {
+          input.value = kind === "color" ? "#808080" : "";
+          return;
+        }
         if (kind === "color") {
           input.value = colorToHex(object.color || [0.5, 0.5, 0.5]);
           return;
@@ -1033,7 +1040,7 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('#undoButton, [aria-label="Undo"], [aria-label="元に戻す"]', undo);
   registerButton('#redoButton, [aria-label="Redo"], [aria-label="やり直す"]', redo);
   registerButton('[aria-label="Settings"]', openSettings);
-  registerButton('[aria-label="More object actions"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
+  registerButton('[aria-label="More object actions"], [aria-label="オブジェクト操作"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
   registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
   registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
   registerButton(".new-tab", () => createDocument());
