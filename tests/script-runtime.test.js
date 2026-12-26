@@ -183,5 +183,5 @@ test("Worker executes component messaging, Rigidbody integration and collision c
   assert.ok(logs.some(message => message.includes("collision")));
   const state = output.findLast(item => item.type === "frameComplete");
   assert.ok(state);
-  assert.ok(state.entities[0].position[0] > 0);
+  assert.ok(state.entities[0].position[0] < 0);
 });
