@@ -1,4 +1,4 @@
-import { createCube } from "./geometry.js";
+import { createCube, createSphere, createPlane, createPyramid } from "./geometry.js";
 
 export class TextHistory {
   constructor(value = "", limit = 80, maxStoredChars = 1_500_000) {
@@ -622,11 +622,13 @@ export function initializeEditorWorkspace(root = document) {
     openModal("コマンド", (body) => {
       const commands = [
         ["保存", () => persist(true)],
+        ["現在のスクリプトをダウンロード", exportActiveDocument],
         ["新しいスクリプト", () => createDocument()],
         ["コード画面", () => find('[data-mode-button="code"]')?.click()],
         ["シーン画面", () => find('[data-mode-button="scene"]')?.click()],
+        ["分割表示", () => toggleSplitMode()],
         ["選択中のオブジェクトにフォーカス", () => focusSelection()],
-        ["立方体を追加", () => addPrimitive()],
+        ["オブジェクトを追加", openPrimitiveMenu],
         ["エディター設定", () => openSettings()]
       ];
       commands.forEach(([label, action]) => {
@@ -776,13 +778,13 @@ export function initializeEditorWorkspace(root = document) {
     toast("選択中のオブジェクトにカメラを合わせました。");
   }
 
-  function addPrimitive(source = null) {
+  function addPrimitive(source = null, definition = null) {
     if (!engine?.scene?.objects) {
       toast("3Dエンジンの初期化が完了していません。");
       return;
     }
     const count = engine.scene.objects.filter(item => item?.webideCreated).length + 1;
-    const base = source || {
+    const base = source || definition || {
       name: "Cube " + count,
       geometry: createCube(),
       position: [0, 1, 0],
@@ -794,7 +796,7 @@ export function initializeEditorWorkspace(root = document) {
     };
     const object = {
       ...base,
-      name: source ? source.name + " Copy" : base.name,
+      name: source ? source.name + " Copy" : base.name.replace(/\\s+\\d+$/, "") + " " + count,
       position: [...base.position],
       scale: [...base.scale],
       color: [...(base.color || [0.5, 0.5, 0.5])],
@@ -805,6 +807,63 @@ export function initializeEditorWorkspace(root = document) {
     selectObject(object);
     engine.focusObject?.(object);
     toast(source ? "オブジェクトを複製しました。" : "立方体をシーンに追加しました。");
+  }
+
+  function openPrimitiveMenu() {
+    const primitives = [
+      { name: "Cube", label: "立方体", geometry: () => createCube(), position: [0, 1, 0], color: [0.28, 0.48, 0.62], metalness: 0.2, roughness: 0.38 },
+      { name: "Sphere", label: "球体", geometry: () => createSphere(32, 20), position: [0, 1, 0], color: [0.62, 0.51, 0.36], metalness: 0.28, roughness: 0.24 },
+      { name: "Plane", label: "平面", geometry: () => createPlane(4), position: [0, 0, 0], color: [0.32, 0.38, 0.4], metalness: 0.05, roughness: 0.78 },
+      { name: "Pyramid", label: "ピラミッド", geometry: () => createPyramid(), position: [0, 1, 0], color: [0.32, 0.48, 0.37], metalness: 0.1, roughness: 0.62 }
+    ];
+    openModal("オブジェクトを追加", (body) => {
+      const note = root.createElement("p");
+      note.textContent = "選択したプリミティブを現在のシーンに追加します。追加後はインスペクターで位置・回転・スケール・マテリアルを編集できます。";
+      body.append(note);
+      primitives.forEach(item => {
+        const button = root.createElement("button");
+        button.type = "button";
+        button.style.display = "block";
+        button.style.width = "100%";
+        button.style.margin = "6px 0";
+        button.textContent = item.label;
+        button.addEventListener("click", () => {
+          closeModal();
+          addPrimitive(null, {
+            name: item.name,
+            geometry: item.geometry(),
+            position: [...item.position],
+            scale: [1, 1, 1],
+            color: [...item.color],
+            metalness: item.metalness,
+            roughness: item.roughness,
+            rotationY: 0
+          });
+        });
+        body.append(button);
+      });
+    });
+  }
+
+  function exportActiveDocument() {
+    const active = getActive();
+    try {
+      const BlobConstructor = root.defaultView.Blob;
+      const urlApi = root.defaultView.URL;
+      const blob = new BlobConstructor([codeInput.value], { type: "text/plain;charset=utf-8" });
+      const url = urlApi.createObjectURL(blob);
+      const link = root.createElement("a");
+      link.href = url;
+      link.download = safeName(active.name);
+      link.hidden = true;
+      root.body.append(link);
+      link.click();
+      link.remove();
+      root.defaultView.setTimeout(() => urlApi.revokeObjectURL(url), 1000);
+      toast("「" + active.name + "」をダウンロードしました。");
+    } catch (error) {
+      toast("ファイルを書き出せませんでした：" + (error?.message || "ブラウザーを確認してください。"));
+    }
   }
 
   function deleteSelection() {
@@ -837,6 +896,15 @@ export function initializeEditorWorkspace(root = document) {
     toast(names[tool] + "ツールを選択しました。数値入力はインスペクターから行えます。");
   }
 
+  function toggleSplitMode() {
+    if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
+      toast("分割表示は画面幅 1024 px 以上で利用できます。");
+      return;
+    }
+    const isSplit = root.body.dataset.mode === "split";
+    find('[data-mode-button="' + (isSplit ? "code" : "split") + '"]')?.click();
+  }
+
   function registerButton(selector, handler, capture = true) {
     root.querySelectorAll(selector).forEach(button => {
       button.dataset.webideHandled = "true";
@@ -859,7 +927,9 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="Settings"]', openSettings);
   registerButton(".new-tab", () => createDocument());
   registerButton('[aria-label="Add file"]', addFileFromButton);
-  registerButton('[aria-label="Create object"], [aria-label="Add entity"]', () => addPrimitive());
+  registerButton('[aria-label="Create object"], [aria-label="Add entity"]', openPrimitiveMenu);
+  registerButton('[aria-label="Split editor"]', toggleSplitMode);
+  registerButton('[aria-label="More editor options"]', openCommandPalette);
   registerButton('button[title="Focus selection"], button[title="選択物にフォーカス"]', focusSelection);
   registerButton(".tool-button[data-tool]", (_event, button) => setTool(button.dataset.tool));
   registerButton("#snapToggle", () => {
