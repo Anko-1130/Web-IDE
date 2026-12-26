@@ -195,6 +195,7 @@ export function initializeEditorWorkspace(root = document) {
   let transformSpace = "world";
   let saveTimer = 0;
   let toastTimer = 0;
+  let runtimeErrorCount = 0;
   let autoSave = restored?.preferences?.autoSave !== false;
   let fontSize = Number.isFinite(restored?.preferences?.fontSize)
     ? Math.max(10, Math.min(18, restored.preferences.fontSize)) : 12;
@@ -286,12 +287,16 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function updateCursor() {
-    const cursor = find("#editorCursorStatusText");
-    if (!cursor) return;
     const before = codeInput.value.slice(0, codeInput.selectionStart);
     const line = before.split("\n").length;
     const column = before.length - before.lastIndexOf("\n");
-    cursor.textContent = "行 " + line + "、列 " + column;
+    const value = "行 " + line + "、列 " + column;
+    const cursor = find("#editorCursorStatusText");
+    const status = find("#editorPositionStatus");
+    if (cursor) cursor.textContent = value;
+    if (status) status.textContent = value;
+    const indentStatus = find("#editorIndentStatus");
+    if (indentStatus) indentStatus.textContent = "インデント: " + indentWidth + " スペース";
   }
 
   function renderTabs() {
@@ -342,7 +347,10 @@ export function initializeEditorWorkspace(root = document) {
     const breadcrumb = find(".breadcrumbs strong");
     if (breadcrumb) breadcrumb.textContent = active.name;
     const language = find(".language-status");
-    if (language) language.textContent = /\.tsx?$/i.test(active.name) ? "TypeScript" : "テキスト";
+    const languageName = /\.tsx?$/i.test(active.name) ? "TypeScript" : "テキスト";
+    if (language) language.textContent = languageName;
+    const statusLanguage = find("#editorLanguageStatus");
+    if (statusLanguage) statusLanguage.textContent = languageName;
     const cursor = find("#editorCursorStatusText");
     if (cursor) updateCursor();
   }
@@ -576,6 +584,12 @@ export function initializeEditorWorkspace(root = document) {
     find("#workspaceModal")?.remove();
   }
   function appendConsoleEntry(level, message) {
+    if (level === "error") {
+      runtimeErrorCount += 1;
+      const errorStatus = find("#editorErrorStatus");
+      if (errorStatus) errorStatus.textContent = runtimeErrorCount + " 件のエラー";
+      find(".status-dot")?.classList.add("has-errors");
+    }
     const panel = find('[data-dock-content="console"]');
     if (!panel) return;
     panel.querySelector("[data-console-placeholder]")?.remove();
@@ -612,6 +626,10 @@ export function initializeEditorWorkspace(root = document) {
     panel.append(placeholder);
     const count = find(".dock-tabs .count-pill");
     if (count) count.textContent = "0";
+    runtimeErrorCount = 0;
+    const errorStatus = find("#editorErrorStatus");
+    if (errorStatus) errorStatus.textContent = "エラーなし";
+    find(".status-dot")?.classList.remove("has-errors");
     const filter = find('[aria-label="コンソールを検索"]');
     if (filter) filter.value = "";
     toast("コンソールの出力を消去しました。");
