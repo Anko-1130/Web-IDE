@@ -31,3 +31,14 @@ test("editor history preserves selection snapshots and enforces its memory limit
   assert.equal(history.undo(), null);
   assert.equal(history.redo(), null);
 });
+
+test("editor history enforces a snapshot memory budget while retaining the newest undo point", () => {
+  const history = new TextHistory("", 80, 5);
+  history.record("one", 3, 3, "insertFromPaste", 100);
+  history.record("second", 6, 6, "insertFromPaste", 200);
+  history.record("third-value", 11, 11, "insertFromPaste", 300);
+  assert.equal(history.undo().value, "second");
+  assert.equal(history.undo(), null);
+  assert.equal(history.undoStoredChars, 0);
+  assert.equal(history.redoStoredChars, "third-value".length + "second".length);
+});
