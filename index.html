@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1b1c1f">
-  <meta name="description" content="A responsive browser-based 3D game development workspace.">
-  <title>Web IDE — Workspace</title>
+  <meta name="description" content="ブラウザー上で3Dゲームを制作するための開発環境。">
+  <title>Web IDE — 開発ワークスペース</title>
   <style>
 :root {
   color-scheme: dark;
@@ -319,7 +319,7 @@ body[data-mode="split"] .environment-button { display: none; }
   .scene-toolbar { gap: 3px; padding-inline: 5px; }.tool-group { gap: 0; }.tool-button { width: 27px; }.tool-select { font-size: 9px; }.environment-button { max-width: 58px; }
   .scene-toolbar .backend-toggle { max-width: 66px; padding-inline: 3px; font-size: 7px; }
   .scene-toolbar .hdr-import-button { min-width: 31px; padding-inline: 3px; justify-content: center; }
-  .scene-toolbar > .tool-button[title="選択対象にフォーカス"] { display: none; }
+  .scene-toolbar > .tool-button[title="Focus selection"] { display: none; }
   .viewport-bottom-right { display: none; }.viewport-bottom-left { gap: 4px; bottom: 8px; left: 7px; }.coord-label { font-size: 8px; padding: 3px; }
   .mobile-nav-item { font-size: 8px; }
   .mobile-asset-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -337,121 +337,25 @@ body[data-mode="split"] .environment-button { display: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
   
-/* Pスタジオ-informed UI refinement: deliberate hierarchy, legible controls, and mobile-first touch sizing. */
-:root{
-  --app-bg:#101319;--panel:#191e27;--panel-raised:#202733;--panel-hover:#293342;
-  --panel-active:#303b49;--line:#343f4e;--line-soft:#293342;
-  --text:#edf2f8;--text-2:#c5cfdb;--muted:#aab6c5;--muted-2:#7f8da0;
-  --accent:#cbd5e1;--green:#42c98b;--amber:#e9bd65;--red:#ff727e;
-  --header-height:54px;--dock-height:184px;
-  --ui:Inter,ui-sans-serif,system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif;
-  --mono:ui-monospace,"Cascadia Code","SFMono-Regular",Consolas,monospace;
-  font-size:13px;
-}
-body{font-size:13px;line-height:1.5}
-.topbar{height:var(--header-height);min-height:var(--header-height);padding:0 16px;gap:14px;background:#171c24;border-bottom:1px solid var(--line)}
-.project-name{font-size:13px;font-weight:650;letter-spacing:.01em}
-.mode-switch{height:34px;padding:3px;border-radius:7px;background:#111720;border-color:#3a4655;gap:3px}
-.mode-button{height:26px;min-width:72px;padding:0 14px;border-radius:5px;font-size:11px;letter-spacing:.035em}
-.mode-button.is-active{background:#303b49;color:#fff;box-shadow:inset 0 0 0 1px #64748b55}
-.icon-button,.subtle-icon{border-radius:6px}
-.icon-button{width:32px;height:32px}
-.run-button{height:32px;min-width:76px;border-radius:6px;font-size:12px}
-.editor-layout{grid-template-columns:minmax(220px,250px) minmax(360px,1fr) minmax(250px,310px);gap:1px;background:#0b0e13}
-.panel{background:var(--panel)}
-.panel-heading{height:42px;min-height:42px;padding:0 14px;border-bottom-color:var(--line);background:#1b222c}
-.panel-tab{font-size:10px;letter-spacing:.055em}
-.section-label{min-height:38px;padding:0 13px;font-size:10px;letter-spacing:.065em}
-.tree-list{padding:4px 8px 12px}
-.tree-row{min-height:32px;padding:0 9px;gap:9px;border-radius:5px;font-size:12px}
-.tree-row.is-selected{background:#303b49;box-shadow:inset 2px 0 #aebdce}
-.center-workspace{background:#111720}
-.document-tabs{height:40px;min-height:40px;background:#171d26;border-bottom-color:var(--line)}
-.document-tab{min-width:190px;padding:0 13px;font-size:12px}
-.editor-toolbar{height:38px;min-height:38px;padding:0 14px;background:#1b222c}
-.breadcrumbs,.editor-tools{font-size:11px}
-.code-editor{font-size:13px;line-height:1.75}
-.line-numbers{font-size:12px;line-height:1.75}
-.statusbar,.scene-status{height:30px;min-height:30px;padding:0 13px;background:#171d26;font-size:10px;border-top-color:var(--line)}
-.scene-toolbar{height:42px;min-height:42px;padding:0 12px;background:#1b222c;border-bottom-color:var(--line)}
-.tool-button,.tool-select{height:30px;min-width:32px;border-radius:5px}
-.tool-button.is-active{background:#465363;border-color:#718096;color:#fff;box-shadow:inset 0 0 0 1px #ffffff18}
-.tool-select{padding:0 10px;font-size:11px}
-.viewport{background:radial-gradient(ellipse at 50% 38%,#202b38 0%,#151d28 52%,#0e141d 100%)}
-.viewport::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.2;background-image:linear-gradient(#8493a322 1px,transparent 1px),linear-gradient(90deg,#8493a322 1px,transparent 1px);background-size:48px 48px;background-position:center center}
-.environment-art{display:none!important}
-.engine-canvas{z-index:1}
-.viewport-vignette{z-index:2;pointer-events:none}
-.viewport-info,.axis-gizmo,.transform-gizmo,.viewport-bottom-left,.viewport-bottom-right{z-index:3}
-.engine-runtime-badge{top:48px;right:14px;max-width:min(70%,460px);padding:7px 10px;border:1px solid #465365;border-radius:6px;background:#111923eF;color:#cbd5e1;font-size:10px;letter-spacing:.025em;line-height:1.45;white-space:normal}
-.engine-runtime-badge[data-state="ready"]{border-color:#287b55;color:#91e2b6}
-.engine-runtime-badge[data-state="error"]{border-color:#9b424b;color:#ff9da4}
-.viewport-info{top:12px;left:14px;font-size:11px}
-.axis-gizmo{top:14px;right:14px}
-.right-sidebar{background:var(--panel)}
-.inspector-content{padding:14px}
-.object-header{padding:12px 0 15px}
-.component-section{border-color:var(--line)}
-.component-heading{min-height:40px}
-.component-body{padding:10px 0}
-input,select,textarea{accent-color:#aebdce}
-.bottom-dock{background:#171d26;border-top-color:var(--line)}
-.dock-tabs{height:40px;min-height:40px;background:#1b222c}
-.dock-tab{min-width:88px;padding:0 14px;font-size:11px}
-.dock-tab.is-active{color:#f1f5f9;border-bottom-color:#cbd5e1}
-.dock-content{background:#111720}
-button{transition:background-color .12s ease,border-color .12s ease,color .12s ease}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #cbd5e1;outline-offset:2px}
-@media(max-width:1023px){
-  .editor-layout{grid-template-columns:minmax(190px,220px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) var(--dock-height)}
-  .right-sidebar{display:none}
-}
+/* PStudio-inspired interface refinement */
+:root{color-scheme:dark;--app-bg:#101319;--panel:#191e27;--panel-raised:#202733;--panel-hover:#293342;--panel-active:#303b49;--line:#343f4e;--line-soft:#293342;--text:#edf2f8;--text-2:#c5cfdb;--muted:#aab6c5;--muted-2:#7f8da0;--accent:#cbd5e1;--green:#42c98b;--amber:#e9bd65;--red:#ff727e;--header-height:54px;--dock-height:184px;--ui:Inter,ui-sans-serif,system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif;--mono:ui-monospace,"Cascadia Code","SFMono-Regular",Consolas,monospace;font-size:13px}
+body{font-size:13px;line-height:1.5}.topbar{height:var(--header-height);min-height:var(--header-height);padding:0 16px;gap:14px;background:#171c24;border-bottom:1px solid var(--line)}.project-name{font-size:13px;font-weight:650}.mode-switch{height:34px;padding:3px;border-radius:7px;background:#111720;border-color:#3a4655;gap:3px}.mode-button{height:26px;min-width:72px;padding:0 14px;border-radius:5px;font-size:11px;letter-spacing:.035em}.mode-button.is-active{background:#303b49;color:#fff;box-shadow:inset 0 0 0 1px #64748b55}.icon-button,.subtle-icon{border-radius:6px}.icon-button{width:32px;height:32px}.run-button{height:32px;min-width:76px;border-radius:6px;font-size:12px}
+.editor-layout{grid-template-columns:minmax(220px,250px) minmax(360px,1fr) minmax(250px,310px);gap:1px;background:#0b0e13}.panel{background:var(--panel)}.panel-heading{height:42px;min-height:42px;padding:0 14px;border-bottom-color:var(--line);background:#1b222c}.panel-tab{font-size:10px;letter-spacing:.055em}.section-label{min-height:38px;padding:0 13px;font-size:10px;letter-spacing:.065em}.tree-list{padding:4px 8px 12px}.tree-row{min-height:32px;padding:0 9px;gap:9px;border-radius:5px;font-size:12px}.tree-row.is-selected{background:#303b49;box-shadow:inset 2px 0 #aebdce}
+.center-workspace{background:#111720}.document-tabs{height:40px;min-height:40px;background:#171d26;border-bottom-color:var(--line)}.document-tab{min-width:190px;padding:0 13px;font-size:12px}.editor-toolbar{height:38px;min-height:38px;padding:0 14px;background:#1b222c}.breadcrumbs,.editor-tools{font-size:11px}.code-editor{font-size:13px;line-height:1.75}.line-numbers{font-size:12px;line-height:1.75}.statusbar,.scene-status{height:30px;min-height:30px;padding:0 13px;background:#171d26;font-size:10px;border-top-color:var(--line)}
+.scene-toolbar{height:42px;min-height:42px;padding:0 12px;background:#1b222c;border-bottom-color:var(--line)}.tool-button,.tool-select{height:30px;min-width:32px;border-radius:5px}.tool-button.is-active{background:#465363;border-color:#718096;color:#fff;box-shadow:inset 0 0 0 1px #ffffff18}.tool-select{padding:0 10px;font-size:11px}
+.viewport{background:radial-gradient(ellipse at 50% 38%,#202b38 0%,#151d28 52%,#0e141d 100%)}.viewport::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.2;background-image:linear-gradient(#8493a322 1px,transparent 1px),linear-gradient(90deg,#8493a322 1px,transparent 1px);background-size:48px 48px;background-position:center}.environment-art{display:none!important}.engine-canvas{z-index:1}.viewport-vignette{z-index:2;pointer-events:none}.viewport-info,.axis-gizmo,.transform-gizmo,.viewport-bottom-left,.viewport-bottom-right{z-index:3}.engine-runtime-badge{top:48px;right:14px;max-width:min(70%,460px);padding:7px 10px;border:1px solid #465365;border-radius:6px;background:#111923ef;color:#cbd5e1;font-size:10px;line-height:1.45;white-space:normal}.engine-runtime-badge[data-state="ready"]{border-color:#287b55;color:#91e2b6}.engine-runtime-badge[data-state="error"]{border-color:#9b424b;color:#ff9da4}
+.viewport-info{top:12px;left:14px;font-size:11px}.axis-gizmo{top:14px;right:14px}.inspector-content{padding:14px}.component-section{border-color:var(--line)}.component-heading{min-height:40px}.component-body{padding:10px 0}
+.bottom-dock{background:#171d26;border-top-color:var(--line)}.dock-tabs{height:40px;min-height:40px;background:#1b222c}.dock-tab{min-width:88px;padding:0 14px;font-size:11px}.dock-tab.is-active{color:#f1f5f9;border-bottom-color:#cbd5e1}.dock-content{background:#111720}
+button{transition:background-color .12s ease,border-color .12s ease,color .12s ease}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #cbd5e1;outline-offset:2px}
+.renderer-error-panel{position:absolute;z-index:8;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100% - 32px));padding:22px 24px;border:1px solid #78424a;border-radius:10px;background:#171b23f2;box-shadow:0 18px 60px #0009;color:#edf2f8}.renderer-error-panel[hidden]{display:none}.renderer-error-panel strong{display:block;font-size:15px;margin-bottom:9px}.renderer-error-panel p{margin:0 0 9px;color:#ffb0b5;font:12px/1.6 var(--mono);overflow-wrap:anywhere}.renderer-error-panel small{color:#aab6c5;font-size:11px;line-height:1.6}
+@media(max-width:1023px){.editor-layout{grid-template-columns:minmax(190px,220px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) var(--dock-height)}.right-sidebar{display:none}}
 @media(max-width:700px){
-  :root{--header-height:52px;--dock-height:156px}
-  .topbar{padding:0 9px;gap:7px;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
-  .project-name{max-width:112px;overflow:hidden;text-overflow:ellipsis;font-size:12px}
-  .mode-switch{height:32px}
-  .mode-button{min-width:54px;height:25px;padding:0 9px;font-size:10px}
-  .topbar-right{gap:4px}
-  .run-button{width:34px;min-width:34px;padding:0}
-  .run-button .run-label{display:none}
-  .editor-layout{display:flex;flex-direction:column;gap:0;min-height:0}
-  .left-sidebar,.right-sidebar{display:none}
-  .center-workspace{flex:1;min-height:0}
-  .workspace-view{min-height:0}
-  .document-tabs{height:38px;min-height:38px}
-  .document-tab{min-width:0;max-width:calc(100vw - 64px);font-size:11px}
-  .editor-toolbar{height:34px;min-height:34px;padding:0 9px}
-  .breadcrumbs{font-size:10px}
-  .editor-tools{font-size:9px}
-  .code-editor{font-size:13px;line-height:1.7;padding:12px 10px 24px}
-  .line-numbers{width:36px;flex-basis:36px;padding:12px 7px 24px 0;font-size:12px;line-height:1.7}
-  .statusbar{height:26px;min-height:26px;font-size:9px;padding:0 8px}
-  .statusbar span:nth-child(n+3){display:none}
-  .scene-toolbar{height:40px;min-height:40px;padding:0 7px;gap:4px}
-  .tool-group{gap:2px}
-  .tool-button{width:31px;min-width:31px;height:30px}
-  .tool-select{height:30px;padding:0 7px;font-size:10px}
-  .hdr-import-button{font-size:10px}
-  .viewport{min-height:0}
-  .viewport-info{top:8px;left:9px;font-size:10px}
-  .engine-runtime-badge{top:37px;right:8px;max-width:calc(100% - 16px);font-size:9px}
-  .axis-gizmo{top:8px;right:8px;transform:scale(.82);transform-origin:top right}
-  .viewport-bottom-left,.viewport-bottom-right{font-size:9px}
-  .scene-status{height:26px;min-height:26px;padding:0 8px;font-size:9px}
-  .scene-status span:nth-child(3){display:none}
-  .bottom-dock{height:var(--dock-height);min-height:var(--dock-height);flex:0 0 var(--dock-height)}
-  .dock-tabs{height:36px;min-height:36px;padding:0 5px;gap:1px}
-  .dock-tab{min-width:0;flex:1;padding:0 5px;font-size:10px}
-  .dock-content{min-height:0}
+:root{--header-height:52px;--dock-height:156px}.topbar{padding:0 9px;gap:7px;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.project-name{max-width:112px;overflow:hidden;text-overflow:ellipsis;font-size:12px}.mode-switch{height:32px}.mode-button{min-width:54px;height:25px;padding:0 9px;font-size:10px}.topbar-right{gap:4px}.run-button{width:34px;min-width:34px;padding:0}.run-button .run-label{display:none}
+.editor-layout{display:flex;flex-direction:column;gap:0;min-height:0}.left-sidebar,.right-sidebar{display:none}.center-workspace{flex:1;min-height:0}.workspace-view{min-height:0}.document-tabs{height:38px;min-height:38px}.document-tab{min-width:0;max-width:calc(100vw - 64px);font-size:11px}.editor-toolbar{height:34px;min-height:34px;padding:0 9px}.breadcrumbs{font-size:10px}.editor-tools{font-size:9px}.code-editor{font-size:13px;line-height:1.7;padding:12px 10px 24px}.line-numbers{width:36px;flex-basis:36px;padding:12px 7px 24px 0;font-size:12px;line-height:1.7}.statusbar{height:26px;min-height:26px;font-size:9px;padding:0 8px}.statusbar span:nth-child(n+3){display:none}
+.scene-toolbar{height:40px;min-height:40px;padding:0 7px;gap:4px}.tool-group{gap:2px}.tool-button{width:31px;min-width:31px;height:30px}.tool-select{height:30px;padding:0 7px;font-size:10px}.viewport{min-height:0}.viewport-info{top:8px;left:9px;font-size:10px}.engine-runtime-badge{top:37px;right:8px;max-width:calc(100% - 16px);font-size:9px}.axis-gizmo{top:8px;right:8px;transform:scale(.82);transform-origin:top right}.viewport-bottom-left,.viewport-bottom-right{font-size:9px}.scene-status{height:26px;min-height:26px;padding:0 8px;font-size:9px}.scene-status span:nth-child(3){display:none}
+.bottom-dock{height:var(--dock-height);min-height:var(--dock-height);flex:0 0 var(--dock-height)}.dock-tabs{height:36px;min-height:36px;padding:0 5px;gap:1px}.dock-tab{min-width:0;flex:1;padding:0 5px;font-size:10px}.dock-content{min-height:0}
 }
-@media(max-width:380px){
-  .project-name{max-width:84px}
-  .mode-button{min-width:47px;padding:0 6px}
-  .transport-controls{gap:2px}
-  .tool-button{width:28px;min-width:28px}
-  .environment-button{max-width:78px;overflow:hidden}
-}
+@media(max-width:380px){.project-name{max-width:84px}.mode-button{min-width:47px;padding:0 6px}.transport-controls{gap:2px}.tool-button{width:28px;min-width:28px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 
 </style>
@@ -460,7 +364,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="icon-button mobile-only" id="open階層" aria-label="Open hierarchy" title="階層">
+        <button class="icon-button mobile-only" id="openHierarchy" aria-label="Open hierarchy" title="Hierarchy">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <span class="project-name">名称未設定のプロジェクト</span>
@@ -471,7 +375,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
       </div>
 
       <nav class="mode-switch" aria-label="作業モード">
-        <button class="mode-button is-active" data-mode-button="code" aria-pressed="true">CODE</button>
+        <button class="mode-button is-active" data-mode-button="code" aria-pressed="true">コード</button>
         <button class="mode-button" data-mode-button="scene" aria-pressed="false">シーン</button>
         <button class="mode-button split-mode-button" data-mode-button="split" aria-pressed="false">分割</button>
       </nav>
@@ -484,25 +388,25 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
         <button class="icon-button desktop-only" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4L5.1 15a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4L19.5 13a8 8 0 0 1-.1 2Z"/></svg></button>
         <div class="transport-controls">
           <button class="run-button" id="playButton" aria-label="再生" title="再生"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">再生</span></button>
-          <button class="transport-button desktop-only" id="pauseButton" aria-label="一時停止" title="一時停止"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
-          <button class="transport-button desktop-only" id="stopButton" aria-label="停止" title="停止"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+          <button class="transport-button desktop-only" id="pauseButton" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+          <button class="transport-button desktop-only" id="stopButton" aria-label="Stop" title="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
         </div>
         <button class="icon-button mobile-only" id="mobileMore" aria-label="More actions" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       </div>
     </header>
 
     <main class="editor-layout" id="editorLayout">
-      <aside class="left-sidebar panel" aria-label="Project and hierarchy">
+      <aside class="left-sidebar panel" aria-label="プロジェクトと階層">
         <div class="panel-heading">
           <div class="panel-tabs"><button class="panel-tab is-active" data-left-tab="project">プロジェクト</button><button class="panel-tab" data-left-tab="hierarchy">シーン</button></div>
           <button class="subtle-icon" aria-label="Panel options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
         </div>
         <section class="left-tab-content" data-left-content="project">
-          <div class="section-label"><span>ファイル</span><button class="subtle-icon" aria-label="ファイルを追加"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="section-label"><span>ファイル</span><button class="subtle-icon" aria-label="Add file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <div class="tree-list">
             <button class="tree-row is-selected"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>スクリプト</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
             <div class="tree-children">
-              <button class="tree-row file-row is-current"><span class="file-type ts">TS</span><span>再生erController.ts</span></button>
+              <button class="tree-row file-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button>
               <button class="tree-row file-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button>
               <button class="tree-row file-row"><span class="file-type ts">TS</span><span>GameManager.ts</span></button>
             </div>
@@ -512,38 +416,38 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
             <button class="tree-row"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>オーディオ</span><svg class="chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
           </div>
           <div class="asset-browser">
-            <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="アセットを読み込む"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
+            <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="Import asset"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
             <div class="asset-grid">
-              <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>マテリアル</span></button>
+              <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>Materials</span></button>
               <button class="asset-tile"><span class="asset-thumb mesh-thumb"><svg viewBox="0 0 40 40"><path d="m20 5 14 8v14l-14 8-14-8V13zM6 13l14 8 14-8M20 21v14"/></svg></span><span>メッシュ</span></button>
-              <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>テクスチャ</span></button>
-              <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>オーディオ</span></button>
+              <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>Textures</span></button>
+              <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>Audio</span></button>
             </div>
           </div>
         </section>
         <section class="left-tab-content is-hidden" data-left-content="hierarchy">
-          <div class="section-label"><span>シーン HIERARCHY</span><button class="subtle-icon" aria-label="オブジェクトを作成"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="section-label"><span>シーン階層</span><button class="subtle-icon" aria-label="Create object"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
           <div class="tree-list scene-tree">
-            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>環境</span></button>
-            <div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>平行光源</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>メインカメラ</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>地形</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>水面</span></button></div>
+            <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>Environment</span></button>
+            <div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>平行光源</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>地形</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>水面</span></button></div>
             <button class="tree-row"><svg viewBox="0 0 24 24"><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg><span>ゲームプレイ</span></button>
-            <div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>再生er</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>スポーン地点</span></button></div>
+            <div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>プレイヤー</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>スポーン地点</span></button></div>
           </div>
         </section>
       </aside>
 
-      <section class="center-workspace" aria-label="Main workspace">
+      <section class="center-workspace" aria-label="メイン作業領域">
         <div class="workspace-view code-view" id="codeView">
           <div class="document-tabs">
-            <div class="document-tab is-active"><span class="file-type ts">TS</span><span>再生erController.ts</span><span class="unsaved-dot" title="Unsaved changes"></span><button class="tab-close" aria-label="Close tab">×</button></div>
+            <div class="document-tab is-active"><span class="file-type ts">TS</span><span>PlayerController.ts</span><span class="unsaved-dot" title="Unsaved changes"></span><button class="tab-close" aria-label="Close tab">×</button></div>
             <button class="new-tab" aria-label="New tab">+</button>
             <div class="document-actions"><button class="subtle-icon" aria-label="Split editor"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/></svg></button><button class="subtle-icon" aria-label="More editor options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
           </div>
-          <div class="editor-toolbar"><div class="breadcrumbs"><span>スクリプト</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>再生erController.ts</strong></div><div class="editor-tools"><span class="language-status">TypeScript</span><span class="editor-separator"></span><span>UTF-8</span><span>LF</span></div></div>
+          <div class="editor-toolbar"><div class="breadcrumbs"><span>Scripts</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>PlayerController.ts</strong></div><div class="editor-tools"><span class="language-status">TypeScript</span><span class="editor-separator"></span><span>UTF-8</span><span>LF</span></div></div>
           <div class="code-editor" id="codeEditor">
             <div class="line-numbers" id="lineNumbers" aria-hidden="true"></div>
             <pre class="code-highlight" id="codeHighlight" aria-hidden="true"></pre>
-            <textarea id="codeInput" aria-label="Code editor" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" autocorrect="off">class 再生erController extends Component {
+            <textarea id="codeInput" aria-label="Code editor" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" autocorrect="off">class PlayerController extends Component {
   @exposed speed: number = 5.0;
   @exposed jumpForce: number = 8.5;
 
@@ -567,58 +471,53 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   }
 }</textarea>
           </div>
-          <div class="statusbar"><span><i class="status-dot"></i> エラーなし</span><span>Ln 18, Col 24</span><span>Spaces: 2</span><span>TypeScript</span></div>
+          <div class="statusbar"><span><i class="status-dot"></i> No errors</span><span>Ln 18, Col 24</span><span>Spaces: 2</span><span>TypeScript</span></div>
         </div>
 
         <div class="workspace-view scene-view" id="sceneView">
           <div class="scene-toolbar">
             <div class="tool-group">
-              <button class="tool-button is-active" data-tool="select" title="選択"><svg viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></svg></button>
-              <button class="tool-button" data-tool="move" title="移動"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
-              <button class="tool-button" data-tool="rotate" title="回転"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L4 8m0-5v5h5M4 13a8 8 0 0 0 14 5l2-2m0 5v-5h-5"/></svg></button>
-              <button class="tool-button" data-tool="scale" title="スケール"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M4 4l6 6m10 5v5h-5m5 0-6-6M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg></button>
+              <button class="tool-button is-active" data-tool="select" title="Select"><svg viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></svg></button>
+              <button class="tool-button" data-tool="move" title="Move"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+              <button class="tool-button" data-tool="rotate" title="Rotate"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L4 8m0-5v5h5M4 13a8 8 0 0 0 14 5l2-2m0 5v-5h-5"/></svg></button>
+              <button class="tool-button" data-tool="scale" title="Scale"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M4 4l6 6m10 5v5h-5m5 0-6-6M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg></button>
             </div>
             <span class="toolbar-divider"></span>
-            <button class="tool-select" id="spaceToggle">ワールド <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-select" id="spaceToggle">World <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
             <button class="tool-button compact" id="snapToggle" title="Toggle snapping"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
             <div class="scene-toolbar-spacer"></div>
-            <button class="tool-select environment-button" id="environmentButton">昼光 <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-select environment-button" id="environmentButton">Daylight <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
             <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Load a Radiance HDR environment map">HDR…</button>
             <input id="hdrFileInput" type="file" accept=".hdr,.rgbe,image/vnd.radiance" hidden>
-            <button class="tool-button compact" title="選択対象にフォーカス"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
+            <button class="tool-button compact" title="Focus selection"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
           </div>
           <div class="viewport" id="viewport" aria-label="3D scene viewport">
             <canvas id="engineCanvas" class="engine-canvas" aria-label="Interactive 3D scene"></canvas>
-            <div class="engine-runtime-badge" id="engineRuntimeBadge" data-state="loading" role="status" aria-live="polite">グラフィックスを初期化しています…</div>
-            <section class="renderer-error-panel" id="rendererErrorPanel" hidden role="alert" aria-live="assertive">
-              <strong>3D表示を開始できません</strong>
-              <p id="rendererErrorMessage">グラフィックス機能を初期化できませんでした。</p>
-              <small>この端末・ブラウザーで利用できる描画機能と、初期化時のエラーを確認してください。</small>
-            </section>
+            <div class="engine-runtime-badge" id="engineRuntimeBadge" data-state="loading" role="status" aria-live="polite">グラフィックスを初期化しています…</div><section class="renderer-error-panel" id="rendererErrorPanel" hidden role="alert" aria-live="assertive"><strong>3D表示を開始できません</strong><p id="rendererErrorMessage">グラフィックス機能を初期化できませんでした。</p><small>この端末・ブラウザーで利用できる描画機能と、初期化時のエラーを確認してください。</small></section>
 
             <div class="viewport-vignette"></div>
-            <div class="viewport-info"><span class="viewport-scene-name">MainScene</span><span class="viewport-separator">/</span><span>環境</span><span class="viewport-info-spacer"></span><span class="camera-label">透視投影</span></div>
+            <div class="viewport-info"><span class="viewport-scene-name">メインシーン</span><span class="viewport-separator">/</span><span>Environment</span><span class="viewport-info-spacer"></span><span class="camera-label">透視投影</span></div>
             <div class="axis-gizmo" aria-label="View orientation"><span class="axis-y">Y</span><span class="axis-x">X</span><span class="axis-z">Z</span><i></i></div>
             <div class="transform-gizmo" aria-hidden="true"><span class="gizmo-y"></span><span class="gizmo-x"></span><span class="gizmo-center"></span></div>
             <div class="viewport-bottom-left"><span class="coord-label">X&nbsp; 0.00</span><span class="coord-label">Y&nbsp; 1.25</span><span class="coord-label">Z&nbsp; 0.00</span></div>
             <div class="viewport-bottom-right"><span>グリッド：オン</span><span>スナップ：オフ</span></div>
           </div>
-          <div class="scene-status"><span><i class="status-dot"></i> 3D Viewport</span><span id="rendererStatus">Initializing renderer…</span><span>透視投影</span><span id="rendererMetrics">FPS -- · -- DRAWS</span></div>
+          <div class="scene-status"><span><i class="status-dot"></i> 3D Viewport</span><span id="rendererStatus">Initializing renderer…</span><span>Perspective</span><span id="rendererMetrics">FPS -- · -- DRAWS</span></div>
         </div>
       </section>
 
-      <aside class="right-sidebar panel" aria-label="Inspector">
+      <aside class="right-sidebar panel" aria-label="インスペクター">
         <div class="panel-heading inspector-heading"><div class="panel-tabs"><button class="panel-tab is-active" data-inspector-tab="inspector">インスペクター</button><button class="panel-tab" data-inspector-tab="environment">環境</button></div><button class="subtle-icon" aria-label="Inspector options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
         <section class="inspector-content" data-inspector-content="inspector">
           <div class="object-header"><div class="object-icon sun-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></div><div><strong>平行光源</strong><span>Light Object</span></div><button class="subtle-icon" aria-label="More object actions"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>トランスフォーム</strong><span class="component-menu">···</span></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00" aria-label="位置 X"><span class="axis-label y-label">Y</span><input value="8.00" aria-label="位置 Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="位置 Z"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00" aria-label="回転 X"><span class="axis-label y-label">Y</span><input value="-30.00" aria-label="回転 Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="回転 Z"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00" aria-label="スケール X"><span class="axis-label y-label">Y</span><input value="1.00" aria-label="スケール Y"><span class="axis-label z-label">Z</span><input value="1.00" aria-label="スケール Z"></div></div></div></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong><span class="component-menu">···</span></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00" aria-label="Position X"><span class="axis-label y-label">Y</span><input value="8.00" aria-label="Position Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Position Z"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00" aria-label="Rotation X"><span class="axis-label y-label">Y</span><input value="-30.00" aria-label="Rotation Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Rotation Z"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00" aria-label="Scale X"><span class="axis-label y-label">Y</span><input value="1.00" aria-label="Scale Y"><span class="axis-label z-label">Z</span><input value="1.00" aria-label="Scale Z"></div></div></div></div>
           <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong><span class="component-menu">···</span></button><div class="component-body"><div class="property-row"><label>Color</label><button class="color-field"><i></i><span>#FFF1D6</span></button></div><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Temperature</label><input class="value-input" value="6500 K" aria-label="Temperature"></div><div class="property-row"><label>Shadows</label><button class="toggle is-on" aria-label="Shadows enabled"><i></i></button></div></div></div>
           <div class="component-section collapsed"><button class="component-heading"><span class="component-chevron">›</span><span class="component-symbol">◈</span><strong>Shadow Settings</strong><span class="component-menu">···</span></button></div>
           <button class="add-component"><span>+</span> Add Component</button>
         </section>
         <section class="inspector-content is-hidden" data-inspector-content="environment">
-          <div class="environment-heading"><strong>環境</strong><span>Scene settings</span></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>Preset</label><select class="value-input"><option>昼光</option><option>夕景</option><option>夜景</option><option>スタジオ</option></select></div><div class="property-row"><label>Exposure</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>Fog</label><button class="toggle is-on"><i></i></button></div></div></div>
+          <div class="environment-heading"><strong>Environment</strong><span>Scene settings</span></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>Preset</label><select class="value-input"><option>Daylight</option><option>Sunset</option><option>Night</option><option>Studio</option></select></div><div class="property-row"><label>Exposure</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>Fog</label><button class="toggle is-on"><i></i></button></div></div></div>
           <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>Lighting</strong></button><div class="component-body"><div class="property-row"><label>Ambient Intensity</label><input class="value-input" value="0.65"></div><div class="property-row"><label>Reflections</label><button class="toggle is-on"><i></i></button></div></div></div>
         </section>
       </aside>
@@ -626,9 +525,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
     <section class="bottom-dock panel desktop-only" aria-label="Output panels">
       <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">PROFILER</button><button class="dock-tab" data-dock-tab="shader">SHADER</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
-      <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソール is ready. Runtime messages will appear here.</span></div></div>
+      <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソールの準備ができました。実行時のメッセージがここに表示されます。</span></div></div>
       <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>CPU <b>2.4 ms</b></span><span>GPU <b>5.8 ms</b></span><span>Memory <b>486 MB</b></span><span>Draw Calls <b>124</b></span></div><div class="profiler-track"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
-      <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">選択 a material to inspect its shader graph.</div></div>
+      <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">Select a material to inspect its shader graph.</div></div>
     </section>
 
     <div class="mobile-symbolbar" id="mobileSymbolbar" aria-label="Code quick symbols">
@@ -636,36 +535,36 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     </div>
 
     <nav class="mobile-bottom-bar mobile-only" aria-label="Mobile panels">
-      <button class="mobile-nav-item" data-open-drawer="left"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg><span>階層</span></button>
-      <button class="mobile-nav-item" data-open-sheet="assets"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>アセット</span></button>
-      <button class="mobile-nav-item" data-open-sheet="console"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></svg><span>コンソール</span></button>
+      <button class="mobile-nav-item" data-open-drawer="left"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg><span>Hierarchy</span></button>
+      <button class="mobile-nav-item" data-open-sheet="assets"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Assets</span></button>
+      <button class="mobile-nav-item" data-open-sheet="console"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></svg><span>Console</span></button>
       <button class="mobile-nav-item" data-open-drawer="right"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16"/></svg><span>Inspector</span></button>
     </nav>
   </div>
 
   <div class="modal-backdrop" id="modalBackdrop" hidden></div>
-  <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="階層 drawer" aria-hidden="true">
+  <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="Hierarchy drawer" aria-hidden="true">
     <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
-    <div class="drawer-title-row"><strong>階層</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
-    <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">シーン</button><button data-drawer-tab="files">ファイル</button></div>
-    <div class="drawer-content" data-drawer-content="hierarchy"><div class="tree-list"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>環境</span></button><div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>平行光源</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>メインカメラ</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>地形</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>水面</span></button></div><button class="tree-row"><span class="object-dot mesh-dot"></span><span>ゲームプレイ</span></button><div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>再生er</span></button></div></div></div>
-    <div class="drawer-content is-hidden" data-drawer-content="files"><div class="tree-list"><button class="tree-row"><span>▸</span><span>スクリプト</span></button><div class="tree-children"><button class="tree-row is-current"><span class="file-type ts">TS</span><span>再生erController.ts</span></button><button class="tree-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button></div><button class="tree-row"><span>▸</span><span>シーン</span></button><button class="tree-row"><span>▸</span><span>マテリアル</span></button></div></div>
+    <div class="drawer-title-row"><strong>Hierarchy</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
+    <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">SCENE</button><button data-drawer-tab="files">FILES</button></div>
+    <div class="drawer-content" data-drawer-content="hierarchy"><div class="tree-list"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Environment</span></button><div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>Directional Light</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Terrain</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Water</span></button></div><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Gameplay</span></button><div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Player</span></button></div></div></div>
+    <div class="drawer-content is-hidden" data-drawer-content="files"><div class="tree-list"><button class="tree-row"><span>▸</span><span>Scripts</span></button><div class="tree-children"><button class="tree-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button><button class="tree-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button></div><button class="tree-row"><span>▸</span><span>Scenes</span></button><button class="tree-row"><span>▸</span><span>Materials</span></button></div></div>
   </aside>
 
   <aside class="mobile-drawer right-drawer" id="rightDrawer" aria-label="Inspector drawer" aria-hidden="true">
     <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
-    <div class="drawer-title-row"><strong>Inspector</strong><span class="drawer-object-label">平行光源</span></div>
+    <div class="drawer-title-row"><strong>Inspector</strong><span class="drawer-object-label">Directional Light</span></div>
     <div class="mobile-inspector-content">
-      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>トランスフォーム</strong></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00"><span class="axis-label y-label">Y</span><input value="8.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00"><span class="axis-label y-label">Y</span><input value="-30.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00"><span class="axis-label y-label">Y</span><input value="1.00"><span class="axis-label z-label">Z</span><input value="1.00"></div></div></div></div>
+      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong></button><div class="component-body"><div class="vector-group"><label>Position</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00"><span class="axis-label y-label">Y</span><input value="8.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Rotation</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00"><span class="axis-label y-label">Y</span><input value="-30.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Scale</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00"><span class="axis-label y-label">Y</span><input value="1.00"><span class="axis-label z-label">Z</span><input value="1.00"></div></div></div></div>
       <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong></button><div class="component-body"><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Shadows</label><button class="toggle is-on"><i></i></button></div></div></div>
       <button class="add-component"><span>+</span> Add Component</button>
     </div>
   </aside>
 
   <section class="mobile-bottom-sheet" id="bottomSheet" aria-label="Bottom panel" aria-hidden="true">
-    <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="Close bottom panel"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">アセット</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
-    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>マテリアル</button><button><span class="asset-thumb mesh-thumb"></span>メッシュ</button><button><span class="asset-thumb texture-thumb"></span>テクスチャ</button><button><span class="asset-thumb audio-thumb"></span>オーディオ</button></div></div>
-    <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソール is ready. Runtime messages will appear here.</span></div></div>
+    <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="Close bottom panel"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">Assets</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>Materials</button><button><span class="asset-thumb mesh-thumb"></span>Meshes</button><button><span class="asset-thumb texture-thumb"></span>Textures</button><button><span class="asset-thumb audio-thumb"></span>Audio</button></div></div>
+    <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
   </section>
 
   <script>
@@ -673,7 +572,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   'use strict';
 
   const body = document.body;
-  const modeButtons = [...document.query選択orAll('[data-mode-button]')];
+  const modeButtons = [...document.querySelectorAll('[data-mode-button]')];
   const playButton = document.getElementById('playButton');
   const leftDrawer = document.getElementById('leftDrawer');
   const rightDrawer = document.getElementById('rightDrawer');
@@ -746,8 +645,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   function openSheet(kind) {
     if (!['assets', 'console'].includes(kind)) return;
     activeOverlay = kind;
-    document.getElementById('bottomSheetTitle').textContent = kind === 'assets' ? 'アセット' : 'コンソール';
-    document.query選択orAll('[data-sheet-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.sheetContent !== kind));
+    document.getElementById('bottomSheetTitle').textContent = kind === 'assets' ? 'Assets' : 'Console';
+    document.querySelectorAll('[data-sheet-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.sheetContent !== kind));
     updateOverlayState();
   }
 
@@ -760,41 +659,41 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     body.classList.remove('sheet-open');
   }
 
-  const open階層Button = document.getElementById('open階層');
-  if (open階層Button) open階層Button.addEventListener('click', () => openDrawer('left'));
+  const openHierarchyButton = document.getElementById('openHierarchy');
+  if (openHierarchyButton) openHierarchyButton.addEventListener('click', () => openDrawer('left'));
   const mobileMoreButton = document.getElementById('mobileMore');
   if (mobileMoreButton) mobileMoreButton.addEventListener('click', () => openDrawer('right'));
-  document.query選択orAll('[data-open-drawer]').forEach(button => button.addEventListener('click', () => openDrawer(button.dataset.openDrawer)));
-  document.query選択orAll('[data-open-sheet]').forEach(button => button.addEventListener('click', () => openSheet(button.dataset.openSheet)));
+  document.querySelectorAll('[data-open-drawer]').forEach(button => button.addEventListener('click', () => openDrawer(button.dataset.openDrawer)));
+  document.querySelectorAll('[data-open-sheet]').forEach(button => button.addEventListener('click', () => openSheet(button.dataset.openSheet)));
   backdrop.addEventListener('click', closeOverlay);
-  document.query選択orAll('.close-overlay, .sheet-handle-button').forEach(button => button.addEventListener('click', closeOverlay));
+  document.querySelectorAll('.close-overlay, .sheet-handle-button').forEach(button => button.addEventListener('click', closeOverlay));
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeOverlay(); });
 
-  document.query選択orAll('[data-left-tab]').forEach(button => button.addEventListener('click', () => {
-    document.query選択orAll('[data-left-tab]').forEach(item => item.classList.toggle('is-active', item === button));
-    document.query選択orAll('[data-left-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.leftContent !== button.dataset.leftTab));
+  document.querySelectorAll('[data-left-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-left-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-left-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.leftContent !== button.dataset.leftTab));
   }));
-  document.query選択orAll('[data-inspector-tab]').forEach(button => button.addEventListener('click', () => {
-    document.query選択orAll('[data-inspector-tab]').forEach(item => item.classList.toggle('is-active', item === button));
-    document.query選択orAll('[data-inspector-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.inspectorContent !== button.dataset.inspectorTab));
+  document.querySelectorAll('[data-inspector-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-inspector-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-inspector-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.inspectorContent !== button.dataset.inspectorTab));
   }));
-  document.query選択orAll('[data-dock-tab]').forEach(button => button.addEventListener('click', () => {
-    document.query選択orAll('[data-dock-tab]').forEach(item => item.classList.toggle('is-active', item === button));
-    document.query選択orAll('[data-dock-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.dockContent !== button.dataset.dockTab));
+  document.querySelectorAll('[data-dock-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-dock-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-dock-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.dockContent !== button.dataset.dockTab));
   }));
-  document.query選択orAll('[data-drawer-tab]').forEach(button => button.addEventListener('click', () => {
-    document.query選択orAll('[data-drawer-tab]').forEach(item => item.classList.toggle('is-active', item === button));
-    document.query選択orAll('[data-drawer-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.drawerContent !== button.dataset.drawerTab));
+  document.querySelectorAll('[data-drawer-tab]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('[data-drawer-tab]').forEach(item => item.classList.toggle('is-active', item === button));
+    document.querySelectorAll('[data-drawer-content]').forEach(section => section.classList.toggle('is-hidden', section.dataset.drawerContent !== button.dataset.drawerTab));
   }));
 
   playButton.addEventListener('click', () => {
     running = !running;
     playButton.classList.toggle('is-running', running);
-    playButton.setAttribute('aria-label', running ? '停止 play mode' : '再生');
-    playButton.title = running ? '停止 play mode' : '再生';
+    playButton.setAttribute('aria-label', running ? 'Stop play mode' : 'Play');
+    playButton.title = running ? 'Stop play mode' : 'Play';
     playButton.innerHTML = running
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">停止</span>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">再生</span>';
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10v14H7z"/></svg><span class="run-label">Stop</span>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
     if (running) setMode('scene');
   });
   const pauseButton = document.getElementById('pauseButton');
@@ -807,32 +706,32 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   if (stopButton) stopButton.addEventListener('click', () => {
     running = false;
     playButton.classList.remove('is-running');
-    playButton.setAttribute('aria-label', '再生');
-    playButton.title = '再生';
-    playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">再生</span>';
+    playButton.setAttribute('aria-label', 'Play');
+    playButton.title = 'Play';
+    playButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span class="run-label">Play</span>';
     if (pauseButton) pauseButton.classList.remove('is-active');
   });
 
-  document.query選択orAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
-    document.query選択orAll('.tool-button[data-tool]').forEach(item => item.classList.toggle('is-active', item === button));
+  document.querySelectorAll('.tool-button[data-tool]').forEach(button => button.addEventListener('click', () => {
+    document.querySelectorAll('.tool-button[data-tool]').forEach(item => item.classList.toggle('is-active', item === button));
   }));
-  document.query選択orAll('.toggle').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('.toggle').forEach(button => button.addEventListener('click', () => {
     button.classList.toggle('is-on');
     button.setAttribute('aria-pressed', String(button.classList.contains('is-on')));
   }));
-  document.query選択orAll('.component-heading').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('.component-heading').forEach(button => button.addEventListener('click', () => {
     const section = button.closest('.component-section');
     if (!section) return;
     section.classList.toggle('collapsed');
-    const body = section.query選択or('.component-body');
+    const body = section.querySelector('.component-body');
     if (body) body.classList.toggle('is-hidden', section.classList.contains('collapsed'));
-    const chevron = button.query選択or('.component-chevron');
+    const chevron = button.querySelector('.component-chevron');
     if (chevron) chevron.textContent = section.classList.contains('collapsed') ? '›' : '⌄';
   }));
-  document.query選択orAll('.tree-row').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('.tree-row').forEach(button => button.addEventListener('click', () => {
     const parent = button.parentElement;
     if (!parent) return;
-    const siblings = parent.query選択orAll(':scope > .tree-row');
+    const siblings = parent.querySelectorAll(':scope > .tree-row');
     siblings.forEach(item => item.classList.toggle('is-selected', item === button));
   }));
 
@@ -847,7 +746,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     highlightCode();
   }
 
-  document.query選択orAll('[data-insert]').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('[data-insert]').forEach(button => button.addEventListener('click', () => {
     if (!codeInput) return;
     const start = codeInput.selectionStart;
     const end = codeInput.selectionEnd;
@@ -857,16 +756,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     highlightCode();
   }));
 
-  const tabCloseButton = document.query選択or('.tab-close');
+  const tabCloseButton = document.querySelector('.tab-close');
   if (tabCloseButton) tabCloseButton.addEventListener('click', () => {
-    const documentTab = document.query選択or('.document-tab');
+    const documentTab = document.querySelector('.document-tab');
     if (documentTab) documentTab.classList.add('is-closed');
   });
   const snapToggle = document.getElementById('snapToggle');
   if (snapToggle) snapToggle.addEventListener('click', event => event.currentTarget.classList.toggle('is-active'));
   const spaceToggle = document.getElementById('spaceToggle');
   if (spaceToggle) spaceToggle.addEventListener('click', event => {
-    event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'ワールド' ? 'ローカル ' : 'ワールド ';
+    event.currentTarget.firstChild.textContent = event.currentTarget.firstChild.textContent.trim() === 'World' ? 'Local ' : 'World ';
   });
 
   const mobileQuery = window.matchMedia('(max-width: 1023px)');
