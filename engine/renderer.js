@@ -370,6 +370,25 @@ export class EngineRenderer {
     });
   }
 
+  focusObject(object) {
+    if (!object || !this.scene?.objects?.includes(object)) return false;
+    const position = object.position;
+    if (!position || position.length < 3 ||
+      ![position[0], position[1], position[2]].every(Number.isFinite)) return false;
+    const scale = object.scale && object.scale.length >= 3
+      ? [Math.abs(object.scale[0]), Math.abs(object.scale[1]), Math.abs(object.scale[2])]
+      : [1, 1, 1];
+    const maxScale = Math.max(...scale.filter(Number.isFinite), 0.1);
+    const authoredRadius = object.geometry?.boundsRadius;
+    const radius = (Number.isFinite(authoredRadius) && authoredRadius > 0 ? authoredRadius : 1) *
+      Math.max(0.1, maxScale);
+    this.camera.target.set(position);
+    this.camera.distance = clamp(radius * 3.5 + 2, 2.8, 65);
+    this.lastCameraState = null;
+    if (this.backend) this.updateCamera();
+    return true;
+  }
+
   updateCamera() {
     const { target, yaw, pitch, distance } = this.camera;
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
