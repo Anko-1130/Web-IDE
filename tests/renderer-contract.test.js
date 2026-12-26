@@ -650,7 +650,7 @@ test("world-space Radiance Cache is sampled by both material backends and update
   assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/createRadianceCacheResources\(\)/);
   assert.match(webgpu,/uploadRadianceCache\(scene\)/);
-  assert.match(webgpu,/data\\.set\\(\\[material\\.waterDroplet\\?1:0,material\\.normalScale\\?\\?1,material\\.occlusionStrength\\?\\?1,0\\],188\\)/);
+  assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,material\.normalScale\?\?1,material\.occlusionStrength\?\?1,0\],188\)/);
   assert.match(webgl,/uniform sampler3D uRadianceCache/);
   assert.match(webgl,/texture\(uRadianceCache,cacheUv\)/);
   assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F,size,size,size\)/);
