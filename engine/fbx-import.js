@@ -96,7 +96,7 @@ async function inflate(bytes) {
 }
 async function parseBinary(arrayBuffer,filename) {
   const view=new DataView(arrayBuffer),bytes=new Uint8Array(arrayBuffer);
-  ensure(bytes.length>=27&&new TextDecoder().decode(bytes.slice(0,23))==="Kaydara FBX Binary  \0\x1a","FBX binary header is invalid.");
+  ensure(bytes.length>=27&&new TextDecoder().decode(bytes.slice(0,23))===BINARY_MAGIC,"FBX binary header is invalid.");
   const version=view.getUint32(23,true),wide=version>=7500,headerSize=wide?25:13;
   ensure(version>=7000&&version<=8000,"Unsupported FBX binary version "+version+".");
   let offset=27,nodesRead=0;
