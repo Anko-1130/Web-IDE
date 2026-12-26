@@ -2233,7 +2233,7 @@ export function initializeEditorWorkspace(root = document) {
     updateInspector(selectedObject);
     drawTransformGizmo();
     toast(transformSpace === "local"
-      ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
+      ? "ローカル座標を選択しました。親オブジェクトを基準に変換します。"
       : "ワールド座標を選択しました。");
   });
   registerButton("#sceneSaveButton",openSaveSceneDialog);
