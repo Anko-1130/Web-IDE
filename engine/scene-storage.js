@@ -95,6 +95,13 @@ export function serializeScene(scene) {
         } : {})
       };
     }
+    if(object.gltfTRS){
+      result.gltfTRS={
+        position:copyVector(object.gltfTRS.position),
+        rotation:copyVector(object.gltfTRS.rotation,4),
+        scale:copyVector(object.gltfTRS.scale)
+      };
+    }
     if(object.skin){
       const joints=object.skin.joints||[];
       if(joints.length!==object.skin.inverseBindMatrices?.length) throw new Error("Scene skin joint and inverse-bind counts do not match.");
