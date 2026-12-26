@@ -136,6 +136,14 @@ export class AudioAssetManager {
 
   pauseAll() { for(const id of [...this.playbacks.keys()]) this.pause(id); }
   stopAll() { for(const id of [...this.playbacks.keys()]) this.stop(id); }
+  suspend() {
+    if (!this.context || this.context.state === "closed" || this.context.state === "suspended") return Promise.resolve(false);
+    return this.context.suspend().then(() => true);
+  }
+  resume() {
+    if (!this.context || this.context.state === "closed" || this.context.state === "running") return Promise.resolve(false);
+    return this.context.resume().then(() => true);
+  }
 
   remove(id) {
     this.stop(id);
