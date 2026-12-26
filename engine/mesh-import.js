@@ -550,6 +550,11 @@ export async function parseGLTF(input, files = []) {
       skinIndex:record.node.skin,
       webideNodeIndex:record.index,
       rotationQuaternion:[...(record.node.rotation||[0,0,0,1])],
+      gltfTRS:{
+        position:[...(record.node.translation||record.position)],
+        rotation:[...(record.node.rotation||[0,0,0,1])],
+        scale:[...(record.node.scale||record.scale)]
+      },
       parent
     };
     instance.webideNodeIndex=record.index;
@@ -593,7 +598,11 @@ export async function parseGLTF(input, files = []) {
     const instance=byRecord.get(record);
     if(instance) instance.skin={
       name:skin.name,
-      joints:skin.joints.map(joint=>byRecord.get(joint)).filter(Boolean),
+      joints:skin.joints.map(joint=>{
+        const target=byRecord.get(joint);
+        ensure(target,"glTF skin joint is outside the selected scene hierarchy.");
+        return target;
+      }),
       inverseBindMatrices:skin.inverseBindMatrices.map(matrix=>new Float32Array(matrix)),
       skeletonIndex:skin.skeleton
     };
@@ -634,6 +643,13 @@ export async function parseGLTF(input, files = []) {
       duration:Math.max(...channels.map(channel=>channel.times[channel.times.length-1])),
       channels
     });
+  }
+  for(const animation of animations){
+    for(const channel of animation.channels){
+      const target=byRecord.get(nodeRecords[channel.nodeIndex]);
+      ensure(target,"glTF animation target is outside the selected scene hierarchy.");
+      channel.targetObject=target;
+    }
   }
   for(const [key,image] of textureFiles) {
     const sourceImage=document.images[document.textures?.[Number(key.replace("gltf-image-",""))]?.source];
