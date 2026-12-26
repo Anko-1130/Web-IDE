@@ -358,7 +358,7 @@ test("FBX ASCII imports model hierarchy, cluster skin weights and inverse bind m
     ' C: "OO", 21, 20',
     ' C: "OO", 2, 21',
     "}"
-  ].join("\n"),"skinned.fbx");
+  ].join("\n")],"skinned.fbx");
   const result=await parseMeshFile(fbx);
   const mesh=result.objects.find(item=>item.name==="SkinnedMesh");
   const bone=result.objects.find(item=>item.name==="RootBone");
@@ -390,7 +390,7 @@ test("FBX ASCII animation curves link translation tracks to model objects",async
     ' C: "OO", 102, 101',
     ' C: "OO", 101, 100',
     "}"
-  ].join("\n"),"animated.fbx");
+  ].join("\n")],"animated.fbx");
   const result=await parseMeshFile(fbx);
   assert.equal(result.animations.length,1);
   assert.equal(result.animations[0].name,"Walk");
