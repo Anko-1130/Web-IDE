@@ -1772,8 +1772,8 @@ export function initializeEditorWorkspace(root = document) {
   async function importMeshFiles(files) {
     if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
     const list=[...files];
-    const meshFiles=list.filter(file=>/\.(obj|gltf|glb)$/i.test(file.name));
-    if(!meshFiles.length){toast("OBJ、glTF 2.0、GLB 2.0のいずれかを選択してください。");return;}
+    const meshFiles=list.filter(file=>/\.(obj|fbx|gltf|glb)$/i.test(file.name));
+    if(!meshFiles.length){toast("OBJ、FBX、glTF 2.0、GLB 2.0のいずれかを選択してください。");return;}
     for(const file of meshFiles) {
       try {
         const objects=await engine.importMeshFile(file,list);
@@ -2100,7 +2100,7 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="Import asset"], [aria-label="アセットを読み込む"]',()=>{
     openModal("アセットを読み込む",body=>{
       const commands=[
-        ["3Dメッシュ（OBJ / glTF / GLB）","meshFileInput"],
+        ["3Dメッシュ（OBJ / FBX / glTF / GLB）","meshFileInput"],
         ["テクスチャ画像","textureFileInput"],
         ["音声（WAV / MP3 / Ogg など）","audioFileInput"]
       ];
@@ -2112,7 +2112,7 @@ export function initializeEditorWorkspace(root = document) {
         body.append(button);
       });
       const note=root.createElement("p");
-      note.textContent="glTF形式で外部ファイルを参照している場合は、.binや画像ファイルも同時に選択してください。";
+      note.textContent="OBJのMTL・画像ファイル、glTFの.bin・画像ファイルを参照している場合は、関連ファイルも同時に選択してください。";
       body.append(note);
     });
   });
