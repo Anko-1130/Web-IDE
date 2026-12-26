@@ -1222,7 +1222,7 @@ export function initializeEditorWorkspace(root = document) {
 
   registerButton('#undoButton, [aria-label="Undo"], [aria-label="元に戻す"]', undo);
   registerButton('#redoButton, [aria-label="Redo"], [aria-label="やり直す"]', redo);
-  registerButton('[aria-label="Settings"]', openSettings);
+  registerButton('[aria-label="Settings"], [aria-label="エディター設定"]', openSettings);
   registerButton('[aria-label="More object actions"], [aria-label="オブジェクト操作"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
   registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
   registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
@@ -1240,8 +1240,8 @@ export function initializeEditorWorkspace(root = document) {
     codeInput.focus();
   });
   registerButton(".new-tab", () => createDocument());
-  registerButton('[aria-label="Add file"]', addFileFromButton);
-  registerButton('[aria-label="Create object"], [aria-label="Add entity"]', openPrimitiveMenu);
+  registerButton('[aria-label="Add file"], [aria-label="スクリプトを追加"]', addFileFromButton);
+  registerButton('[aria-label="Create object"], [aria-label="Add entity"], [aria-label="オブジェクトを追加"]', openPrimitiveMenu);
   registerButton('[aria-label="Split editor"]', toggleSplitMode);
   registerButton('[aria-label="More editor options"]', openCommandPalette);
   registerButton('[aria-label="出力を消去"]', clearConsole);
@@ -1277,7 +1277,7 @@ export function initializeEditorWorkspace(root = document) {
   registerButton("#playButton, #pauseButton, #stopButton", () => {
     toast("ゲームスクリプトの実行・一時停止機能はまだ接続されていません。シーン描画と編集は利用できます。");
   });
-  registerButton('[aria-label="Import asset"]', () => {
+  registerButton('[aria-label="Import asset"], [aria-label="アセットを読み込む"]', () => {
     toast("現在読み込める環境アセットはRadiance HDRです。シーンツールバーの「HDR…」から読み込んでください。");
   });
   registerButton(".asset-tile, .mobile-asset-grid button", handleAssetTile);
