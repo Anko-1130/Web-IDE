@@ -1992,13 +1992,24 @@ export class WebGPUBackend {
   getGeometryResource(geometry) {
     this.usedGeometryResources.add(geometry);
     let resource=this.geometryResources.get(geometry);
-    if(resource) return resource;
+    if(resource){
+      const version=geometry.version||0;
+      if(resource.version!==version){
+        if(resource.buffer.size!==geometry.vertices.byteLength){
+          throw new RangeError("Animated geometry cannot change its allocated vertex-buffer size.");
+        }
+        this.device.queue.writeBuffer(resource.buffer,0,geometry.vertices);
+        resource.version=version;
+        resource.count=geometry.count;
+      }
+      return resource;
+    }
     const buffer=this.device.createBuffer({
       size:geometry.vertices.byteLength,
       usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST
     });
     this.device.queue.writeBuffer(buffer,0,geometry.vertices);
-    resource={buffer,count:geometry.count,topology:geometry.topology};
+    resource={buffer,count:geometry.count,topology:geometry.topology,version:geometry.version||0};
     this.geometryResources.set(geometry,resource);
     return resource;
   }
