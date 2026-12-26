@@ -128,12 +128,13 @@ export class AudioAssetManager {
       panner.connect(gain);
     } else source.connect(gain);
     gain.connect(context.destination);
-    const offset = clamp(options.offset, 0, asset.duration, 0);
+    const offset = clamp(options.offset ?? asset.resumeOffset, 0, asset.duration, 0);
     const playback = { id, source, gain, panner, startedAt: context.currentTime, offset, paused: false, loop: source.loop, native: false };
     this.playbacks.set(id, playback);
     source.onended = () => {
       if (this.playbacks.get(id) === playback) {
         this.playbacks.delete(id);
+        asset.resumeOffset = 0;
         this.onState({ type: "ended", id });
       }
     };
@@ -151,12 +152,13 @@ export class AudioAssetManager {
     audio.preload = "auto";
     audio.loop = Boolean(options.loop);
     audio.volume = clamp(options.volume, 0, 1, 1);
-    const offset = clamp(options.offset, 0, Number.isFinite(asset.duration) ? asset.duration : Number.MAX_SAFE_INTEGER, 0);
+    const offset = clamp(options.offset ?? asset.resumeOffset, 0, Number.isFinite(asset.duration) ? asset.duration : Number.MAX_SAFE_INTEGER, 0);
     const playback = { id: asset.id, audio, objectUrl, offset, startedAt: 0, loop: audio.loop, native: true };
     this.playbacks.set(asset.id, playback);
     const cleanup = () => {
       if (this.playbacks.get(asset.id) !== playback) return;
       this.playbacks.delete(asset.id);
+      asset.resumeOffset = 0;
       this.revokePlaybackUrl(playback);
       this.onState({ type: "ended", id: asset.id });
     };
@@ -195,6 +197,8 @@ export class AudioAssetManager {
     if (!playback) return false;
     if (playback.native) {
       playback.offset = Number.isFinite(playback.audio.currentTime) ? playback.audio.currentTime : playback.offset;
+      const asset = this.assets.get(id);
+      if (asset) asset.resumeOffset = playback.offset;
       playback.audio.pause?.();
       this.playbacks.delete(id);
       this.revokePlaybackUrl(playback);
@@ -206,6 +210,7 @@ export class AudioAssetManager {
     if (asset?.duration) {
       const elapsed = Math.max(0, context.currentTime - playback.startedAt);
       playback.offset = playback.loop ? (playback.offset + elapsed) % asset.duration : Math.min(asset.duration, playback.offset + elapsed);
+      asset.resumeOffset = playback.offset;
     }
     playback.source.onended = null;
     try { playback.source.stop(); } catch {}
@@ -219,7 +224,13 @@ export class AudioAssetManager {
 
   stop(id) {
     const playback = this.playbacks.get(id);
-    if (!playback) return false;
+    if (!playback) {
+      const asset = this.assets.get(id);
+      if (asset) asset.resumeOffset = 0;
+      return false;
+    }
+    const asset = this.assets.get(id);
+    if (asset) asset.resumeOffset = 0;
     if (playback.native) {
       playback.audio.onended = null;
       playback.audio.pause?.();
@@ -246,6 +257,12 @@ export class AudioAssetManager {
       p.positionX.value = position[0]; p.positionY.value = position[1]; p.positionZ.value = position[2];
     } else p.setPosition(position[0], position[1], position[2]);
     return true;
+  }
+
+  resumeAsset(id, options = {}) {
+    const asset = this.assets.get(id);
+    if (!asset) throw new Error("指定された音声アセットが見つかりません。");
+    return this.play(id, { ...options, offset: options.offset ?? asset.resumeOffset ?? 0 });
   }
 
   pauseAll() { for (const id of [...this.playbacks.keys()]) this.pause(id); }
