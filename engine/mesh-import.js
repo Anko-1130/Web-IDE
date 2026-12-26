@@ -558,50 +558,15 @@ export async function parseMeshFile(file, associatedFiles = [file]) {
         const name = rawName.replace(/^["']|["']$/g, "");
         const library = fileMap.get(name) || fileMap.get(name.split(/[\\/]/).pop());
         if (!library) throw new Error("OBJ material library '" + name + "' is missing. Select the .mtl file together with the .obj file.");
-        const parsed = parseMTL(await library.text(), new Map());
-        for (const [materialName, material] of parsed) materials.set(materialName, material);
-        for (const material of parsed.values()) {
-          for (const key of ["baseColorMap", "normalMap", "metallicRoughnessMap", "emissiveMap", "occlusionMap"]) {
-            const ref = material[key];
-            if (!ref) continue;
-            const filename = material._textureFiles?.[key];
-            if (filename) textureFiles.set(ref, fileMap.get(filename) || fileMap.get(filename.split(/[\\/]/).pop()));
+        const parsedTextures = new Map(fileMap);
+        const parsed = parseMTL(await library.text(), parsedTextures);
+        for (const [materialName, material] of parsed) {
+          materials.set(materialName, material);
+          for (const [role, textureName] of Object.entries(material._textureFiles || {})) {
+            const textureFile = fileMap.get(textureName) || fileMap.get(textureName.split(/[\\/]/).pop());
+            if (!textureFile) throw new Error("MTL texture '" + textureName + "' is missing. Select it with the OBJ and MTL files.");
+            textureFiles.set(material[role], textureFile);
           }
-        }
-      }
-    }
-    // Resolve texture paths in a second pass so MTL files with quoted paths and map options work.
-    for (const [libraryEntry] of libraries.map(value => [value])) {
-      const names = libraryEntry.match(/"[^"]+"|'[^']+'|\S+/g) || [];
-      for (const rawName of names) {
-        const name = rawName.replace(/^["']|["']$/g, "");
-        const library = fileMap.get(name) || fileMap.get(name.split(/[\\/]/).pop());
-        if (!library) continue;
-        const mtlText = await library.text();
-        let activeName = "";
-        for (const line of mtlText.split(/\r?\n/)) {
-          const newMaterial = /^\s*newmtl\s+(.+?)\s*$/.exec(line);
-          if (newMaterial) { activeName = newMaterial[1]; continue; }
-          const mapDirective = /^\s*(map_Kd|map_Bump|bump|norm|map_Ks|map_Pr|map_Pm|map_Ke|map_AO|map_ao)\s+(.+?)\s*$/.exec(line);
-          if (!mapDirective || !activeName) continue;
-          const tokens = mapDirective[2].match(/"[^"]+"|'[^']+'|\S+/g) || [];
-          let cursor = 0;
-          while (cursor < tokens.length && tokens[cursor].startsWith("-")) {
-            const option = tokens[cursor++];
-            const arity = ["-o", "-s", "-t"].includes(option) ? 3 : option === "-mm" ? 2 :
-              ["-bm", "-clamp", "-type"].includes(option) ? 1 : 0;
-            cursor = Math.min(tokens.length, cursor + arity);
-          }
-          const textureName = tokens.slice(cursor).join(" ").replace(/^["']|["']$/g, "");
-          const role = ({ map_Kd: "baseColorMap", map_Bump: "normalMap", bump: "normalMap", norm: "normalMap",
-            map_Ks: "metallicRoughnessMap", map_Pr: "metallicRoughnessMap", map_Pm: "metallicRoughnessMap",
-            map_Ke: "emissiveMap", map_AO: "occlusionMap", map_ao: "occlusionMap" })[mapDirective[1]];
-          const key = "mtl-" + activeName + "-" + role;
-          const textureFile = fileMap.get(textureName) || fileMap.get(textureName.split(/[\\/]/).pop());
-          if (!textureFile) throw new Error("MTL texture '" + textureName + "' is missing. Select it with the OBJ and MTL files.");
-          textureFiles.set(key, textureFile);
-          const material = materials.get(activeName);
-          if (material) material[role] = key;
         }
       }
     }
