@@ -135,7 +135,10 @@ function installStyles(root = document) {
     ".tree-row[data-scene-object-id]:focus-visible{outline:1px solid #aebbc5}",
     ".inspector-content input[data-transform-kind],.mobile-inspector-content input[data-transform-kind]{min-width:0;width:100%}",
     ".tool-button:focus-visible,.document-tab:focus-visible{outline:1px solid #aebbc5;outline-offset:1px}",
-    ".component-section .component-heading{cursor:pointer}"
+    ".component-section .component-heading{cursor:pointer}",
+    ".workspace-find[hidden],.workspace-toast[hidden]{display:none!important}",
+    ".editor-save-state{color:#8fae9a}",
+    ".editor-cursor-status{color:#929aa3}"
   ].join("");
   root.head.append(style);
 }
@@ -831,8 +834,8 @@ export function initializeEditorWorkspace(root = document) {
     createDocument();
   }
 
-  registerButton('[aria-label="Undo"]', undo);
-  registerButton('[aria-label="Redo"]', redo);
+  registerButton('#undoButton, [aria-label="Undo"], [aria-label="元に戻す"]', undo);
+  registerButton('#redoButton, [aria-label="Redo"], [aria-label="やり直す"]', redo);
   registerButton('[aria-label="Settings"]', openSettings);
   registerButton(".new-tab", () => createDocument());
   registerButton('[aria-label="Add file"]', addFileFromButton);
