@@ -195,7 +195,7 @@ function installStyles(root = document) {
     ".asset-list{display:grid;gap:6px;padding:8px 2px}.asset-row{display:flex;align-items:center;gap:8px;min-width:0;padding:7px;border:1px solid #343b46;border-radius:5px;background:#1b2028;color:#dce3eb;font-size:11px}",
     ".asset-row-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.asset-row button{padding:5px 7px;border:1px solid #485464;border-radius:4px;background:#303b49;color:#e8edf3;font-size:10px}",
     ".runtime-state{color:#cbd5e1;font-size:10px}.runtime-state[data-state=playing]{color:#78dba5}.runtime-state[data-state=error]{color:#ff9da4}",
-    "@media(max-width:700px){.transform-gizmo-overlay{z-index:9}.gizmo-hit-line{stroke-width:32}.gizmo-rotation-hit{stroke-width:26}.game-controls{inset:auto 10px 10px}.game-dpad{grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}.game-action-button{min-width:78px;min-height:62px;font-size:13px}.scene-tree-node>.tree-children{margin-left:12px;padding-left:10px}.scene-parent-select{min-height:42px;font-size:13px}},
+    "@media(max-width:700px){.transform-gizmo-overlay{z-index:9}.gizmo-hit-line{stroke-width:32}.gizmo-rotation-hit{stroke-width:26}.game-controls{inset:auto 10px 10px}.game-dpad{grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}.game-action-button{min-width:78px;min-height:62px;font-size:13px}.scene-tree-node>.tree-children{margin-left:12px;padding-left:10px}.scene-parent-select{min-height:42px;font-size:13px}}",
   ].join("");
   root.head.append(style);
 }
@@ -1801,7 +1801,7 @@ export function initializeEditorWorkspace(root = document) {
     if(/メッシュ|Meshes/i.test(label)){openFilePicker("meshFileInput");return;}
     if(/マテリアル|Materials/i.test(label)){
       if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
-      const object=selectedObject||sceneObjects().find(({object:item})=>item.name==="Hero Cube")?.object||sceneObjects().find(({object:item})=>item.geometry)?.object;
+      const object=selectedObject||sceneObjects().find(item=>item.name==="Hero Cube")||sceneObjects().find(item=>item.geometry)?.object;
       if(!object){toast("シーンに編集できるメッシュがありません。");return;}
       selectObject(object);
       if(root.defaultView.matchMedia("(max-width: 1023px)").matches)find("#mobileMore")?.click();
@@ -1815,8 +1815,8 @@ export function initializeEditorWorkspace(root = document) {
 
   function runtimeTarget() {
     if(selectedObject?.geometry?.vertices) return selectedObject;
-    return sceneObjects().find(({object})=>object.name==="Hero Cube"&&object.geometry)?.object ||
-      sceneObjects().find(({object})=>object.geometry?.vertices)?.object || null;
+    return sceneObjects().find(object=>object.name==="Hero Cube"&&object.geometry) ||
+      sceneObjects().find(object=>object.geometry?.vertices) || null;
   }
 
   function setRuntimeButtons(state) {
@@ -2272,7 +2272,7 @@ export function initializeEditorWorkspace(root = document) {
     renderSceneTree();
     renderImportedAssets();
     const all = sceneObjects();
-    const preferred = all.find(({ object }) => object.name === "Hero Cube")?.object || all[0]?.object || null;
+    const preferred = all.find(object => object.name === "Hero Cube") || all.find(object => object.geometry) || null;
     selectObject(preferred);
     updateInspector(preferred);
   }
