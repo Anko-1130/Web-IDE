@@ -2100,12 +2100,15 @@ export function initializeEditorWorkspace(root = document) {
       scale:[...(object.scale||[1,1,1])],
       localMatrix:object.localMatrix?new Float32Array(object.localMatrix):null
     }));
-    const componentNames=[...codeInput.value.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Component\b/g)].map(match=>match[1]);
-    const assignments=componentNames.map(className=>({entityId:targetDescriptor.id,className}));
-    if(!assignments.length){runtimeSnapshot=null;toast("Componentを継承したクラスがありません。");return;}
+    const activeDocument=getActive();
+    const moduleDocuments=documents
+      .filter(item=>item.id!==activeDocument.id&&/\.(?:tsx?|jsx?|mjs)$/i.test(item.name))
+      .map(item=>({name:item.name,content:item.content}));
     setRuntimeButtons("starting");
     const runtime=ensureScriptRuntime();
-    runtimeStartPromise=runtime.start(codeInput.value,descriptors,assignments)
+    runtimeStartPromise=runtime.start(
+      codeInput.value,descriptors,null,moduleDocuments,targetDescriptor.id,activeDocument.name
+    )
       .then(()=>{
         toast("シーン内の "+descriptors.length+" 個のオブジェクトを実行コンテキストへ登録しました。");
       })
