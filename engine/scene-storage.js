@@ -15,7 +15,7 @@ const OBJECT_FIELDS = [
   "doubleSided", "assetSource", "webideCreated", "baseColorMap", "normalMap",
   "metallicRoughnessMap", "emissiveMap", "occlusionMap", "transmission",
   "ior", "clearcoat", "clearcoatRoughness", "anisotropy", "thinFilmThickness",
-  "waterDroplet", "waterAbsorptionColor"
+  "waterDroplet", "waterAbsorptionColor", "scriptSource", "scriptName"
 ];
 
 function copyVector(value, length = 3) {
@@ -79,6 +79,14 @@ export function serializeScene(scene) {
   return {
     version: 1,
     savedAt: Date.now(),
+    settings: {
+      lightDirection: copyVector(scene.lightDirection),
+      environmentTop: copyVector(scene.environmentTop),
+      environmentBottom: copyVector(scene.environmentBottom),
+      fogColor: copyVector(scene.fogColor),
+      fogDensity: Number.isFinite(scene.fogDensity) ? scene.fogDensity : 0,
+      environmentIntensity: Number.isFinite(scene.environmentIntensity) ? scene.environmentIntensity : 1
+    },
     objects
   };
 }
