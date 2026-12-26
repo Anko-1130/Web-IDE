@@ -1,5 +1,6 @@
 import { createCube, createSphere, createPlane, createPyramid } from "./geometry.js";
 import { GameScriptRuntime } from "./script-runtime.js";
+import { SceneStorage } from "./scene-storage.js";
 import {
   updateWorldTransforms, getWorldPosition, getWorldAxis,
   setWorldPosition, setObjectParent, setLocalRotation, rotateObjectInWorld
@@ -219,6 +220,7 @@ export function initializeEditorWorkspace(root = document) {
   }];
   let activeId = restored?.activeId || documents[0].id;
   let engine = null;
+  const sceneStorage = new SceneStorage({ indexedDB: root.defaultView?.indexedDB });
   let selectedObject = null;
   let selectedTool = "select";
   let scriptRuntime = null;
@@ -625,6 +627,135 @@ export function initializeEditorWorkspace(root = document) {
     buildContent(body, footer);
     close.focus();
     return backdrop;
+  }
+
+  async function saveSceneToLibrary(name) {
+    if(!engine?.scene){toast("3Dエンジンの初期化が完了していません。");return;}
+    const sceneObjects=engine.scene.objects.filter(object=>!object.webideSystemObject);
+    if(!sceneObjects.length){toast("保存するシーンオブジェクトがありません。");return;}
+    const scene={
+      objects:sceneObjects,
+      lightDirection:engine.scene.lightDirection,
+      environmentTop:engine.scene.environmentTop,
+      environmentBottom:engine.scene.environmentBottom,
+      fogColor:engine.scene.fogColor,
+      fogDensity:engine.scene.fogDensity,
+      environmentIntensity:engine.scene.environmentIntensity
+    };
+    const saved=await sceneStorage.save(name,scene,engine.getPersistentAssets());
+    persist(false);
+    toast("シーン「"+saved.name+"」をブラウザー内に保存しました。");
+    return saved;
+  }
+
+  function openSaveSceneDialog() {
+    if(!engine?.scene){toast("3Dエンジンの初期化が完了していません。");return;}
+    openModal("シーンを保存",(body,footer)=>{
+      const label=root.createElement("label");
+      label.textContent="シーン名";
+      label.style.display="block";
+      label.style.marginBottom="6px";
+      const input=root.createElement("input");
+      input.type="text";
+      input.maxLength=128;
+      input.value="Scene "+new Date().toLocaleDateString();
+      input.style.width="100%";
+      input.style.boxSizing="border-box";
+      input.style.padding="9px";
+      input.style.background="#17191c";
+      input.style.color="#edf0f2";
+      input.style.border="1px solid #454a50";
+      input.style.borderRadius="4px";
+      label.append(input);
+      body.append(label);
+      const save=root.createElement("button");
+      save.type="button";
+      save.className="primary";
+      save.textContent="保存する";
+      save.addEventListener("click",async()=>{
+        try{
+          await saveSceneToLibrary(input.value.trim());
+          closeModal();
+        }catch(error){toast("シーンを保存できません："+error.message);}
+      });
+      footer.append(save);
+      input.focus();
+      input.select();
+    });
+  }
+
+  async function loadSceneFromLibrary(id) {
+    if(!engine?.scene){toast("3Dエンジンの初期化が完了していません。");return;}
+    if(runtimeState==="playing"||runtimeState==="paused") stopGame();
+    const loaded=await sceneStorage.load(id);
+    await engine.restorePersistentAssets(loaded.assets);
+    const systemObjects=engine.scene.objects.filter(object=>object.webideSystemObject);
+    engine.scene.objects=[...systemObjects,...loaded.objects];
+    const settings=loaded.objects.sceneSettings||{};
+    for(const key of ["lightDirection","environmentTop","environmentBottom","fogColor"]) {
+      if(settings[key]) engine.scene[key]=[...settings[key]];
+    }
+    engine.scene.fogDensity=settings.fogDensity??engine.scene.fogDensity;
+    engine.scene.environmentIntensity=settings.environmentIntensity??engine.scene.environmentIntensity;
+    assetRecords.meshes=[];
+    assetRecords.textures=[];
+    assetRecords.audio=[];
+    assetById.clear();
+    for(const [assetId,file] of engine.assetFiles) {
+      if(engine.audioAssets.assets?.has(assetId)) {
+        const metadata=engine.audioAssets.list().find(item=>item.id===assetId);
+        if(metadata) addAssetRecord("audio",{...metadata,volume:1,loop:false});
+      }else addAssetRecord("textures",{id:assetId,name:file.name||assetId,file});
+    }
+    selectedObject=null;
+    renderSceneTree();
+    renderImportedAssets();
+    updateInspector(null);
+    drawTransformGizmo();
+    toast("シーン「"+loaded.name+"」を復元しました。");
+    closeModal();
+  }
+
+  async function openLoadSceneDialog() {
+    try{
+      const scenes=await sceneStorage.list();
+      openModal("保存済みシーン",(body)=>{
+        if(!scenes.length){
+          const empty=root.createElement("p");
+          empty.textContent="保存済みシーンはありません。";
+          body.append(empty);
+          return;
+        }
+        for(const scene of scenes){
+          const row=root.createElement("div");
+          row.className="workspace-modal-row";
+          const label=root.createElement("span");
+          label.textContent=scene.name+" · "+new Date(scene.updatedAt).toLocaleString();
+          const actions=root.createElement("div");
+          actions.style.display="flex";
+          actions.style.gap="6px";
+          const load=root.createElement("button");
+          load.type="button";load.textContent="開く";
+          load.addEventListener("click",async()=>{
+            try{await loadSceneFromLibrary(scene.id);}
+            catch(error){toast("シーンを復元できません："+error.message);}
+          });
+          const remove=root.createElement("button");
+          remove.type="button";remove.textContent="削除";
+          remove.addEventListener("click",async()=>{
+            try{
+              await sceneStorage.remove(scene.id);
+              row.remove();
+              if(!body.children.length){const empty=root.createElement("p");empty.textContent="保存済みシーンはありません。";body.append(empty);}
+              toast("保存済みシーンを削除しました。");
+            }catch(error){toast("シーンを削除できません："+error.message);}
+          });
+          actions.append(load,remove);
+          row.append(label,actions);
+          body.append(row);
+        }
+      });
+    }catch(error){toast("保存済みシーンを取得できません："+error.message);}
   }
 
   function closeModal() {
@@ -2105,6 +2236,8 @@ export function initializeEditorWorkspace(root = document) {
       ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
       : "ワールド座標を選択しました。");
   });
+  registerButton("#sceneSaveButton",openSaveSceneDialog);
+  registerButton("#sceneLoadButton",openLoadSceneDialog);
   registerButton("#playButton",toggleGamePlayback);
   registerButton("#pauseButton, #gamePauseButton",toggleGamePause);
   registerButton("#stopButton",stopGame);
