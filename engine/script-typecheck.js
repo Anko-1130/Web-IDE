@@ -46,7 +46,7 @@ self.__webideTypeChecker=function(ts,files,libs,resolveModuleName,formatDiagnost
     visit(source);
   }
   const libraries=new Map(Object.entries(libs).map(([name,text])=>["/vendor/"+name,text]));
-  const options={target:ts.ScriptTarget.ES2017,module:ts.ModuleKind.CommonJS,moduleResolution:ts.ModuleResolutionKind.Node10,lib:["lib.es2017.d.ts"],experimentalDecorators:true,useDefineForClassFields:false,strict:false,noEmit:true,skipLibCheck:true,types:[],allowJs:true,checkJs:false};
+  const options={target:ts.ScriptTarget.ES2017,module:ts.ModuleKind.CommonJS,moduleResolution:ts.ModuleResolutionKind.Node10,lib:["es2017"],experimentalDecorators:true,useDefineForClassFields:false,strict:false,noEmit:true,skipLibCheck:true,types:[],allowJs:true,checkJs:false};
   const host=ts.createCompilerHost(options,true);
   const normalize=name=>String(name).split("\\").join("/").replaceAll("//","/");
   host.getCurrentDirectory=()=>"/project";
