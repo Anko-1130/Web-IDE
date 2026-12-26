@@ -101,3 +101,87 @@ test("worker input vector maps forward and backward to the Y axis used by the st
   assert.ok(worker.includes("return new Vector3(this.getAxis(left, right), this.getAxis(back, forward), 0);"));
   assert.ok(worker.includes("getVector(left, right, forward, back)"));
 });
+
+test("TypeScript subset strips interfaces, aliases, typed properties, generics and enums", () => {
+  const source = [
+    "interface Config { speed: number; axis: Vector3; }",
+    "type Axis = number | Vector3;",
+    "enum Direction { Forward = 0, Backward = 1, Left = 'left' }",
+    "class GenericController<T> extends Component implements Config {",
+    "  @exposed speed: number = 2;",
+    "  axis: Vector3 = new Vector3();",
+    "  onStart(): void { const mode: Direction = Direction.Forward; }",
+    "  move(target: Vector3, amount?: number): Axis { return target; }",
+    "}"
+  ].join("\n");
+  const output = transpileTypeScriptSubset(source);
+  assert.doesNotMatch(output, /interface Config|type Axis|enum Direction|: number|: Vector3|implements Config|<T>/);
+  assert.match(output, /Object\.freeze/);
+  assert.doesNotThrow(() => new Function("Component", "Vector3", output + "\nreturn GenericController;"));
+});
+
+test("TypeScript subset preserves script bodies and rejects malformed declarations", () => {
+  const source = [
+    "interface Settings {",
+    "  nested: { enabled: boolean };",
+    "}",
+    "class Controller extends Component {",
+    "  settings: Settings = { nested: { enabled: true } };",
+    "  onUpdate(deltaTime: number): void {",
+    "    this.settings.nested.enabled = deltaTime >= 0;",
+    "  }",
+    "}"
+  ].join("\n");
+  const output = transpileTypeScriptSubset(source);
+  assert.doesNotMatch(output, /interface Settings|: Settings|: boolean|: void/);
+  assert.match(output, /deltaTime >= 0/);
+  assert.throws(() => transpileTypeScriptSubset("interface Broken { value: number;"), /unmatched braces/);
+});
+
+test("Worker executes component messaging, Rigidbody integration and collision callbacks", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { runInNewContext } = await import("node:vm");
+  const source = await readFile(new URL("../engine/script-worker.js", import.meta.url), "utf8");
+  const output = [];
+  const self = { postMessage: message => output.push(message) };
+  runInNewContext(source, { self });
+  self.onmessage({ data: {
+    type: "start",
+    source: [
+      "class Player extends Component {",
+      "  onStart() { const body = this.entity.get(Rigidbody); body.useGravity = false; body.velocity.set(1, 0, 0); this.entity.addComponent(BoxCollider); Engine.sendMessage('target', 'ready', { value: 42 }, this.entity.id); }",
+      "  onCollisionEnter(other, hit) { Engine.log('collision', other.id, hit.penetration); }",
+      "}",
+      "class Target extends Component {",
+      "  onStart() { this.entity.addComponent(BoxCollider); }",
+      "  onMessage(channel, payload, sender) { if (channel === 'ready') Engine.log('message', sender, payload.value); }",
+      "}"
+    ].join("\n"),
+    transpiled: [
+      "class Player extends Component {",
+      "  onStart() { const body = this.entity.get(Rigidbody); body.useGravity = false; body.velocity.set(1, 0, 0); this.entity.addComponent(BoxCollider); Engine.sendMessage('target', 'ready', { value: 42 }, this.entity.id); }",
+      "  onCollisionEnter(other, hit) { Engine.log('collision', other.id, hit.penetration); }",
+      "}",
+      "class Target extends Component {",
+      "  onStart() { this.entity.addComponent(BoxCollider); }",
+      "  onMessage(channel, payload, sender) { if (channel === 'ready') Engine.log('message', sender, payload.value); }",
+      "}"
+    ].join("\n"),
+    assignments: [
+      { entityId: "player", className: "Player" },
+      { entityId: "target", className: "Target" }
+    ],
+    entities: [
+      { id: "player", name: "Player", position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+      { id: "target", name: "Target", position: [0.6, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+    ]
+  }});
+  assert.equal(output.at(-1).type, "started");
+  self.onmessage({ data: { type: "frame", deltaTime: 0.016, input: {} } });
+  const logs = output.filter(item => item.type === "console").map(item => item.message);
+  assert.ok(logs.some(message => message.includes("message target") || message.includes("message player")));
+  assert.ok(logs.some(message => message.includes("collision")));
+  const state = output.findLast(item => item.type === "frameComplete");
+  assert.ok(state);
+  assert.ok(state.entities[0].position[0] > 0);
+});
