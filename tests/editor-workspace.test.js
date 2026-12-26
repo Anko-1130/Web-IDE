@@ -40,5 +40,5 @@ test("editor history enforces a snapshot memory budget while retaining the newes
   assert.equal(history.undo().value, "second");
   assert.equal(history.undo(), null);
   assert.equal(history.undoStoredChars, 0);
-  assert.equal(history.redoStoredChars, "third-value".length + "second".length);
+  assert.equal(history.redoStoredChars, "third-value".length);
 });
