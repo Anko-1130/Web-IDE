@@ -353,7 +353,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 :root{--header-height:52px;--dock-height:156px}.topbar{padding:0 9px;gap:7px;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.project-name{max-width:112px;overflow:hidden;text-overflow:ellipsis;font-size:12px}.mode-switch{height:32px}.mode-button{min-width:54px;height:25px;padding:0 9px;font-size:10px}.topbar-right{gap:4px}.run-button{width:34px;min-width:34px;padding:0}.run-button .run-label{display:none}
 .editor-layout{display:flex;flex-direction:column;gap:0;min-height:0}.left-sidebar,.right-sidebar{display:none}.center-workspace{flex:1;min-height:0}.workspace-view{min-height:0}.document-tabs{height:38px;min-height:38px}.document-tab{min-width:0;max-width:calc(100vw - 64px);font-size:11px}.editor-toolbar{height:34px;min-height:34px;padding:0 9px}.breadcrumbs{font-size:10px}.editor-tools{font-size:9px}.code-editor{font-size:13px;line-height:1.7;padding:12px 10px 24px}.line-numbers{width:36px;flex-basis:36px;padding:12px 7px 24px 0;font-size:12px;line-height:1.7}.statusbar{height:26px;min-height:26px;font-size:9px;padding:0 8px}.statusbar span:nth-child(n+3){display:none}
 .scene-toolbar{height:40px;min-height:40px;padding:0 7px;gap:4px}.tool-group{gap:2px}.tool-button{width:31px;min-width:31px;height:30px}.tool-select{height:30px;padding:0 7px;font-size:10px}.viewport{min-height:0}.viewport-info{top:8px;left:9px;font-size:10px}.engine-runtime-badge{top:37px;right:8px;max-width:calc(100% - 16px);font-size:9px}.axis-gizmo{top:8px;right:8px;transform:scale(.82);transform-origin:top right}.viewport-bottom-left,.viewport-bottom-right{font-size:9px}.scene-status{height:26px;min-height:26px;padding:0 8px;font-size:9px}.scene-status span:nth-child(3){display:none}
-.bottom-dock{height:var(--dock-height);min-height:var(--dock-height);flex:0 0 var(--dock-height)}.dock-tabs{height:36px;min-height:36px;padding:0 5px;gap:1px}.dock-tab{min-width:0;flex:1;padding:0 5px;font-size:10px}.dock-content{min-height:0}
+.bottom-dock{height:var(--dock-height);min-height:var(--dock-height);flex:0 0 var(--dock-height)}.bottom-dock.is-collapsed{height:34px;min-height:34px;flex-basis:34px}.bottom-dock.is-collapsed .dock-content{display:none}.environment-range{display:flex;align-items:center;gap:10px;min-width:0}.environment-range input{width:100%;min-width:50px;accent-color:#aebbc5}.environment-range output{width:42px;text-align:right;font:11px var(--mono);color:var(--text-2)}.environment-note{margin:8px 0;color:var(--muted);font-size:11px;line-height:1.6}.dock-tabs{height:36px;min-height:36px;padding:0 5px;gap:1px}.dock-tab{min-width:0;flex:1;padding:0 5px;font-size:10px}.dock-content{min-height:0}
 }
 @media(max-width:380px){.project-name{max-width:84px}.mode-button{min-width:47px;padding:0 6px}.transport-controls{gap:2px}.tool-button{width:28px;min-width:28px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
@@ -364,7 +364,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="icon-button mobile-only" id="openHierarchy" aria-label="Open hierarchy" title="Hierarchy">
+        <button class="icon-button mobile-only" id="openHierarchy" aria-label="階層とファイルを開く" title="階層とファイル">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <span class="project-name">名称未設定のプロジェクト</span>
@@ -391,7 +391,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           <button class="transport-button desktop-only" type="button" id="pauseButton" aria-label="一時停止" title="一時停止"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
           <button class="transport-button desktop-only" type="button" id="stopButton" aria-label="停止" title="停止"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
         </div>
-        <button class="icon-button mobile-only" id="mobileMore" aria-label="More actions" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+        <button class="icon-button mobile-only" id="mobileMore" aria-label="インスペクターを開く" title="インスペクター"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       </div>
     </header>
 
@@ -523,16 +523,23 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           </div></div>
         </section>
         <section class="inspector-content is-hidden" data-inspector-content="environment">
-          <div class="environment-heading"><strong>Environment</strong><span>シーン設定</span></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>プリセット</label><select class="value-input"><option>Daylight</option><option>Sunset</option><option>Night</option><option>Studio</option></select></div><div class="property-row"><label>露出</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>フォグ</label><button class="toggle is-on"><i></i></button></div></div></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>ライティング</strong></button><div class="component-body"><div class="property-row"><label>環境光の強度</label><input class="value-input" value="0.65"></div><div class="property-row"><label>反射</label><button class="toggle is-on"><i></i></button></div></div></div>
+          <div class="environment-heading"><strong>環境</strong><span>シーン全体の描画設定</span></div>
+          <div class="component-section"><button class="component-heading" type="button" aria-expanded="true"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>空と大気</strong></button><div class="component-body">
+            <div class="property-row"><label for="environmentPreset">環境プリセット</label><select id="environmentPreset" class="value-input" data-environment-preset><option value="0">昼光</option><option value="1">夕景</option><option value="2">夜景</option><option value="3">スタジオ</option></select></div>
+            <div class="property-row"><label for="environmentExposure">露出</label><div class="environment-range"><input id="environmentExposure" type="range" data-environment-kind="exposure" min="0.25" max="3" step="0.05" value="1"><output id="environmentExposureValue">1.00</output></div></div>
+            <div class="property-row"><label for="environmentFog">フォグ</label><button type="button" class="toggle is-on" data-environment-fog aria-label="フォグの有効・無効" aria-pressed="true"><i></i></button></div>
+          </div></div>
+          <div class="component-section"><button class="component-heading" type="button" aria-expanded="true"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>ライティング</strong></button><div class="component-body">
+            <div class="property-row"><label for="environmentIntensity">環境光の強度</label><input id="environmentIntensity" class="value-input" type="number" data-environment-kind="intensity" min="0" max="4" step="0.05" value="0.62"></div>
+            <p class="environment-note">反射はレンダラーがシーン情報に基づいて合成します。</p>
+          </div></div>
         </section>
       </aside>
     </main>
 
     <section class="bottom-dock panel desktop-only" aria-label="Output panels">
-      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">プロファイラー</button><button class="dock-tab" data-dock-tab="shader">シェーダー</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
-      <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソールの準備ができました。実行時のメッセージがここに表示されます。</span></div></div>
+      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">プロファイラー</button><button class="dock-tab" data-dock-tab="shader">シェーダー</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="メッセージを絞り込む" aria-label="コンソールを検索"></span><button class="subtle-icon" aria-label="出力を消去" title="出力を消去"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="出力パネルを折りたたむ" title="出力パネルを折りたたむ" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
+      <div class="dock-content" data-dock-content="console"><div class="empty-console" data-console-placeholder><span class="console-prompt">›</span><span>コンソールは空です。実行時のメッセージがここに表示されます。</span></div></div>
       <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>CPU <b>2.4 ms</b></span><span>GPU <b>5.8 ms</b></span><span>Memory <b>486 MB</b></span><span>Draw Calls <b>124</b></span></div><div class="profiler-track"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
       <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">マテリアルを選択すると、シェーダーの構成を確認できます。</div></div>
     </section>
@@ -550,7 +557,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
   </div>
 
   <div class="modal-backdrop" id="modalBackdrop" hidden></div>
-  <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="Hierarchy drawer" aria-hidden="true">
+  <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="シーン・ファイル" aria-hidden="true">
     <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="パネルを閉じる">×</button></div>
     <div class="drawer-title-row"><strong>階層</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
     <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">シーン</button><button data-drawer-tab="files">ファイル</button></div>
@@ -578,8 +585,8 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 
   <section class="mobile-bottom-sheet" id="bottomSheet" aria-label="Bottom panel" aria-hidden="true">
     <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="下部パネルを閉じる"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">アセット</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
-    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>Materials</button><button><span class="asset-thumb mesh-thumb"></span>Meshes</button><button><span class="asset-thumb texture-thumb"></span>Textures</button><button><span class="asset-thumb audio-thumb"></span>Audio</button></div></div>
-    <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
+    <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>マテリアル</button><button><span class="asset-thumb mesh-thumb"></span>メッシュ</button><button><span class="asset-thumb texture-thumb"></span>テクスチャ</button><button><span class="asset-thumb audio-thumb"></span>オーディオ</button></div></div>
+    <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソールは空です。実行時のメッセージがここに表示されます。</span></div></div>
   </section>
 
   <script>
