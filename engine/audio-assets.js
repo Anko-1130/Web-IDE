@@ -98,13 +98,18 @@ export class AudioAssetManager {
     if(!playback||playback.paused) return false;
     const context=this.context;
     const asset=this.assets.get(id);
-    if(asset&&!playback.loop) playback.offset=Math.min(asset.duration,
-      playback.offset+Math.max(0,context.currentTime-playback.startedAt));
+    if(asset) {
+      const elapsed=Math.max(0,context.currentTime-playback.startedAt);
+      playback.offset=playback.loop
+        ? (playback.offset+elapsed)%asset.duration
+        : Math.min(asset.duration,playback.offset+elapsed);
+    }
     playback.paused=true;
     playback.source.onended=null;
     try { playback.source.stop(); } catch {}
     playback.source.disconnect();
     playback.panner?.disconnect();
+    playback.gain.disconnect();
     this.playbacks.delete(id);
     this.onState({type:"paused",id,offset:playback.offset});
     return playback.offset;
