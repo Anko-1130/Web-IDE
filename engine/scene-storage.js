@@ -167,12 +167,28 @@ export function deserializeScene(snapshot) {
       totalVertices += vertices.length / 8;
       if (totalVertices > MAX_SCENE_VERTICES) throw new RangeError("Scene snapshot exceeds the vertex limit.");
       if (vertices.length % 8 !== 0 || !Array.from(vertices).every(Number.isFinite)) throw new TypeError("Saved geometry vertex data is corrupt.");
+      const skinJoints=entry.geometry.skinJoints;
+      const skinWeights=entry.geometry.skinWeights;
+      const bindVertices=entry.geometry.bindVertices;
+      const hasSkin=skinJoints!==undefined||skinWeights!==undefined||bindVertices!==undefined;
+      if(hasSkin&&(!skinJoints||!skinWeights||!bindVertices||
+        skinJoints.length!==vertices.length/8*4||skinWeights.length!==vertices.length/8*4||
+        bindVertices.length!==vertices.length)) throw new Error("Saved skin vertex attributes are malformed.");
+      if(hasSkin&&Array.from(skinWeights).some(value=>!Number.isFinite(value)||value<0)) {
+        throw new Error("Saved skin weights contain invalid values.");
+      }
       object.geometry = {
         name: String(entry.geometry.name || object.name || "Mesh"),
         vertices: new Float32Array(vertices),
         count: Number(entry.geometry.count),
         topology: entry.geometry.topology === "line-list" ? "line-list" : "triangle-list",
-        boundsRadius: Number(entry.geometry.boundsRadius) || 0
+        boundsRadius: Number(entry.geometry.boundsRadius) || 0,
+        version:Number(entry.geometry.version)||0,
+        ...(hasSkin?{
+          skinJoints:new Uint16Array(skinJoints),
+          skinWeights:new Float32Array(skinWeights),
+          bindVertices:new Float32Array(bindVertices)
+        }:{})
       };
       if (!Number.isInteger(object.geometry.count) || object.geometry.count !== object.geometry.vertices.length / 8) {
         throw new Error("Saved geometry vertex count does not match its buffer.");
@@ -189,6 +205,23 @@ export function deserializeScene(snapshot) {
       objects[index].parent = parent;
     }
   }
+  for(let index=0;index<snapshot.objects.length;index++){
+    const skin=snapshot.objects[index].skin;
+    if(!skin)continue;
+    if(!Array.isArray(skin.jointIds)||!Array.isArray(skin.inverseBindMatrices)||
+      skin.jointIds.length!==skin.inverseBindMatrices.length) throw new Error("Saved skin joint references are malformed.");
+    const joints=skin.jointIds.map(id=>{
+      const joint=byId.get(id);
+      if(!joint)throw new Error("Saved skin references a missing joint object.");
+      return joint;
+    });
+    objects[index].skin={
+      name:String(skin.name||"Skin"),
+      joints,
+      inverseBindMatrices:skin.inverseBindMatrices.map(matrix=>new Float32Array(copyVector(matrix,16))),
+      skeletonIndex:Number.isInteger(skin.skeletonIndex)?skin.skeletonIndex:null
+    };
+  }
   updateWorldTransforms(objects);
   const rawSettings = snapshot.settings || {};
   const sceneSettings = {};
@@ -198,6 +231,26 @@ export function deserializeScene(snapshot) {
   sceneSettings.fogDensity = Number.isFinite(rawSettings.fogDensity) ? rawSettings.fogDensity : 0;
   sceneSettings.environmentIntensity = Number.isFinite(rawSettings.environmentIntensity) ? rawSettings.environmentIntensity : 1;
   Object.defineProperty(objects, "sceneSettings", { value: sceneSettings, enumerable: false });
+  const sceneAnimations=(snapshot.animations||[]).map(clip=>{
+    if(!clip||typeof clip.name!=="string"||!Array.isArray(clip.channels)) throw new Error("Saved animation clip is invalid.");
+    return {
+      name:clip.name,duration:Number(clip.duration)||0,
+      channels:clip.channels.map(channel=>{
+        const targetObject=byId.get(channel.targetId);
+        if(!targetObject)throw new Error("Saved animation references a missing target object.");
+        if(!["translation","rotation","scale"].includes(channel.path)||
+          !["LINEAR","STEP","CUBICSPLINE"].includes(channel.interpolation)) throw new Error("Saved animation channel is unsupported.");
+        if(!(channel.times instanceof Float32Array)||!(channel.values instanceof Float32Array)) {
+          throw new Error("Saved animation keyframe buffers are invalid.");
+        }
+        return {
+          targetObject,path:channel.path,interpolation:channel.interpolation,
+          times:new Float32Array(channel.times),values:new Float32Array(channel.values)
+        };
+      })
+    };
+  });
+  Object.defineProperty(objects, "sceneAnimations", { value: sceneAnimations, enumerable: false });
   return objects;
 }
 
