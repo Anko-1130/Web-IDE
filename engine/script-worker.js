@@ -14,6 +14,7 @@ const compilerReady = (async () => {
   return compiler;
 })();
 
+importScripts(new URL('./physics-core.js', self.location.href).href);
 self.fetch = undefined;
 self.XMLHttpRequest = undefined;
 self.WebSocket = undefined;
@@ -63,13 +64,16 @@ class Rigidbody extends Component {
     this.mass = 1;
     this.drag = 0;
     this.restitution = 0;
+    this.friction = 0.6;
     this.useGravity = true;
     this.isKinematic = false;
+    this.continuous = true;
     this._force = new Vector3();
   }
   move(velocity, deltaTime = Time.deltaTime) {
     if (!velocity || ![velocity.x, velocity.y, velocity.z, deltaTime].every(Number.isFinite)) return;
-    this.entity.transform.position.add(velocity.clone().multiplyScalar(deltaTime));
+    if (this.isKinematic) this.entity.transform.position.add(velocity.clone().multiplyScalar(deltaTime));
+    else this.setVelocity(velocity);
   }
   addForce(force) {
     if (!force || ![force.x, force.y, force.z].every(Number.isFinite)) return;
@@ -82,8 +86,9 @@ class Rigidbody extends Component {
   }
 }
 
+let colliderSequence = 0;
 class Collider extends Component {
-  constructor() { super(); this.isTrigger = false; this.offset = new Vector3(); }
+  constructor() { super(); this.isTrigger = false; this.offset = new Vector3(); this._physicsId = ++colliderSequence; }
 }
 class BoxCollider extends Collider {
   constructor() { super(); this.size = new Vector3(1, 1, 1); }
@@ -103,6 +108,10 @@ const Input = {
 const Time = { deltaTime: 0, elapsed: 0, frame: 0 };
 const Physics = {
   gravity: new Vector3(0, -9.81, 0),
+  fixedTimeStep: 1 / 120,
+  maxSubsteps: 8,
+  solverIterations: 8,
+  accumulator: 0,
   setGravity(value) {
     if (!value || ![value.x, value.y, value.z].every(Number.isFinite)) throw new TypeError("Physics gravity must be a finite Vector3.");
     this.gravity.copy(value);
@@ -111,6 +120,7 @@ const Physics = {
 
 let entities = [];
 let components = [];
+let componentsByEntity = new Map();
 let active = false;
 let collisionPairs = new Map();
 let messageQueue = [];
@@ -120,7 +130,7 @@ const MAX_ENTITIES = 2000;
 const MAX_PENDING_MESSAGES = 10000;
 
 function componentsFor(entity) {
-  return components.filter(item => item.entity === entity);
+  return componentsByEntity.get(entity) || [];
 }
 function attachComponent(entity, Type) {
   if (typeof Type !== "function" || !(Type.prototype instanceof Component) && Type !== Component) {
@@ -133,6 +143,8 @@ function attachComponent(entity, Type) {
   component.transform = entity.transform;
   const record = { component, entity };
   components.push(record);
+  if(!componentsByEntity.has(entity))componentsByEntity.set(entity,[]);
+  componentsByEntity.get(entity).push(record);
   if (active) component.onStart?.();
   return component;
 }
@@ -175,7 +187,9 @@ function stopComponents() {
     catch (error) { Engine.error(error?.message || error); }
   }
   components = [];
+  componentsByEntity.clear();
   collisionPairs.clear();
+  Physics.accumulator=0;
   messageQueue.length = 0;
   messageListeners.clear();
   active = false;
@@ -223,79 +237,8 @@ function dispatchMessages() {
   }
 }
 
-function integratePhysics(deltaTime) {
-  for (const entity of entities) {
-    const body = componentsFor(entity).find(item => item.component instanceof Rigidbody)?.component;
-    if (!body || body.isKinematic || !body.enabled) continue;
-    const mass = Number(body.mass);
-    if (!Number.isFinite(mass) || mass <= 0) throw new RangeError("Rigidbody.mass must be greater than zero.");
-    const acceleration = body._force.clone().multiplyScalar(1 / mass);
-    if (body.useGravity) acceleration.add(Physics.gravity);
-    body.velocity.add(acceleration.multiplyScalar(deltaTime));
-    const drag = Math.max(0, Math.min(100, Number(body.drag) || 0));
-    body.velocity.multiplyScalar(Math.exp(-drag * deltaTime));
-    entity.transform.position.add(body.velocity.clone().multiplyScalar(deltaTime));
-    body._force.set(0, 0, 0);
-  }
-}
+const {bodyFor,integratePhysics,clearBodyForces,capturePositions,detectCollisions,stepPhysics}=self.__webidePhysicsCore;
 
-function colliderBounds(entity, collider) {
-  const scale = entity.transform.scale;
-  const offset = collider.offset || new Vector3();
-  const center = entity.transform.position.clone().add(new Vector3(offset.x * scale.x, offset.y * scale.y, offset.z * scale.z));
-  if (collider instanceof SphereCollider) {
-    const radius = Math.max(0, Number(collider.radius) || 0) * Math.max(Math.abs(scale.x), Math.abs(scale.y), Math.abs(scale.z));
-    return { center, min: new Vector3(center.x - radius, center.y - radius, center.z - radius), max: new Vector3(center.x + radius, center.y + radius, center.z + radius) };
-  }
-  const size = collider.size || new Vector3(1, 1, 1);
-  const half = new Vector3(Math.abs(size.x * scale.x) * 0.5, Math.abs(size.y * scale.y) * 0.5, Math.abs(size.z * scale.z) * 0.5);
-  return { center, half, min: center.clone().subtract(half), max: center.clone().add(half) };
-}
-function intersectBounds(a, b) {
-  const overlap = new Vector3(
-    Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x),
-    Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y),
-    Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z)
-  );
-  if (overlap.x <= 0 || overlap.y <= 0 || overlap.z <= 0) return null;
-  let axis = "x";
-  if (overlap.y < overlap.x) axis = "y";
-  if (overlap.z < overlap[axis]) axis = "z";
-  const normal = new Vector3();
-  normal[axis] = a.center[axis] <= b.center[axis] ? 1 : -1;
-  return {
-    normal,
-    penetration: overlap[axis],
-    point: new Vector3(
-      (Math.max(a.min.x, b.min.x) + Math.min(a.max.x, b.max.x)) * 0.5,
-      (Math.max(a.min.y, b.min.y) + Math.min(a.max.y, b.max.y)) * 0.5,
-      (Math.max(a.min.z, b.min.z) + Math.min(a.max.z, b.max.z)) * 0.5
-    )
-  };
-}
-function resolveCollision(a, b, collision) {
-  const bodyA = componentsFor(a).find(item => item.component instanceof Rigidbody)?.component;
-  const bodyB = componentsFor(b).find(item => item.component instanceof Rigidbody)?.component;
-  const dynamicA = bodyA && !bodyA.isKinematic;
-  const dynamicB = bodyB && !bodyB.isKinematic;
-  const inverseA = dynamicA ? 1 / Math.max(0.0001, bodyA.mass) : 0;
-  const inverseB = dynamicB ? 1 / Math.max(0.0001, bodyB.mass) : 0;
-  const inverseTotal = inverseA + inverseB;
-  if (inverseTotal <= 0) return;
-  const correction = Math.max(collision.penetration - 0.001, 0) * 0.8 / inverseTotal;
-  if (dynamicA) a.transform.position.subtract(collision.normal.clone().multiplyScalar(correction * inverseA));
-  if (dynamicB) b.transform.position.add(collision.normal.clone().multiplyScalar(correction * inverseB));
-  const velocityA = dynamicA ? bodyA.velocity : new Vector3();
-  const velocityB = dynamicB ? bodyB.velocity : new Vector3();
-  const relative = velocityB.clone().subtract(velocityA);
-  const velocityAlongNormal = relative.dot(collision.normal);
-  if (velocityAlongNormal >= 0) return;
-  const restitution = Math.max(0, Math.min(1, Math.max(bodyA?.restitution || 0, bodyB?.restitution || 0)));
-  const impulseMagnitude = -(1 + restitution) * velocityAlongNormal / inverseTotal;
-  const impulse = collision.normal.clone().multiplyScalar(impulseMagnitude);
-  if (dynamicA) bodyA.velocity.subtract(impulse.clone().multiplyScalar(inverseA));
-  if (dynamicB) bodyB.velocity.add(impulse.clone().multiplyScalar(inverseB));
-}
 function notifyCollision(a, b, collision, phase, trigger) {
   const method = trigger
     ? phase === "enter" ? "onTriggerEnter" : phase === "stay" ? "onTriggerStay" : "onTriggerExit"
@@ -490,7 +433,9 @@ async function runStart(message) {
     if ((message.entities || []).length > MAX_ENTITIES) throw new RangeError("Game script supports at most 2,000 scene entities.");
     entities = (message.entities || []).map(makeEntity);
     components = [];
+    componentsByEntity = new Map();
     collisionPairs.clear();
+    Physics.accumulator=0;
     messageQueue = [];
     messageListeners.clear();
     const assignments=message.assignments||[...compiled.classes.keys()].map(className=>({
@@ -523,12 +468,20 @@ function runFrame(message) {
     Time.elapsed += deltaTime;
     Time.frame++;
     dispatchMessages();
+    const frameStartPositions=capturePositions();
     for (const item of [...components]) {
       if (item.component.enabled === false) continue;
       item.component.onUpdate?.(deltaTime);
     }
-    integratePhysics(deltaTime);
-    detectCollisions();
+    Physics.accumulator=Math.min(Physics.accumulator+deltaTime,Physics.fixedTimeStep*Physics.maxSubsteps);
+    let substeps=0;
+    while(Physics.accumulator+1e-9>=Physics.fixedTimeStep&&substeps<Physics.maxSubsteps){
+      const previous=substeps===0?frameStartPositions:capturePositions();
+      stepPhysics(Physics.fixedTimeStep,previous);
+      Physics.accumulator-=Physics.fixedTimeStep;
+      substeps++;
+    }
+    clearBodyForces();
     sendHost({ type: "frameComplete", entities: serializeEntities() });
   } catch (error) {
     stopComponents();
