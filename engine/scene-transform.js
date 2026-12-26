@@ -21,36 +21,41 @@ export function mat4Multiply(out, a, b) {
   return out;
 }
 
-export function mat4Invert(out, a) {
-  const a00=a[0],a01=a[1],a02=a[2],a03=a[3];
-  const a10=a[4],a11=a[5],a12=a[6],a13=a[7];
-  const a20=a[8],a21=a[9],a22=a[10],a23=a[11];
-  const a30=a[12],a31=a[13],a32=a[14],a33=a[15];
-  const b00=a00*a11-a01*a10, b01=a00*a12-a02*a10;
-  const b02=a00*a13-a03*a10, b03=a01*a12-a02*a11;
-  const b04=a01*a13-a03*a11, b05=a02*a13-a03*a12;
-  const b06=a20*a31-a21*a30, b07=a20*a32-a22*a30;
-  const b08=a20*a33-a22*a30, b09=a21*a32-a22*a31;
-  const b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
-  let determinant=b00*b11-b01*b10+b02*b09+b03*b08-b04*b07+b05*b06;
-  if(!Number.isFinite(determinant)||Math.abs(determinant)<1e-12) return null;
-  determinant=1/determinant;
-  out[0]=(a11*b11-a12*b10+a13*b09)*determinant;
-  out[1]=(a02*b10-a01*b11-a03*b09)*determinant;
-  out[2]=(a31*b05-a32*b04+a33*b03)*determinant;
-  out[3]=(a22*b04-a21*b05-a23*b03)*determinant;
-  out[4]=(a12*b08-a10*b11-a13*b07)*determinant;
-  out[5]=(a00*b11-a02*b08+a03*b07)*determinant;
-  out[6]=(a32*b02-a30*b05-a33*b01)*determinant;
-  out[7]=(a20*b05-a22*b02+a23*b01)*determinant;
-  out[8]=(a10*b10-a11*b08+a13*b06)*determinant;
-  out[9]=(a01*b08-a00*b10-a03*b06)*determinant;
-  out[10]=(a30*b04-a31*b02+a33*b00)*determinant;
-  out[11]=(a21*b02-a20*b04-a23*b00)*determinant;
-  out[12]=(a11*b07-a10*b09-a12*b06)*determinant;
-  out[13]=(a00*b09-a01*b07+a02*b06)*determinant;
-  out[14]=(a31*b01-a30*b03-a32*b00)*determinant;
-  out[15]=(a20*b03-a21*b01+a22*b00)*determinant;
+const INVERSE_SCRATCH = new Float64Array(32);
+
+export function mat4Invert(out, matrix) {
+  const scratch=INVERSE_SCRATCH;
+  for(let row=0;row<4;row++){
+    for(let column=0;column<4;column++)scratch[row*8+column]=matrix[column*4+row];
+    for(let column=0;column<4;column++)scratch[row*8+4+column]=row===column?1:0;
+  }
+  for(let column=0;column<4;column++){
+    let pivot=column;
+    let magnitude=Math.abs(scratch[pivot*8+column]);
+    for(let row=column+1;row<4;row++){
+      const candidate=Math.abs(scratch[row*8+column]);
+      if(candidate>magnitude){magnitude=candidate;pivot=row;}
+    }
+    if(!Number.isFinite(magnitude)||magnitude<1e-12)return null;
+    if(pivot!==column){
+      for(let index=0;index<8;index++){
+        const value=scratch[column*8+index];
+        scratch[column*8+index]=scratch[pivot*8+index];
+        scratch[pivot*8+index]=value;
+      }
+    }
+    const divisor=scratch[column*8+column];
+    for(let index=0;index<8;index++)scratch[column*8+index]/=divisor;
+    for(let row=0;row<4;row++){
+      if(row===column)continue;
+      const factor=scratch[row*8+column];
+      if(factor===0)continue;
+      for(let index=0;index<8;index++)scratch[row*8+index]-=factor*scratch[column*8+index];
+    }
+  }
+  for(let row=0;row<4;row++){
+    for(let column=0;column<4;column++)out[column*4+row]=scratch[row*8+4+column];
+  }
   return out;
 }
 
@@ -87,16 +92,16 @@ export function composeLocalMatrix(object, timeSeconds = 0, out = new Float32Arr
   const cy=Math.cos(y),sy=Math.sin(y);
   const cz=Math.cos(z),sz=Math.sin(z);
   out.fill(0);
-  // R = Ry * Rz * Rx. This preserves the renderer's previous Y/Z convention.
-  out[0]=cy*cz*scale[0];
-  out[1]=sz*scale[0];
-  out[2]=-sy*cz*scale[0];
-  out[4]=(-cy*sz*cx+sy*sx)*scale[1];
-  out[5]=cz*cx*scale[1];
-  out[6]=(sy*sz*cx+cy*sx)*scale[1];
-  out[8]=(cy*sz*sx+sy*cx)*scale[2];
-  out[9]=-cz*sx*scale[2];
-  out[10]=(-sy*sz*sx+cy*cx)*scale[2];
+  // R = Rz * Ry * Rx in column-major layout.
+  out[0]=cz*cy*scale[0];
+  out[1]=sz*cy*scale[0];
+  out[2]=-sy*scale[0];
+  out[4]=(cz*sy*sx-sz*cx)*scale[1];
+  out[5]=(sz*sy*sx+cz*cx)*scale[1];
+  out[6]=cy*sx*scale[1];
+  out[8]=(cz*sy*cx+sz*sx)*scale[2];
+  out[9]=(sz*sy*cx-cz*sx)*scale[2];
+  out[10]=cy*cx*scale[2];
   out[12]=position[0];out[13]=position[1];out[14]=position[2];out[15]=1;
   return out;
 }
@@ -193,18 +198,19 @@ export function decomposeLocalMatrix(matrix, object) {
   const sy=Math.hypot(matrix[4],matrix[5],matrix[6]);
   const sz=Math.hypot(matrix[8],matrix[9],matrix[10]);
   if(Math.min(sx,sy,sz)<EPSILON) throw new RangeError("Cannot decompose a singular transform.");
-  let r00=matrix[0]/sx,r10=matrix[1]/sx,r20=matrix[2]/sx;
-  let r01=matrix[4]/sy,r11=matrix[5]/sy,r21=matrix[6]/sy;
-  let r02=matrix[8]/sz,r12=matrix[9]/sz,r22=matrix[10]/sz;
-  const rotationZ=Math.asin(Math.max(-1,Math.min(1,r10)));
-  const cosineZ=Math.cos(rotationZ);
-  let rotationY,rotationX;
-  if(Math.abs(cosineZ)>1e-5) {
-    rotationY=Math.atan2(-r20,r00);
-    rotationX=Math.atan2(-r12,r11);
+  const r00=matrix[0]/sx,r10=matrix[1]/sx,r20=matrix[2]/sx;
+  const r01=matrix[4]/sy,r11=matrix[5]/sy,r21=matrix[6]/sy;
+  const r02=matrix[8]/sz,r12=matrix[9]/sz,r22=matrix[10]/sz;
+  const sineY=Math.max(-1,Math.min(1,-r20));
+  const rotationY=Math.asin(sineY);
+  const cosineY=Math.cos(rotationY);
+  let rotationX,rotationZ;
+  if(Math.abs(cosineY)>1e-5) {
+    rotationX=Math.atan2(r21,r22);
+    rotationZ=Math.atan2(r10,r00);
   } else {
     rotationX=0;
-    rotationY=Math.atan2(r02,r22);
+    rotationZ=Math.atan2(-r01,r11);
   }
   object.position ||= [0,0,0];
   object.scale ||= [1,1,1];
