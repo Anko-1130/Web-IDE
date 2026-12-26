@@ -328,10 +328,12 @@ export class SceneStorage {
       request.onerror = () => reject(request.error || new Error("シーンを読み込めませんでした。"));
     });
     if (!record) throw new Error("指定されたシーンが見つかりません。");
+    const objects=deserializeScene(record.snapshot);
     return {
       id: record.id,
       name: record.name,
-      objects: deserializeScene(record.snapshot),
+      objects,
+      animations:objects.sceneAnimations||[],
       assets: record.assets || [],
       createdAt: record.createdAt,
       updatedAt: record.updatedAt
