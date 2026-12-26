@@ -70,7 +70,7 @@ function intersectBounds(a,b){
     if(distance>1e-8)return {normal:delta.multiplyScalar(1/distance),penetration:a.radius-distance,point:closest};
     const gaps=["x","y","z"].map(axis=>({axis,distance:Math.min(a.center[axis]-b.min[axis],b.max[axis]-a.center[axis])})).sort((x,y)=>x.distance-y.distance);
     const axis=gaps[0].axis,normal=new Vector3();
-    normal[axis]=a.center[axis]<(b.min[axis]+b.max[axis])*0.5?-1:1;
+    normal[axis]=a.center[axis]<(b.min[axis]+b.max[axis])*0.5?1:-1;
     return {normal,penetration:a.radius+gaps[0].distance,point:closest};
   }
   if(a.type==="box"&&b.type==="sphere"){
