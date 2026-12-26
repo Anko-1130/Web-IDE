@@ -1883,14 +1883,16 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function restoreRuntimeSnapshot() {
-    if(!runtimeSnapshot||!engine)return;
-    const {object,position,rotation,scale,localMatrix}=runtimeSnapshot;
-    object.position=[...position];object.rotation=[...rotation];object.scale=[...scale];
-    object.rotationX=rotation[0];object.rotationY=rotation[1];object.rotationZ=rotation[2];
-    object.localMatrix=localMatrix?new Float32Array(localMatrix):null;
+    if(!runtimeSnapshot?.length||!engine)return;
+    for(const snapshot of runtimeSnapshot) {
+      const {object,position,rotation,scale,localMatrix}=snapshot;
+      object.position=[...position];object.rotation=[...rotation];object.scale=[...scale];
+      object.rotationX=rotation[0];object.rotationY=rotation[1];object.rotationZ=rotation[2];
+      object.localMatrix=localMatrix?new Float32Array(localMatrix):null;
+    }
     updateWorldTransforms(engine.scene.objects);
     runtimeSnapshot=null;
-    updateInspector(object);
+    updateInspector(selectedObject);
     renderSceneTree();
   }
 
@@ -1917,24 +1919,33 @@ export function initializeEditorWorkspace(root = document) {
 
   async function startGame() {
     if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
-    const object=runtimeTarget();
-    if(!object){toast("実行対象のメッシュをシーンに追加してください。");return;}
+    const target=runtimeTarget();
+    if(!target){toast("実行対象のメッシュをシーンに追加してください。");return;}
     if(!codeInput.value.trim()){toast("実行するスクリプトが空です。");return;}
     if(runtimeStartPromise)return runtimeStartPromise;
-    const id=object.webIDEId||(object.webIDEId="scene-node-"+(nextSceneNodeId++));
-    const rotation=object.rotation||[object.rotationX||0,object.rotationY||0,object.rotationZ||0];
-    runtimeSnapshot={
+    const objects=sceneObjects();
+    updateWorldTransforms(objects);
+    const descriptors=objects.map((object,index)=>{
+      const id=object.webIDEId||(object.webIDEId="scene-node-"+(nextSceneNodeId++));
+      return {id,name:object.name||("Game Object "+(index+1)),object};
+    });
+    const targetDescriptor=descriptors.find(item=>item.object===target);
+    if(!targetDescriptor){toast("実行対象が現在のシーンに存在しません。");return;}
+    runtimeSnapshot=objects.map(object=>({
       object,
       position:[...(object.position||[0,0,0])],
-      rotation:[...rotation],
+      rotation:[...(object.rotation||[object.rotationX||0,object.rotationY||0,object.rotationZ||0])],
       scale:[...(object.scale||[1,1,1])],
       localMatrix:object.localMatrix?new Float32Array(object.localMatrix):null
-    };
+    }));
+    const componentNames=[...codeInput.value.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Component\b/g)].map(match=>match[1]);
+    const assignments=componentNames.map(className=>({entityId:targetDescriptor.id,className}));
+    if(!assignments.length){runtimeSnapshot=null;toast("Componentを継承したクラスがありません。");return;}
     setRuntimeButtons("starting");
     const runtime=ensureScriptRuntime();
-    runtimeStartPromise=runtime.start(codeInput.value,[{id,name:object.name||"Game Object",object}])
+    runtimeStartPromise=runtime.start(codeInput.value,descriptors,assignments)
       .then(()=>{
-        toast("「"+(object.name||"オブジェクト")+"」でゲームスクリプトを開始しました。");
+        toast("シーン内の "+descriptors.length+" 個のオブジェクトを実行コンテキストへ登録しました。");
       })
       .catch(error=>{
         restoreRuntimeSnapshot();
