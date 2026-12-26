@@ -448,11 +448,10 @@ export class EngineRenderer {
   async loadTextureFile(file,id=null) {
     if(!file||typeof file.arrayBuffer!=="function") throw new TypeError("Texture file is required.");
     if(file.size>64*1024*1024) throw new RangeError("Texture files must be 64 MB or smaller.");
-    if(!/^image\\/(png|jpeg|webp|avif|bmp|gif|ktx2|ktx)$/i.test(file.type||"")) {
-      const extension=String(file.name||"").toLowerCase().split(".").pop();
-      if(!["png","jpg","jpeg","webp","avif","bmp","gif"].includes(extension)) {
-        throw new Error("対応していない画像形式です。PNG、JPEG、WebP、AVIF、BMP、GIFに対応しています。");
-      }
+    const extension=String(file.name||"").toLowerCase().split(".").pop();
+    const supported=["png","jpg","jpeg","webp","avif","bmp","gif"];
+    if(!supported.includes(extension) || (file.type && !file.type.startsWith("image/"))) {
+      throw new Error("対応していない画像形式です。PNG、JPEG、WebP、AVIF、BMP、GIFに対応しています。");
     }
     const assetId=id||("texture-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8));
     const url=URL.createObjectURL(file);
