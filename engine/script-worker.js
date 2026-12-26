@@ -391,7 +391,7 @@ function compileGameModules(ts,message) {
     const fields=owner.__exposedFields||(owner.__exposedFields=new Set());
     fields.add(key);
   };
-  const exposedFactory=()=>exposed;
+  const exposedFactory=exposed;
   function loadModule(name){
     if(name==="@webide/engine")return engineModule;
     if(cache.has(name))return cache.get(name).exports;
