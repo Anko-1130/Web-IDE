@@ -100,7 +100,7 @@ function normalizeEntity(entity,index) {
   if (!entity || typeof entity !== "object" || !entity.object) {
     throw new TypeError("実行対象のシーンオブジェクトが正しくありません。");
   }
-  const position=entity.object.position||[0,0,0];
+  const position=entity.object._worldPosition||entity.object.position||[0,0,0];
   const rotation=entity.object.rotation||[
     Number(entity.object.rotationX)||0,
     Number(entity.object.rotationY)||0,
