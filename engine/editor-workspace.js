@@ -1388,35 +1388,360 @@ export function initializeEditorWorkspace(root = document) {
     });
   }
 
-  function handleAssetTile(_event, button) {
-    const label = button.textContent.trim();
-    if (/メッシュ|Meshes/i.test(label)) {
-      openPrimitiveMenu();
-      return;
-    }
-    if (/マテリアル|Materials/i.test(label)) {
-      if (!engine) { toast("3Dエンジンの初期化が完了していません。"); return; }
-      const object = selectedObject ||
-        sceneObjects().find(({ object: item }) => item.name === "Hero Cube")?.object ||
-        sceneObjects()[0]?.object;
-      if (!object) { toast("シーンに編集できるメッシュがありません。"); return; }
-      selectObject(object);
-      if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
-        find("#mobileMore")?.click();
-      } else {
-        find('[data-inspector-tab="inspector"]')?.click();
+  function openFilePicker(id) {
+    const input=find("#"+id);
+    if(!input){toast("ファイル選択欄が見つかりません。");return;}
+    input.click();
+  }
+
+  function addAssetRecord(kind,record) {
+    assetRecords[kind].push(record);
+    assetById.set(record.id,{kind,record});
+    renderImportedAssets();
+  }
+
+  function addAssetButton(parent,label,handler) {
+    const button=root.createElement("button");
+    button.type="button";
+    button.textContent=label;
+    button.dataset.webideHandled="true";
+    button.addEventListener("click",event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      handler();
+    });
+    parent.append(button);
+    return button;
+  }
+
+  function renderImportedAssets() {
+    for(const [kind,selector] of [
+      ["desktop","#importedAssetsDesktop"],
+      ["mobile","#importedAssetsMobile"]
+    ]) {
+      const container=find(selector);
+      if(!container) continue;
+      container.replaceChildren();
+      const entries=[
+        ...assetRecords.meshes.map(record=>({kind:"meshes",record})),
+        ...assetRecords.textures.map(record=>({kind:"textures",record})),
+        ...assetRecords.audio.map(record=>({kind:"audio",record}))
+      ];
+      if(!entries.length) {
+        const empty=root.createElement("p");
+        empty.className="console-placeholder";
+        empty.textContent="読み込んだアセットはまだありません。";
+        container.append(empty);
+        continue;
       }
+      entries.forEach(({kind:assetKind,record})=>{
+        const row=root.createElement("div");
+        row.className="asset-row";
+        const name=root.createElement("span");
+        name.className="asset-row-name";
+        name.textContent=record.name;
+        name.title=record.name;
+        row.append(name);
+        if(assetKind==="meshes") {
+          addAssetButton(row,"選択",()=>{
+            const object=record.objects.find(item=>engine?.scene.objects.includes(item));
+            if(object){selectObject(object);engine.focusObject(object);find('[data-mode-button="scene"]')?.click();}
+          });
+        }else if(assetKind==="textures") {
+          addAssetButton(row,"適用",()=>{
+            if(!selectedObject){toast("先にシーン階層からメッシュを選択してください。");return;}
+            selectedObject.baseColorMap=record.id;
+            updateInspector(selectedObject);
+            toast("「"+record.name+"」を選択中のメッシュに適用しました。");
+          });
+        }else if(assetKind==="audio") {
+          const state=audioPlaybackState.get(record.id)||{playing:false,offset:0};
+          addAssetButton(row,state.playing?"一時停止":"再生",()=>{
+            try{
+              if(state.playing){
+                const offset=engine.pauseAudio(record.id);
+                audioPlaybackState.set(record.id,{playing:false,offset:Number(offset)||state.offset||0});
+              }else{
+                engine.playAudio(record.id,{
+                  offset:state.offset||0,volume:record.volume??1,
+                  loop:Boolean(record.loop),object:selectedObject,spatial:true
+                });
+                audioPlaybackState.set(record.id,{playing:true,offset:0});
+              }
+              renderImportedAssets();
+            }catch(error){toast("音声を再生できません："+error.message);}
+          });
+          addAssetButton(row,"停止",()=>{
+            engine.stopAudio(record.id);
+            audioPlaybackState.set(record.id,{playing:false,offset:0});
+            renderImportedAssets();
+          });
+          addAssetButton(row,"削除",()=>{
+            engine.removeAudioAsset(record.id);
+            audioPlaybackState.delete(record.id);
+            assetRecords.audio=assetRecords.audio.filter(item=>item.id!==record.id);
+            assetById.delete(record.id);
+            renderImportedAssets();
+          });
+        }
+        container.append(row);
+      });
+    }
+  }
+
+  async function importMeshFiles(files) {
+    if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
+    const list=[...files];
+    const meshFiles=list.filter(file=>/\.(obj|gltf|glb)$/i.test(file.name));
+    if(!meshFiles.length){toast("OBJ、glTF 2.0、GLB 2.0のいずれかを選択してください。");return;}
+    for(const file of meshFiles) {
+      try {
+        const objects=await engine.importMeshFile(file,list);
+        const record={id:"mesh-asset-"+Date.now().toString(36)+"-"+assetRecords.meshes.length,name:file.name,objects};
+        addAssetRecord("meshes",record);
+        renderSceneTree();
+        if(objects.length){selectObject(objects[0]);engine.focusObject(objects[0]);}
+        toast("「"+file.name+"」から "+objects.length+" 個のシーンノードを読み込みました。");
+      }catch(error){
+        appendConsoleEntry("error","メッシュ読み込み失敗（"+file.name+"）: "+error.message);
+        toast("メッシュを読み込めませんでした："+error.message);
+      }
+    }
+  }
+
+  async function importTextureFiles(files) {
+    if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
+    for(const file of files) {
+      if(!/\.(png|jpe?g|webp|avif|bmp|gif)$/i.test(file.name)) continue;
+      try{
+        const id=await engine.loadTextureFile(file);
+        addAssetRecord("textures",{id,name:file.name,file});
+        if(selectedObject){
+          selectedObject.baseColorMap=id;
+          updateInspector(selectedObject);
+        }
+        toast("テクスチャ「"+file.name+"」を読み込みました。");
+      }catch(error){
+        appendConsoleEntry("error","テクスチャ読み込み失敗（"+file.name+"）: "+error.message);
+        toast("テクスチャを読み込めませんでした："+error.message);
+      }
+    }
+  }
+
+  async function importAudioFiles(files) {
+    if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
+    for(const file of files) {
+      try{
+        const meta=await engine.importAudioFile(file);
+        addAssetRecord("audio",{...meta,volume:1,loop:false});
+        toast("音声「"+meta.name+"」を読み込みました。");
+      }catch(error){
+        appendConsoleEntry("error","音声読み込み失敗（"+file.name+"）: "+error.message);
+        toast("音声を読み込めませんでした："+error.message);
+      }
+    }
+  }
+
+  function handleAssetTile(_event,button) {
+    const label=button.textContent.trim();
+    if(/メッシュ|Meshes/i.test(label)){openFilePicker("meshFileInput");return;}
+    if(/マテリアル|Materials/i.test(label)){
+      if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
+      const object=selectedObject||sceneObjects().find(({object:item})=>item.name==="Hero Cube")?.object||sceneObjects().find(({object:item})=>item.geometry)?.object;
+      if(!object){toast("シーンに編集できるメッシュがありません。");return;}
+      selectObject(object);
+      if(root.defaultView.matchMedia("(max-width: 1023px)").matches)find("#mobileMore")?.click();
+      else find('[data-inspector-tab="inspector"]')?.click();
       return;
     }
-    if (/テクスチャ|Textures/i.test(label)) {
-      toast("一般テクスチャの読み込みには未対応です。環境HDRはSceneツールバーの「HDR…」から読み込めます。");
-      return;
-    }
-    if (/オーディオ|Audio/i.test(label)) {
-      toast("音声アセットの読み込み・再生機能はまだ実装されていません。");
-      return;
-    }
+    if(/テクスチャ|Textures/i.test(label)){openFilePicker("textureFileInput");return;}
+    if(/オーディオ|Audio/i.test(label)){openFilePicker("audioFileInput");return;}
     toast("このアセット種別はまだ利用できません。");
+  }
+
+  function runtimeTarget() {
+    if(selectedObject?.geometry?.vertices) return selectedObject;
+    return sceneObjects().find(({object})=>object.name==="Hero Cube"&&object.geometry)?.object ||
+      sceneObjects().find(({object})=>object.geometry?.vertices)?.object || null;
+  }
+
+  function setRuntimeButtons(state) {
+    runtimeState=state;
+    const play=find("#playButton");
+    const pause=find("#pauseButton");
+    const mobilePause=find("#gamePauseButton");
+    const controls=find("#gameControls");
+    const active=state==="playing"||state==="paused";
+    if(play){
+      const text=state==="playing"?"停止":state==="paused"?"再開":"再生";
+      play.classList.toggle("is-running",active);
+      play.setAttribute("aria-label",text);
+      play.title=text;
+      const path=state==="playing"?"M7 5h10v14H7z":state==="paused"?"m8 5 11 7-11 7z":"m8 5 11 7-11 7z";
+      play.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg><span class="run-label">'+text+'</span>';
+    }
+    if(pause){
+      pause.disabled=!active;
+      pause.setAttribute("aria-pressed",String(state==="paused"));
+      pause.title=state==="paused"?"再開":"一時停止";
+    }
+    if(mobilePause){
+      mobilePause.textContent=state==="paused"?"再開":"一時停止";
+      mobilePause.disabled=!active;
+    }
+    if(controls) controls.classList.toggle("is-active",active);
+    const badge=find("#runtimeStateBadge");
+    if(badge){
+      badge.dataset.state=state;
+      badge.textContent=state==="playing"?"再生中":state==="paused"?"一時停止中":state==="starting"?"起動中":state==="error"?"実行エラー":"停止中";
+    }
+    if(state!=="playing") {
+      scriptRuntime?.clearInput();
+      for(const button of root.querySelectorAll("[data-game-input]")) button.classList.remove("is-pressed");
+    }
+  }
+
+  function restoreRuntimeSnapshot() {
+    if(!runtimeSnapshot||!engine)return;
+    const {object,position,rotation,scale,localMatrix}=runtimeSnapshot;
+    object.position=[...position];object.rotation=[...rotation];object.scale=[...scale];
+    object.rotationX=rotation[0];object.rotationY=rotation[1];object.rotationZ=rotation[2];
+    object.localMatrix=localMatrix?new Float32Array(localMatrix):null;
+    updateWorldTransforms(engine.scene.objects);
+    runtimeSnapshot=null;
+    updateInspector(object);
+    renderSceneTree();
+  }
+
+  function ensureScriptRuntime() {
+    if(scriptRuntime)return scriptRuntime;
+    scriptRuntime=new GameScriptRuntime({
+      window:root.defaultView,
+      WorkerClass:root.defaultView.Worker,
+      onState:event=>{
+        setRuntimeButtons(event.state);
+        if(event.state==="playing") void engine?.audioAssets?.resume();
+        if(event.state==="paused") void engine?.audioAssets?.suspend();
+        if(event.state==="stopped") void engine?.audioAssets?.resume();
+        if(event.state==="error"){
+          restoreRuntimeSnapshot();
+          if(event.error) appendConsoleEntry("error",event.error.message||String(event.error));
+        }
+      },
+      onConsole:event=>appendConsoleEntry(event.level,event.message),
+      onFrame:()=>{}
+    });
+    return scriptRuntime;
+  }
+
+  async function startGame() {
+    if(!engine){toast("3Dエンジンの初期化が完了していません。");return;}
+    const object=runtimeTarget();
+    if(!object){toast("実行対象のメッシュをシーンに追加してください。");return;}
+    if(!codeInput.value.trim()){toast("実行するスクリプトが空です。");return;}
+    if(runtimeStartPromise)return runtimeStartPromise;
+    const id=object.webIDEId||(object.webIDEId="scene-node-"+(nextSceneNodeId++));
+    const rotation=object.rotation||[object.rotationX||0,object.rotationY||0,object.rotationZ||0];
+    runtimeSnapshot={
+      object,
+      position:[...(object.position||[0,0,0])],
+      rotation:[...rotation],
+      scale:[...(object.scale||[1,1,1])],
+      localMatrix:object.localMatrix?new Float32Array(object.localMatrix):null
+    };
+    setRuntimeButtons("starting");
+    const runtime=ensureScriptRuntime();
+    runtimeStartPromise=runtime.start(codeInput.value,[{id,name:object.name||"Game Object",object}])
+      .then(()=>{
+        toast("「"+(object.name||"オブジェクト")+"」でゲームスクリプトを開始しました。");
+      })
+      .catch(error=>{
+        restoreRuntimeSnapshot();
+        setRuntimeButtons("error");
+        appendConsoleEntry("error",error.message||String(error));
+        toast("スクリプトを開始できません："+error.message);
+      })
+      .finally(()=>{runtimeStartPromise=null;});
+    return runtimeStartPromise;
+  }
+
+  function stopGame() {
+    scriptRuntime?.stop();
+    restoreRuntimeSnapshot();
+    setRuntimeButtons("stopped");
+    toast("ゲームを停止し、実行前のトランスフォームへ戻しました。");
+  }
+
+  function toggleGamePlayback() {
+    if(runtimeState==="playing"){stopGame();return;}
+    if(runtimeState==="paused"){scriptRuntime?.resume();return;}
+    void startGame();
+  }
+
+  function toggleGamePause() {
+    if(runtimeState==="playing"){scriptRuntime?.pause();return;}
+    if(runtimeState==="paused"){scriptRuntime?.resume();return;}
+    toast("ゲームを再生してから一時停止してください。");
+  }
+
+  function handleGameInput(button,pressed) {
+    if(!scriptRuntime||runtimeState!=="playing")return;
+    const action=button.dataset.gameInput;
+    if(!action)return;
+    scriptRuntime.setInput(action,pressed);
+    button.classList.toggle("is-pressed",pressed);
+  }
+
+  function bindRuntimeControls() {
+    root.querySelectorAll("[data-game-input]").forEach(button=>{
+      button.dataset.webideHandled="true";
+      button.addEventListener("pointerdown",event=>{
+        event.preventDefault();
+        button.setPointerCapture?.(event.pointerId);
+        handleGameInput(button,true);
+      });
+      const release=event=>{
+        event.preventDefault();
+        handleGameInput(button,false);
+      };
+      button.addEventListener("pointerup",release);
+      button.addEventListener("pointercancel",release);
+      button.addEventListener("lostpointercapture",release);
+    });
+    const meshInput=find("#meshFileInput");
+    meshInput?.addEventListener("change",async()=>{
+      try{await importMeshFiles(meshInput.files||[]);}
+      finally{meshInput.value="";}
+    });
+    const textureInput=find("#textureFileInput");
+    textureInput?.addEventListener("change",async()=>{
+      try{await importTextureFiles(textureInput.files||[]);}
+      finally{textureInput.value="";}
+    });
+    const audioInput=find("#audioFileInput");
+    audioInput?.addEventListener("change",async()=>{
+      try{await importAudioFiles(audioInput.files||[]);}
+      finally{audioInput.value="";}
+    });
+    root.defaultView.addEventListener("keydown",event=>{
+      if(runtimeState!=="playing"||event.repeat)return;
+      if(event.target instanceof root.defaultView.Element&&event.target.closest("input,textarea,select,[contenteditable=true]"))return;
+      const key=event.key.toLowerCase();
+      const actions={w:"moveForward",arrowup:"moveForward",a:"moveLeft",arrowleft:"moveLeft",s:"moveBack",arrowdown:"moveBack",d:"moveRight",arrowright:"moveRight"," ":"jump"};
+      const action=actions[key];
+      if(action){event.preventDefault();scriptRuntime?.setInput(action,true);}
+    });
+    root.defaultView.addEventListener("keyup",event=>{
+      const key=event.key.toLowerCase();
+      const actions={w:"moveForward",arrowup:"moveForward",a:"moveLeft",arrowleft:"moveLeft",s:"moveBack",arrowdown:"moveBack",d:"moveRight",arrowright:"moveRight"," ":"jump"};
+      const action=actions[key];
+      if(action)scriptRuntime?.setInput(action,false);
+    });
+    root.defaultView.addEventListener("blur",()=>scriptRuntime?.clearInput());
+    root.defaultView.addEventListener("webide:script-state",event=>{
+      if(event.detail?.state==="stop")stopGame();
+      else if(event.detail?.state==="pause")toggleGamePause();
+    });
   }
 
   function addFileFromButton() {
