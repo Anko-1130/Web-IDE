@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EngineRenderer } from "../engine/renderer.js";
 
 test("focusObject rejects foreign objects and invalid positions without mutating the camera", () => {
-  const object = { position: [1, 2, 3], scale: [1, 1, 1], geometry: { boundsRadius: 1 } };
+  const object = { position: [1, 2, 3], scale: [1, 1, 1], geometry: { boundsRadius: 1, vertices: new Float32Array(24), count: 3 } };
   const invalidPositionObject = { ...object, position: [0, Number.NaN, 0] };
   const engine = Object.create(EngineRenderer.prototype);
   engine.scene = { objects: [object, invalidPositionObject] };
@@ -19,7 +19,7 @@ test("focusObject frames a scene object using its bounds and scale", () => {
   const object = {
     position: [2, 3, -4],
     scale: [2, 1, 1],
-    geometry: { boundsRadius: 2 }
+    geometry: { boundsRadius: 2, vertices: new Float32Array(24), count: 3 }
   };
   const engine = Object.create(EngineRenderer.prototype);
   engine.scene = { objects: [object] };
@@ -36,7 +36,7 @@ test("focusObject clamps extremely large framing distances", () => {
   const object = {
     position: [0, 0, 0],
     scale: [1000, 1000, 1000],
-    geometry: { boundsRadius: 1000 }
+    geometry: { boundsRadius: 1000, vertices: new Float32Array(24), count: 3 }
   };
   const engine = Object.create(EngineRenderer.prototype);
   engine.scene = { objects: [object] };
@@ -47,7 +47,7 @@ test("focusObject clamps extremely large framing distances", () => {
 });
 
 test("hidden scene objects are omitted from the renderer visibility list", () => {
-  const visible = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 1 } };
+  const visible = { position: [0, 0, 0], scale: [1, 1, 1], geometry: { boundsRadius: 1, vertices: new Float32Array(24), count: 3 } };
   const hidden = { ...visible, position: [1, 0, 0], visible: false };
   const engine = Object.create(EngineRenderer.prototype);
   engine.scene = { objects: [visible, hidden] };
