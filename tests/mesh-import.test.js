@@ -82,3 +82,36 @@ test("mesh file dispatcher only accepts declared import formats", async () => {
   const objectFile=new File(["v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3"],"mesh.obj");
   assert.equal((await parseMeshFile(objectFile)).objects[0].geometry.count,3);
 });
+
+test("glTF parser rejects cyclic node graphs and multiple parent references", async () => {
+  const cyclic={
+    asset:{version:"2.0"},
+    nodes:[{children:[1]},{children:[0]}],
+    scenes:[{nodes:[0]}],scene:0
+  };
+  await assert.rejects(
+    ()=>parseGLTF(new File([JSON.stringify(cyclic)],"cycle.gltf")),
+    /hierarchy contains a cycle/
+  );
+  const multiParent={
+    asset:{version:"2.0"},
+    nodes:[{children:[2]},{children:[2]},{}],
+    scenes:[{nodes:[0,1]}],scene:0
+  };
+  await assert.rejects(
+    ()=>parseGLTF(new File([JSON.stringify(multiParent)],"parents.gltf")),
+    /multiple parents/
+  );
+});
+
+test("glTF associated sidecar size accounting does not count the root file twice", async () => {
+  const document={asset:{version:"2.0"},nodes:[],scenes:[{nodes:[]}],scene:0};
+  const root={name:"large.gltf",size:128*1024*1024,text:async()=>JSON.stringify(document)};
+  const sidecar={name:"large.bin",size:128*1024*1024};
+  const result=await parseGLTF(root,[root,sidecar]);
+  assert.deepEqual(result.objects,[]);
+  await assert.rejects(
+    ()=>parseGLTF(root,[root,{name:"too-large.bin",size:128*1024*1024+1}]),
+    /256 MB/
+  );
+});
