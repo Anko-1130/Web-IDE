@@ -17,7 +17,7 @@ test("CUBICSPLINE tracks evaluate Hermite tangents",()=>{
   const c={path:"translation",interpolation:"CUBICSPLINE",times:new Float32Array([0,1]),
     values:new Float32Array([0,0,0,0,0,0,2,0,0,-2,0,0,1,0,0,0,0,0])};
   const value=sampleAnimationChannel(c,0.5);
-  assert.ok(value[0]>0.7&&value[0]<0.8);
+  assert.ok(Math.abs(value[0]-1)<1e-6);
 });
 test("quaternion TRS composition preserves translation and unit scale",()=>{
   const m=composeQuaternionMatrix([2,3,4],[0,0,0,1],[1,1,1]);
