@@ -83,7 +83,8 @@ test("mesh file dispatcher supports OBJ, FBX, glTF and GLB", async () => {
 });
 
 test("OBJ MTL imports material factors and resolves quoted texture sidecars", async () => {
-  const obj = new File([[\n    "mtllib materials.mtl",
+  const obj = new File([[
+    "mtllib materials.mtl",
     "o PaintedQuad",
     "v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0",
     "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1",
@@ -122,7 +123,8 @@ test("MTL parser rejects empty texture map names and preserves emissive values",
 });
 
 test("FBX ASCII mesh importer triangulates polygons and validates indices", async () => {
-  const fbx = new File([[\n    "; FBX 7.4.0 project file",
+  const fbx = new File([[
+    "; FBX 7.4.0 project file",
     "FBXHeaderExtension: { FBXVersion: 7400 }",
     'Geometry: 1001, "Geometry::Triangle", "Mesh" {',
     "  Vertices: *9 { a: 0,0,0,1,0,0,1,1,0 }",
@@ -134,7 +136,8 @@ test("FBX ASCII mesh importer triangulates polygons and validates indices", asyn
   assert.equal(result.objects[0].geometry.count, 3);
   assert.equal(result.objects[0].geometry.vertices[0], 0);
   assert.equal(result.objects[0].geometry.vertices[8], 1);
-  await assert.rejects(() => parseMeshFile(new File([[\n    "; FBX 7.4.0 project file",
+  await assert.rejects(() => parseMeshFile(new File([[
+    "; FBX 7.4.0 project file",
     'Geometry: 1001, "Geometry::Bad", "Mesh" {',
     "  Vertices: *9 { a: 0,0,0,1,0,0,1,1,0 }",
     "  PolygonVertexIndex: *3 { a: 0,1,-9 }",
