@@ -1,6 +1,19 @@
 "use strict";
 
-const sendHost = self.postMessage.bind(self);
+const nativeFetch = typeof fetch === "function" ? fetch.bind(globalThis) : null;
+const compilerReady = (async () => {
+  if (!nativeFetch) throw new Error("TypeScript compiler assets cannot be loaded in this Worker.");
+  const chunks = Array.from({length:12},(_,index)=>"typescript-"+String(index).padStart(2,"0")+".part");
+  const sourceParts = await Promise.all(chunks.map(async name => {
+    const response = await nativeFetch(new URL("./vendor/"+name, self.location.href));
+    if (!response.ok) throw new Error("TypeScript compiler chunk failed to load: "+name);
+    return response.text();
+  }));
+  const compiler = new Function(sourceParts.join("")+"\\nreturn ts;")();
+  if (compiler.version !== "5.8.3") throw new Error("Unexpected TypeScript compiler version: "+compiler.version);
+  return compiler;
+})();
+
 self.fetch = undefined;
 self.XMLHttpRequest = undefined;
 self.WebSocket = undefined;
@@ -328,28 +341,165 @@ function detectCollisions() {
   collisionPairs = next;
 }
 
-function runStart(message) {
+function normalizeModuleName(name) {
+  if(typeof name!=="string"||!name||name.length>240||name.includes("\\")||name.startsWith("/")||name.includes(":")) {
+    throw new TypeError("スクリプトのモジュール名が不正です。");
+  }
+  const parts=[];
+  for(const part of name.split("/")){
+    if(!part||part===".")continue;
+    if(part==="..")throw new Error("スクリプトモジュールはプロジェクトルートの外を参照できません。");
+    parts.push(part);
+  }
+  if(!parts.length)throw new Error("スクリプトのモジュール名が空です。");
+  return parts.join("/");
+}
+function resolveModuleName(specifier,parentName,compiled) {
+  if(specifier==="@webide/engine")return specifier;
+  if(typeof specifier!=="string"||!specifier.startsWith(".")) {
+    throw new Error("外部パッケージ '"+specifier+"' は実行時に利用できません。プロジェクト内の相対モジュールか @webide/engine を使用してください。");
+  }
+  const base=parentName.split("/");base.pop();
+  for(const part of specifier.split("/")){
+    if(!part||part===".")continue;
+    if(part===".."){if(!base.length)throw new Error("モジュール参照がプロジェクトルートの外へ出ています。");base.pop();}
+    else base.push(part);
+  }
+  const path=base.join("/");
+  const candidates=[path,path+".ts",path+".tsx",path+".js",path+".mjs",path+"/index.ts",path+"/index.js"];
+  const found=candidates.find(candidate=>compiled.has(candidate));
+  if(!found)throw new Error("モジュール '"+specifier+"' を '"+parentName+"' から解決できません。ファイル名と拡張子を確認してください。");
+  return found;
+}
+function componentClassNames(ts,sourceFile) {
+  const names=[];
+  const visit=node=>{
+    if(ts.isClassDeclaration(node)&&node.name&&node.heritageClauses){
+      const extendsComponent=node.heritageClauses.some(clause=>
+        clause.token===ts.SyntaxKind.ExtendsKeyword&&clause.types.some(type=>type.expression.getText(sourceFile)==="Component")
+      );
+      if(extendsComponent)names.push(node.name.text);
+    }
+    ts.forEachChild(node,visit);
+  };
+  visit(sourceFile);
+  return names;
+}
+function formatTypeScriptDiagnostics(ts,diagnostics,fileName) {
+  return diagnostics.map(diagnostic=>{
+    const message=ts.flattenDiagnosticMessageText(diagnostic.messageText,"\n");
+    if(diagnostic.file&&diagnostic.start!==undefined){
+      const pos=diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
+      return fileName+":"+(pos.line+1)+":"+(pos.character+1)+" "+message;
+    }
+    return fileName+" "+message;
+  }).join("\n");
+}
+function compileGameModules(ts,message) {
+  const files=new Map();
+  const mainName=normalizeModuleName(message.sourceName||"main.ts");
+  const all=[{name:mainName,content:String(message.source||"")},...(message.modules||[])];
+  if(all.length>65)throw new RangeError("ゲームスクリプトは65ファイルまでです。");
+  let totalBytes=0;
+  for(const item of all){
+    const name=normalizeModuleName(item.name);
+    if(files.has(name))throw new Error("スクリプトファイル名が重複しています: "+name);
+    if(typeof item.content!=="string")throw new TypeError("スクリプト本文は文字列である必要があります: "+name);
+    totalBytes+=item.content.length;
+    if(item.content.length>500_000||totalBytes>2_000_000)throw new RangeError("ゲームスクリプト全体は2 MBまでです。");
+    files.set(name,item.content);
+  }
+  const compiled=new Map(),classesByName=new Map();
+  const options={
+    target:ts.ScriptTarget.ES2017,
+    module:ts.ModuleKind.CommonJS,
+    moduleResolution:ts.ModuleResolutionKind.Node10,
+    experimentalDecorators:true,
+    useDefineForClassFields:false,
+    esModuleInterop:true,
+    allowJs:true,
+    checkJs:false,
+    importHelpers:false,
+    noEmitHelpers:false,
+    removeComments:false,
+    sourceMap:false,
+    strict:false,
+    skipLibCheck:true
+  };
+  for(const [name,content] of files){
+    const sourceFile=ts.createSourceFile(name,content,ts.ScriptTarget.Latest,true,name.endsWith(".tsx")?ts.ScriptKind.TSX:name.endsWith(".jsx")?ts.ScriptKind.JSX:name.endsWith(".js")?ts.ScriptKind.JS:ts.ScriptKind.TS);
+    const classNames=componentClassNames(ts,sourceFile);
+    const result=ts.transpileModule(content,{fileName:name,compilerOptions:options,reportDiagnostics:true});
+    const errors=(result.diagnostics||[]).filter(item=>item.category===ts.DiagnosticCategory.Error);
+    if(errors.length)throw new SyntaxError(formatTypeScriptDiagnostics(ts,errors,name));
+    for(const className of classNames){
+      if(classesByName.has(className))throw new Error("Component class name is duplicated: "+className);
+      classesByName.set(className,name);
+    }
+    const expose=classNames.length
+      ? "\n;Object.assign(exports.__webideComponents||(exports.__webideComponents={}),{"+classNames.map(className=>JSON.stringify(className)+":"+className).join(",")+"});"
+      : "";
+    compiled.set(name,{code:result.outputText+expose,classNames});
+  }
+  const cache=new Map();
+  const engineModule=Object.freeze({Component,Vector3,Rigidbody,Collider,BoxCollider,SphereCollider,Input,Time,Physics,Engine});
+  const exposed=(target,key)=>{
+    const owner=typeof target==="function"?target:target.constructor;
+    const fields=owner.__exposedFields||(owner.__exposedFields=new Set());
+    fields.add(key);
+  };
+  const exposedFactory=()=>exposed;
+  function loadModule(name){
+    if(name==="@webide/engine")return engineModule;
+    if(cache.has(name))return cache.get(name).exports;
+    const entry=compiled.get(name);
+    if(!entry)throw new Error("Compiled module not found: "+name);
+    const module={exports:{}};
+    cache.set(name,module);
+    const localRequire=specifier=>loadModule(resolveModuleName(specifier,name,compiled));
+    const pathParts=name.split("/");
+    const factory=new Function(
+      "exports","require","module","__filename","__dirname",
+      "Component","Vector3","Rigidbody","Collider","BoxCollider","SphereCollider",
+      "Input","Time","Physics","Engine","exposed","serialized",
+      entry.code
+    );
+    factory(module.exports,localRequire,module,name,pathParts.slice(0,-1).join("/"),
+      Component,Vector3,Rigidbody,Collider,BoxCollider,SphereCollider,Input,Time,Physics,Engine,
+      exposedFactory,exposedFactory);
+    return module.exports;
+  }
+  for(const name of compiled.keys())loadModule(name);
+  const classes=new Map();
+  for(const [name,module] of cache){
+    const exports=module.exports.__webideComponents||{};
+    for(const [className,Type] of Object.entries(exports)){
+      if(typeof Type!=="function"||!(Type.prototype instanceof Component))continue;
+      if(classes.has(className))throw new Error("Component class name is duplicated: "+className);
+      classes.set(className,Type);
+    }
+  }
+  if(!classes.size)throw new Error("Componentを継承したクラスが見つかりません。");
+  return {classes,mainName};
+}
+async function runStart(message) {
   stopComponents();
   try {
-    const source = String(message.source || "");
-    const names = [...source.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Component\b/g)].map(match => match[1]);
-    if (!names.length) throw new Error("Componentを継承したクラスが見つかりません。");
+    const ts=await compilerReady;
+    const compiled=compileGameModules(ts,message);
     if ((message.entities || []).length > MAX_ENTITIES) throw new RangeError("Game script supports at most 2,000 scene entities.");
-    const factory = new Function(
-      "Component", "Vector3", "Rigidbody", "Collider", "BoxCollider", "SphereCollider", "Input", "Time", "Physics", "Engine",
-      message.transpiled + "\nreturn [" + names.join(",") + "];"
-    );
-    const classes = factory(Component, Vector3, Rigidbody, Collider, BoxCollider, SphereCollider, Input, Time, Physics, Engine);
-    if (!Array.isArray(classes) || classes.some(Type => typeof Type !== "function")) throw new Error("コンポーネントクラスを構築できませんでした。");
     entities = (message.entities || []).map(makeEntity);
     components = [];
     collisionPairs.clear();
     messageQueue = [];
     messageListeners.clear();
-    for (const assignment of message.assignments || []) {
-      const entity = entities.find(item => item.id === assignment.entityId);
-      const Type = classes.find(item => item.name === assignment.className);
-      if (!entity || !Type) throw new Error("スクリプトの割り当て先またはクラス名が不正です。");
+    const assignments=message.assignments||[...compiled.classes.keys()].map(className=>({
+      entityId:String(message.defaultEntityId||entities[0]?.id||""),className
+    }));
+    for (const assignment of assignments) {
+      const entity = entities.find(item => item.id === String(assignment.entityId));
+      const Type = compiled.classes.get(assignment.className);
+      if (!entity || !Type) throw new Error("スクリプトの割り当て先またはComponentクラス名が不正です: "+assignment.className);
       attachComponent(entity, Type);
     }
     Time.elapsed = 0;
@@ -357,13 +507,12 @@ function runStart(message) {
     Time.deltaTime = 0;
     active = true;
     for (const item of [...components]) item.component.onStart?.();
-    sendHost({ type: "started", componentCount: components.length, entityCount: entities.length });
+    sendHost({ type: "started", componentCount: components.length, entityCount: entities.length, compiler:ts.version, modules:compiled.mainName });
   } catch (error) {
     stopComponents();
     sendHost({ type: "error", message: error?.stack || error?.message || String(error) });
   }
 }
-
 function runFrame(message) {
   if (!active) return;
   try {
@@ -390,7 +539,7 @@ function runFrame(message) {
 self.onmessage = event => {
   const message = event.data;
   if (!message || typeof message !== "object") return;
-  if (message.type === "start") runStart(message);
+  if (message.type === "start") void runStart(message);
   else if (message.type === "frame") runFrame(message);
   else if (message.type === "stop") stopComponents();
 };
