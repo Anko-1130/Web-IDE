@@ -444,6 +444,8 @@ export async function parseGLTF(input, files = []) {
       parent:null,children:[],
       geometry:null,material:null,
       position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
+      translation:[...(node.translation||[0,0,0])],
+      rotationQuaternion:[...(node.rotation||[0,0,0,1])],
       localMatrix:matrixFromNode(node)
     };
     decomposeLocalMatrix(record.localMatrix,record);
@@ -479,6 +481,19 @@ export async function parseGLTF(input, files = []) {
       const positions=readAccessor(document,buffers,attributes.POSITION);
       const normals=Number.isInteger(attributes.NORMAL)?readAccessor(document,buffers,attributes.NORMAL):null;
       const uvs=Number.isInteger(attributes.TEXCOORD_0)?readAccessor(document,buffers,attributes.TEXCOORD_0):null;
+      const joints=Number.isInteger(attributes.JOINTS_0)?readAccessor(document,buffers,attributes.JOINTS_0):null;
+      const weights=Number.isInteger(attributes.WEIGHTS_0)?readAccessor(document,buffers,attributes.WEIGHTS_0):null;
+      ensure(Boolean(joints)===Boolean(weights),"glTF skin data requires both JOINTS_0 and WEIGHTS_0.");
+      ensure(!joints||(joints.length===positions.length&&weights.length===positions.length),
+        "glTF skin attribute counts differ from POSITION.");
+      if(joints) for(let vertex=0;vertex<joints.length;vertex++){
+        ensure(joints[vertex].length===4&&weights[vertex].length===4,
+          "glTF JOINTS_0 and WEIGHTS_0 must be VEC4.");
+        ensure(joints[vertex].every(value=>Number.isInteger(value)&&value>=0&&value<=65535),
+          "glTF joint index is invalid.");
+        ensure(weights[vertex].every(value=>Number.isFinite(value)&&value>=0)&&
+          weights[vertex].some(value=>value>0),"glTF vertex weights are invalid.");
+      }
       const indices=Number.isInteger(primitive.indices)
         ? readAccessor(document,buffers,primitive.indices).map(values=>values[0])
         : positions.map((_,index)=>index);
@@ -495,7 +510,13 @@ export async function parseGLTF(input, files = []) {
           ensure(p.length>=3&&p.slice(0,3).every(Number.isFinite),"glTF position is invalid.");
           const n=normals?normals[vertexIndex].slice(0,3):null;
           const uv=uvs?uvs[vertexIndex].slice(0,2):null;
-          triangle.push({p:p.slice(0,3),n,uv});
+          if(joints){
+            const jointIndices=joints[vertexIndex].slice(0,4);
+            const jointWeights=weights[vertexIndex].slice(0,4);
+            const total=jointWeights.reduce((sum,value)=>sum+value,0);
+            ensure(total>1e-8,"glTF vertex weights cannot all be zero.");
+            triangle.push({p:p.slice(0,3),n,uv,joints:jointIndices,weights:jointWeights.map(value=>value/total)});
+          }else triangle.push({p:p.slice(0,3),n,uv});
         }
         triangles.push(triangle);
       }
@@ -508,6 +529,7 @@ export async function parseGLTF(input, files = []) {
           name:record.name+" / Primitive "+(primitiveIndex+1),
           geometry, ...material,
           position:[0,0,0],rotation:[0,0,0],scale:[1,1,1],
+          skinIndex:record.node.skin,
           parent:record
         };
         record.children.push({index:-1,node:{},name:extra.name,parent:record,children:[],instance:extra,position:extra.position,rotation:extra.rotation,scale:extra.scale,localMatrix:null});
@@ -525,8 +547,12 @@ export async function parseGLTF(input, files = []) {
       position:[...record.position],rotation:[...record.rotation],scale:[...record.scale],
       localMatrix:record.localMatrix?new Float32Array(record.localMatrix):null,
       webideGroup:!record.geometry,
+      skinIndex:record.node.skin,
+      webideNodeIndex:record.index,
+      rotationQuaternion:[...(record.node.rotation||[0,0,0,1])],
       parent
     };
+    instance.webideNodeIndex=record.index;
     instance.parent=parent;
     result.push(instance);
     byRecord.set(record,instance);
@@ -536,6 +562,78 @@ export async function parseGLTF(input, files = []) {
     const root=nodeRecords[rootIndex];
     ensure(root,"glTF scene root index is invalid.");
     appendRecord(root,null);
+  }
+  const parsedSkins=(document.skins||[]).map((skin,skinIndex)=>{
+    ensure(Array.isArray(skin.joints)&&skin.joints.length>0&&skin.joints.length<=256,
+      "glTF skin must contain between 1 and 256 joints.");
+    const joints=skin.joints.map(nodeIndex=>{
+      ensure(Number.isInteger(nodeIndex)&&nodeRecords[nodeIndex],"glTF skin references an invalid joint node.");
+      return nodeRecords[nodeIndex];
+    });
+    const inverseBindMatrices=Number.isInteger(skin.inverseBindMatrices)
+      ? readAccessor(document,buffers,skin.inverseBindMatrices).map(matrix=>{
+          ensure(matrix.length===16&&matrix.every(Number.isFinite),"glTF inverse bind matrix is invalid.");
+          return new Float32Array(matrix);
+        })
+      : joints.map(()=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]));
+    ensure(inverseBindMatrices.length===joints.length,
+      "glTF inverse bind matrix count differs from joint count.");
+    return {name:skin.name||("Skin "+(skinIndex+1)),joints,inverseBindMatrices,skeleton:skin.skeleton??null};
+  });
+  for(const record of nodeRecords){
+    if(!Number.isInteger(record.node.skin)) continue;
+    const skin=parsedSkins[record.node.skin];
+    ensure(skin,"glTF node references a missing skin.");
+    ensure(record.geometry?.skinJoints||record.children.some(child=>child.instance?.geometry?.skinJoints),
+      "glTF node uses a skin but its mesh has no JOINTS_0/WEIGHTS_0 attributes.");
+  }
+  for(const record of nodeRecords){
+    if(!Number.isInteger(record.node.skin)) continue;
+    const skin=parsedSkins[record.node.skin];
+    const instance=byRecord.get(record);
+    if(instance) instance.skin={
+      name:skin.name,
+      joints:skin.joints.map(joint=>byRecord.get(joint)).filter(Boolean),
+      inverseBindMatrices:skin.inverseBindMatrices.map(matrix=>new Float32Array(matrix)),
+      skeletonIndex:skin.skeleton
+    };
+    for(const child of record.children){
+      if(child.instance&&child.instance.geometry?.skinJoints) child.instance.skin=instance?.skin||null;
+    }
+  }
+  const animations=[];
+  for(let animationIndex=0;animationIndex<(document.animations||[]).length;animationIndex++){
+    const sourceAnimation=document.animations[animationIndex];
+    const channels=[];
+    for(const channel of sourceAnimation.channels||[]){
+      const target=channel.target;
+      ensure(target&&nodeRecords[target.node],"glTF animation channel references an invalid target node.");
+      ensure(["translation","rotation","scale"].includes(target.path),
+        "glTF morph-weight animation is not supported; only translation, rotation and scale channels are accepted.");
+      ensure(!nodeRecords[target.node].node.matrix,
+        "glTF animation cannot target a node authored with a matrix transform.");
+      const sampler=sourceAnimation.samplers?.[channel.sampler];
+      ensure(sampler,"glTF animation sampler is missing.");
+      const times=readAccessor(document,buffers,sampler.input).map(value=>value[0]);
+      const outputValues=readAccessor(document,buffers,sampler.output);
+      ensure(times.length>0&&times.every(Number.isFinite),"glTF animation keyframe times are invalid.");
+      for(let i=1;i<times.length;i++) ensure(times[i]>times[i-1],"glTF animation keyframe times must be strictly increasing.");
+      const components=target.path==="rotation"?4:3;
+      const interpolation=sampler.interpolation||"LINEAR";
+      ensure(["LINEAR","STEP","CUBICSPLINE"].includes(interpolation),
+        "glTF animation interpolation mode is unsupported: "+interpolation);
+      const multiplier=interpolation==="CUBICSPLINE"?3:1;
+      ensure(outputValues.length===times.length*multiplier&&
+        outputValues.every(value=>value.length===components&&value.every(Number.isFinite)),
+        "glTF animation output count or component width is invalid.");
+      channels.push({nodeIndex:target.node,path:target.path,interpolation,
+        times:new Float32Array(times),values:new Float32Array(outputValues.flat())});
+    }
+    if(channels.length) animations.push({
+      name:String(sourceAnimation.name||("Animation "+(animationIndex+1))).slice(0,128),
+      duration:Math.max(...channels.map(channel=>channel.times[channel.times.length-1])),
+      channels
+    });
   }
   for(const [key,image] of textureFiles) {
     const sourceImage=document.images[document.textures?.[Number(key.replace("gltf-image-",""))]?.source];
@@ -555,7 +653,7 @@ export async function parseGLTF(input, files = []) {
     }
     if(file) textureFiles.set(key,file);
   }
-  return {objects:result,textures:textureFiles};
+  return {objects:result,textures:textureFiles,animations};
 }
 
 export async function parseMeshFile(file, associatedFiles = [file]) {
