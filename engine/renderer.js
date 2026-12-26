@@ -92,7 +92,9 @@ export class EngineRenderer {
     }));
     this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
     this.audioAssets = new AudioAssetManager({
-      onState: state => this.onState({status:"audio",audio:state})
+      onState: state => this.canvas.ownerDocument?.defaultView?.dispatchEvent(
+        new CustomEvent("webide:audio-state",{detail:state})
+      )
     });
     this.audioEmitters = new Map();
     this.scene.weather = {
