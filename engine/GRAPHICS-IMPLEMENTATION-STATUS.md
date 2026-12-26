@@ -140,3 +140,28 @@ Automated CI passed on the latest recorded branch head before this ledger update
 - `renderer.spawnWaterDroplet` creates an individual droplet. `setWaterDropletSurfaceResolver` can resolve moving surface IDs each frame; detached droplets follow gravity, merge only on compatible surface orientations, conserve volume within the supported radius, and deposit impacts when crossing the water height field.
 - Both material backends carry an explicit water-droplet optical flag. Post refraction uses depth-aware foreground rejection, thickness confidence, Fresnel weighting and Beer–Lambert absorption.
 - The surface solver remains a 2D shallow-water approximation. Full volumetric fluid transport and automatic vehicle-geometry droplet seeding are not claimed.
+## Interactive editor, assets and runtime
+
+### Scene hierarchy and transforms
+- Scene objects carry stable editor IDs and may reference a parent object. World matrices are updated before culling and batching; the same world transforms feed render matrices, normal matrices, camera focus and positional audio.
+- Reparenting preserves world placement when the parent transform is invertible. Cycles, cross-scene parents and singular transforms are rejected.
+- XYZ translation, XYZ Euler rotation and scale are editable in the Inspector. World-space translation is converted back through the inverse parent world matrix. The viewport exposes move, rotate and scale gizmos with wider touch hit targets on mobile.
+- Hierarchy rows support drag/drop on desktop; the parent selector is available in both desktop and mobile inspectors.
+
+### Game script execution
+- Play/Pause/Stop run a TypeScript subset in a dedicated same-origin Worker. The starter's @exposed field marker, primitive/Vector3 type annotations, Component, Vector3, Rigidbody, Input, Time and Engine.log/warn/error are supported.
+- Worker frames are requested one at a time. Delta time is capped at 50 ms and a 500 ms watchdog terminates a non-responsive update; initialization has a 5-second timeout.
+- Keyboard and on-screen touch controls expose moveLeft, moveRight, moveForward, moveBack and jump.
+- The runtime is an early component-script foundation, not a general TypeScript compiler, full physics engine, or security sandbox. Module imports/exports, arbitrary libraries, collision systems and serialization are not implemented.
+
+### Asset import
+- Mesh formats: Wavefront OBJ, glTF 2.0 and GLB 2.0. glTF supports indexed triangle primitives, node hierarchy, base-color/normal/UV attributes and metallic-roughness material factors. External .bin and image sidecars must be selected together with .gltf.
+- Current mesh import limitations: sparse accessors, animation, skinning, non-triangle primitive modes, arbitrary required glTF extensions, FBX and OBJ MTL material libraries are not implemented.
+- Textures: PNG, JPEG, WebP, AVIF, BMP and GIF static image decode through the existing texture streaming path. Per-file cap is 64 MB.
+- Audio: WAV, MP3, Ogg/Opus, M4A/AAC and FLAC are passed through Web Audio decoding. Actual codec availability depends on the browser. Audio can be previewed, paused, resumed and spatially positioned against a selected scene object.
+- Import limits and parser validation are enforced before scene resources are created. A failed import is reported in the console and does not append a partial asset to the workspace list.
+
+### Mobile operation
+- Asset file inputs use the platform file picker and accept multiple glTF sidecars.
+- Runtime touch controls provide a 4-way movement pad and a jump action.
+- Parent selection and numeric transform editing remain available in the mobile Inspector. Gizmo hit areas are widened for touch pointers.
