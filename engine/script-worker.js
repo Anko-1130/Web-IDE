@@ -62,8 +62,8 @@ function makeEntity(descriptor) {
     position: new Vector3(...descriptor.position),
     rotation: new Vector3(...descriptor.rotation),
     scale: new Vector3(...descriptor.scale),
-    forward: new Vector3(0, 0, -1),
-    right: new Vector3(1, 0, 0)
+    get forward() { return new Vector3(0, 0, -1); },
+    get right() { return new Vector3(1, 0, 0); }
   };
   return {
     id: descriptor.id,
