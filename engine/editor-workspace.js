@@ -106,9 +106,9 @@ function readWorkspace(storage, fallbackName, fallbackContent) {
   }
 }
 
-function installStyles() {
-  if (document.getElementById("workspaceInteractionStyles")) return;
-  const style = document.createElement("style");
+function installStyles(root = document) {
+  if (root.getElementById("workspaceInteractionStyles")) return;
+  const style = root.createElement("style");
   style.id = "workspaceInteractionStyles";
   style.textContent = [
     ".document-tab{position:relative;max-width:220px;min-width:96px;padding:0 5px 0 9px;cursor:pointer}",
@@ -137,14 +137,14 @@ function installStyles() {
     ".tool-button:focus-visible,.document-tab:focus-visible{outline:1px solid #aebbc5;outline-offset:1px}",
     ".component-section .component-heading{cursor:pointer}"
   ].join("");
-  document.head.append(style);
+  root.head.append(style);
 }
 
 export function initializeEditorWorkspace(root = document) {
   const codeInput = root.getElementById("codeInput");
   const tabBar = root.querySelector(".document-tabs");
   if (!codeInput || !tabBar) return null;
-  installStyles();
+  installStyles(root);
 
   const storage = (() => {
     try { return root.defaultView?.localStorage || globalThis.localStorage; }
@@ -244,7 +244,7 @@ export function initializeEditorWorkspace(root = document) {
   }
 
   function updateCursor() {
-    const cursor = find("#editorCursorStatus");
+    const cursor = find("#editorCursorStatusText");
     if (!cursor) return;
     const before = codeInput.value.slice(0, codeInput.selectionStart);
     const line = before.split("\n").length;
@@ -301,7 +301,7 @@ export function initializeEditorWorkspace(root = document) {
     if (breadcrumb) breadcrumb.textContent = active.name;
     const language = find(".language-status");
     if (language) language.textContent = /\.tsx?$/i.test(active.name) ? "TypeScript" : "テキスト";
-    const cursor = find("#editorCursorStatus");
+    const cursor = find("#editorCursorStatusText");
     if (cursor) updateCursor();
   }
 
@@ -317,6 +317,7 @@ export function initializeEditorWorkspace(root = document) {
     updateDocumentTitle();
     syncHighlight();
     codeInput.focus();
+    persist(false);
   }
 
   function createDocument(name) {
@@ -336,7 +337,6 @@ export function initializeEditorWorkspace(root = document) {
     }
     const item = { id: createId(), name: finalName, content: "", dirty: true };
     documents.push(item);
-    const previous = activeId;
     activeId = item.id;
     codeInput.value = "";
     history = new TextHistory("");
@@ -358,6 +358,7 @@ export function initializeEditorWorkspace(root = document) {
     }
     const item = documents.find(doc => doc.id === id);
     if (!item) return;
+    if (item.dirty && !root.defaultView.confirm("「" + item.name + "」には未保存の変更があります。タブを閉じますか？")) return;
     const remaining = documents.filter(doc => doc.id !== id);
     documents = remaining;
     if (activeId === id) {
@@ -396,6 +397,14 @@ export function initializeEditorWorkspace(root = document) {
     syncHighlight();
     renderTabs();
     queueSave();
+  }
+
+  function dispatchEditorInput(inputType, data) {
+    const InputEventConstructor = root.defaultView?.InputEvent;
+    const inputEvent = typeof InputEventConstructor === "function"
+      ? new InputEventConstructor("input", { bubbles: true, inputType, data })
+      : new root.defaultView.Event("input", { bubbles: true });
+    codeInput.dispatchEvent(inputEvent);
   }
 
   function setEditorText(next, start, end) {
@@ -662,6 +671,8 @@ export function initializeEditorWorkspace(root = document) {
         input.inputMode = "decimal";
         input.dataset.transformKind = kind;
         input.dataset.transformAxis = String(axis);
+        if (input.dataset.transformBound === "true") return;
+        input.dataset.transformBound = "true";
         if (kind === "rotation" && axis !== 1) {
           input.disabled = true;
           input.title = "現在のレンダラーではY軸回転のみ編集できます。";
@@ -843,7 +854,6 @@ export function initializeEditorWorkspace(root = document) {
       ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
       : "ワールド座標を選択しました。");
   });
-  registerButton(".play-button-never", () => {});
   registerButton("#playButton, #pauseButton, #stopButton", () => {
     toast("ゲームスクリプトの実行・一時停止機能はまだ接続されていません。シーン描画と編集は利用できます。");
   });
@@ -925,9 +935,7 @@ export function initializeEditorWorkspace(root = document) {
         const start = codeInput.selectionStart;
         const end = codeInput.selectionEnd;
         codeInput.setRangeText(" ".repeat(indentWidth), start, end, "end");
-        codeInput.dispatchEvent(new root.defaultView.InputEvent("input", {
-          bubbles: true, inputType: "insertText", data: " ".repeat(indentWidth)
-        }));
+        dispatchEditorInput("insertText", " ".repeat(indentWidth));
       }
     } else if (event.key === "Enter") {
       event.preventDefault();
@@ -941,9 +949,7 @@ export function initializeEditorWorkspace(root = document) {
       const start = codeInput.selectionStart;
       const end = codeInput.selectionEnd;
       codeInput.setRangeText("\n" + indent, start, end, "end");
-      codeInput.dispatchEvent(new root.defaultView.InputEvent("input", {
-        bubbles: true, inputType: "insertLineBreak", data: null
-      }));
+      dispatchEditorInput("insertLineBreak", null);
     } else {
       const pairs = { "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'" };
       if (pairs[event.key] && codeInput.selectionStart === codeInput.selectionEnd) {
@@ -951,9 +957,7 @@ export function initializeEditorWorkspace(root = document) {
         const closer = pairs[event.key];
         codeInput.setRangeText(event.key + closer, start, start, "select");
         codeInput.setSelectionRange(start + 1, start + 1);
-        codeInput.dispatchEvent(new root.defaultView.InputEvent("input", {
-          bubbles: true, inputType: "insertText", data: event.key + closer
-        }));
+        dispatchEditorInput("insertText", event.key + closer);
         event.preventDefault();
       } else if ([")", "]", "}"].includes(event.key) &&
         codeInput.value[codeInput.selectionStart] === event.key) {
@@ -1000,6 +1004,7 @@ export function initializeEditorWorkspace(root = document) {
       }
       return;
     }
+    if (event.target instanceof root.defaultView.Element && event.target.closest("input, textarea, select, [contenteditable='true'], #workspaceModal")) return;
     if (root.activeElement === codeInput || modifier || event.altKey) return;
     const tools = { q: "select", w: "move", e: "rotate", r: "scale" };
     const tool = tools[event.key.toLowerCase()];
@@ -1034,14 +1039,13 @@ export function initializeEditorWorkspace(root = document) {
 
   // Save-state and editor controls that were previously presentational only.
   const editorTools = find(".editor-tools");
-  if (editorTools && !find("#editorCursorStatus")) {
+  if (editorTools && !find("#editorCursorStatusText")) {
+    const separator = root.createElement("span");
+    separator.className = "editor-separator";
     const cursor = root.createElement("span");
-    cursor.id = "editorCursorStatus";
-    cursor.className = "editor-separator";
-    const text = root.createElement("span");
-    text.id = "editorCursorStatusText";
-    text.className = "editor-cursor-status";
-    editorTools.append(cursor, text);
+    cursor.id = "editorCursorStatusText";
+    cursor.className = "editor-cursor-status";
+    editorTools.append(separator, cursor);
   }
   const oldDot = find(".document-tab .unsaved-dot");
   if (oldDot) oldDot.classList.add("editor-status-unsaved");
