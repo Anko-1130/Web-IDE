@@ -84,7 +84,13 @@ export function serializeScene(scene) {
         vertices: new Float32Array(vertices),
         count: Number(object.geometry.count),
         topology: object.geometry.topology || "triangle-list",
-        boundsRadius: Number(object.geometry.boundsRadius) || 0
+        boundsRadius: Number(object.geometry.boundsRadius) || 0,
+        version: Number(object.geometry.version) || 0,
+        ...(object.geometry.skinJoints && object.geometry.skinWeights && object.geometry.bindVertices ? {
+          skinJoints: new Uint16Array(object.geometry.skinJoints),
+          skinWeights: new Float32Array(object.geometry.skinWeights),
+          bindVertices: new Float32Array(object.geometry.bindVertices)
+        } : {})
       };
     }
     return result;
