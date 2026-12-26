@@ -79,3 +79,14 @@ test("world-axis rotation preserves the pivot and changes the child's world basi
   assert.ok(Math.abs(child._worldMatrix[0])<1e-5);
   assert.ok(Math.abs(child._worldMatrix[1]-1)<1e-5);
 });
+
+test("local matrix rotation matches the renderer legacy Y then Z Euler convention", async () => {
+  const { composeLocalMatrix } = await import("../engine/scene-transform.js");
+  const { mat4Model } = await import("../engine/math.js");
+  const value=object("Rotated",[2,3,4],[1.5,0.8,2]);
+  value.rotationY=0.63;
+  value.rotationZ=-0.42;
+  const expected=mat4Model(new Float32Array(16),value.position,value.rotationY,value.scale,value.rotationZ);
+  const actual=composeLocalMatrix(value);
+  for(let index=0;index<16;index++)assert.ok(Math.abs(actual[index]-expected[index])<1e-6,"matrix element "+index);
+});
