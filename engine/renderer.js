@@ -118,6 +118,7 @@ export class EngineRenderer {
     this.preference = "auto";
     this.quality = "Fixed";
     this.disposed = false;
+    this.frameCallbacks = new Set();
     this.recoveryPromise = null;
     this.deviceLostHandler = event => {
       if (this.disposed || this.backend?.kind !== "WebGPU" || this.recoveryPromise) return;
@@ -683,6 +684,10 @@ export class EngineRenderer {
       this.cascadeData, this.visibleObjects, this.lastRenderBatches, this.postSettings,
       this.projection, this.inverseProjection, this.view
     );
+    for(const callback of this.frameCallbacks){
+      try{callback({timeSeconds:seconds,deltaSeconds,cameraPosition:this.cameraPosition,viewProjection:this.viewProjection});}
+      catch(error){this.onState({status:"warning",message:"フレーム連動UIの更新に失敗しました："+error.message});}
+    }
     this.frameMs = performance.now() - start;
     this.frameCount++;
     if (now - this.lastStatsAt >= 500) {
@@ -703,6 +708,12 @@ export class EngineRenderer {
     }
   }
 
+
+  addFrameCallback(callback) {
+    if(typeof callback!=="function") throw new TypeError("Frame callback must be a function.");
+    this.frameCallbacks.add(callback);
+    return ()=>this.frameCallbacks.delete(callback);
+  }
 
   setRadianceCacheSamples(samples,{visibilityTest=null,bounceCount=4,updateInterval=0.25,origin=[-16,-16,-16]}={}) {
     if(!Array.isArray(samples)) throw new TypeError("Radiance cache samples must be an array.");
@@ -889,6 +900,7 @@ export class EngineRenderer {
     this.radianceCache?.clear();
     this.audioAssets?.dispose();
     this.audioEmitters?.clear();
+    this.frameCallbacks?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
     document.removeEventListener("visibilitychange", this.visibilityHandler);
