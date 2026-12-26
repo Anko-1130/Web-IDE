@@ -73,10 +73,11 @@ export class RenderBatcher {
       if (!geometry || !geometry.vertices || !geometry.count) continue;
       const transparent = (object.opacity ?? 1) < 0.999;
       const keyBase = geometryId(geometry) + "|" + materialKey(object);
+      const worldPosition = object._worldPosition || object.position;
       const distance = transparent ? Math.hypot(
-        object.position[0] - cameraPosition[0],
-        object.position[1] - cameraPosition[1],
-        object.position[2] - cameraPosition[2]
+        worldPosition[0] - cameraPosition[0],
+        worldPosition[1] - cameraPosition[1],
+        worldPosition[2] - cameraPosition[2]
       ) : 0;
       const key = transparent
         ? keyBase + "|transparent|" + (object.instanceBatchGroup ? "group:" + object.instanceBatchGroup : objectId(object))
@@ -130,8 +131,8 @@ export class RenderBatcher {
       for (const object of record.objects) {
         const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
         const rotationZ = (object.rotationZ || 0) + (object.rotationSpeedZ || 0) * timeSeconds;
-        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
-        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
+        record.instanceData.set(object._worldMatrix || mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
+        record.instanceData.set(object._worldNormalMatrix || mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
         offset += 32;
       }
       this.active.push(record);
@@ -149,8 +150,8 @@ export class RenderBatcher {
       for (const object of record.objects) {
         const rotation = (object.rotationY || 0) + (object.rotationSpeed || 0) * timeSeconds;
         const rotationZ = (object.rotationZ || 0) + (object.rotationSpeedZ || 0) * timeSeconds;
-        record.instanceData.set(mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
-        record.instanceData.set(mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
+        record.instanceData.set(object._worldMatrix || mat4Model(this.modelScratch, object.position, rotation, object.scale, rotationZ), offset);
+        record.instanceData.set(object._worldNormalMatrix || mat4NormalModel(this.normalScratch, rotation, object.scale, rotationZ), offset + 16);
         offset += 32;
       }
       this.shadowActive.push(record);
