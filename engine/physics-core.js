@@ -11,11 +11,14 @@ function integratePhysics(deltaTime) {
     if (body.useGravity) acceleration.add(Physics.gravity);
     body.velocity.add(acceleration.multiplyScalar(deltaTime));
     body.velocity.multiplyScalar(Math.exp(-Math.max(0, Math.min(100, Number(body.drag) || 0)) * deltaTime));
+    body.angularVelocity.add(inverseInertia(body,entity,body._torque).multiplyScalar(deltaTime));
+    body.angularVelocity.multiplyScalar(Math.exp(-Math.max(0,Math.min(100,Number(body.angularDrag)||0))*deltaTime));
     entity.transform.position.add(body.velocity.clone().multiplyScalar(deltaTime));
+    entity.transform.rotation.add(body.angularVelocity.clone().multiplyScalar(deltaTime));
   }
 }
 function clearBodyForces() {
-  for (const item of components) if (item.component instanceof Rigidbody) item.component._force.set(0, 0, 0);
+  for (const item of components) if (item.component instanceof Rigidbody) { item.component._force.set(0, 0, 0); item.component._torque.set(0,0,0); }
 }
 function colliderBounds(entity, collider) {
   const scale=entity.transform.scale,offset=collider.offset||new Vector3();
@@ -109,35 +112,42 @@ function sweptAABB(startA,endA,startB,endB){
   const normal=new Vector3();normal[axis]=sign;
   return {time:enter,normal};
 }
+function rotationRows(entity){
+  const r=entity.transform.rotation||new Vector3(),sx=Math.sin(r.x),cx=Math.cos(r.x),sy=Math.sin(r.y),cy=Math.cos(r.y),sz=Math.sin(r.z),cz=Math.cos(r.z);
+  return [[cy*cz,-cy*sz*cx+sy*sx,cy*sz*sx+sy*cx],[sz,cz*cx,-cz*sx],[-sy*cz,sy*sz*cx+cy*sx,sy*sz*sx-cy*cx]];
+}
+function inverseInertia(body,entity,vector){
+  if(!body||body.isKinematic||body.lockRotation)return new Vector3();
+  const mass=Math.max(0.0001,Number(body.mass)||1),collider=componentsFor(entity).find(item=>item.component instanceof Collider)?.component,scale=entity.transform.scale;
+  let ix,iy,iz;
+  if(collider instanceof SphereCollider){const radius=Math.max(0.0001,(Number(collider.radius)||0.5)*Math.max(Math.abs(scale.x),Math.abs(scale.y),Math.abs(scale.z)));ix=iy=iz=0.4*mass*radius*radius;}
+  else {const size=collider?.size||new Vector3(1,1,1),hx=Math.abs(size.x*scale.x)*0.5,hy=Math.abs(size.y*scale.y)*0.5,hz=Math.abs(size.z*scale.z)*0.5;ix=mass*(hy*hy+hz*hz)/3;iy=mass*(hx*hx+hz*hz)/3;iz=mass*(hx*hx+hy*hy)/3;}
+  ix=Math.max(ix,1e-8);iy=Math.max(iy,1e-8);iz=Math.max(iz,1e-8);
+  const rows=rotationRows(entity),local=new Vector3(rows[0][0]*vector.x+rows[1][0]*vector.y+rows[2][0]*vector.z,rows[0][1]*vector.x+rows[1][1]*vector.y+rows[2][1]*vector.z,rows[0][2]*vector.x+rows[1][2]*vector.y+rows[2][2]*vector.z);
+  local.x/=ix;local.y/=iy;local.z/=iz;
+  return new Vector3(rows[0][0]*local.x+rows[0][1]*local.y+rows[0][2]*local.z,rows[1][0]*local.x+rows[1][1]*local.y+rows[1][2]*local.z,rows[2][0]*local.x+rows[2][1]*local.y+rows[2][2]*local.z);
+}
+function applyImpulse(body,entity,impulse,lever,sign){
+  if(!body||body.isKinematic)return;
+  body.velocity.add(impulse.clone().multiplyScalar(sign/Math.max(0.0001,body.mass)));
+  body.angularVelocity.add(inverseInertia(body,entity,lever.cross(impulse)).multiplyScalar(sign));
+}
+function effectiveMass(normal,bodyA,a,ra,bodyB,b,rb,invA,invB){
+  let value=invA+invB;
+  if(bodyA&&!bodyA.isKinematic){const angular=inverseInertia(bodyA,a,ra.cross(normal)).cross(ra);value+=normal.dot(angular);}
+  if(bodyB&&!bodyB.isKinematic){const angular=inverseInertia(bodyB,b,rb.cross(normal)).cross(rb);value+=normal.dot(angular);}
+  return Math.max(value,1e-8);
+}
 function resolveCollision(a,b,collision,iteration){
-  const bodyA=bodyFor(a),bodyB=bodyFor(b);
-  const dynamicA=bodyA&&!bodyA.isKinematic&&bodyA.enabled,dynamicB=bodyB&&!bodyB.isKinematic&&bodyB.enabled;
-  const invA=dynamicA?1/bodyA.mass:0,invB=dynamicB?1/bodyB.mass:0,total=invA+invB;
+  const bodyA=bodyFor(a),bodyB=bodyFor(b),dynamicA=bodyA&&!bodyA.isKinematic&&bodyA.enabled,dynamicB=bodyB&&!bodyB.isKinematic&&bodyB.enabled,invA=dynamicA?1/bodyA.mass:0,invB=dynamicB?1/bodyB.mass:0,total=invA+invB;
   if(total<=0)return;
-  if(iteration===0){
-    const correction=Math.max(collision.penetration-0.001,0)*0.65/total;
-    if(dynamicA)a.transform.position.subtract(collision.normal.clone().multiplyScalar(correction*invA));
-    if(dynamicB)b.transform.position.add(collision.normal.clone().multiplyScalar(correction*invB));
-  }
-  const va=dynamicA?bodyA.velocity:new Vector3(),vb=dynamicB?bodyB.velocity:new Vector3();
-  const relative=vb.clone().subtract(va),vn=relative.dot(collision.normal);
+  if(iteration===0){const correction=Math.max(collision.penetration-0.001,0)*0.65/total;if(dynamicA)a.transform.position.subtract(collision.normal.clone().multiplyScalar(correction*invA));if(dynamicB)b.transform.position.add(collision.normal.clone().multiplyScalar(correction*invB));}
+  const ra=collision.point.clone().subtract(a.transform.position),rb=collision.point.clone().subtract(b.transform.position),va=dynamicA?bodyA.velocity.clone().add(bodyA.angularVelocity.cross(ra)):new Vector3(),vb=dynamicB?bodyB.velocity.clone().add(bodyB.angularVelocity.cross(rb)):new Vector3(),relative=vb.subtract(va),vn=relative.dot(collision.normal);
   if(vn>=0)return;
-  const restitution=Math.max(0,Math.min(1,Math.max(bodyA?.restitution||0,bodyB?.restitution||0)));
-  const bounce=iteration===0&&vn < -1?restitution*vn:0;
-  const magnitude=-(vn+bounce)/total,impulse=collision.normal.clone().multiplyScalar(magnitude);
-  if(dynamicA)bodyA.velocity.subtract(impulse.clone().multiplyScalar(invA));
-  if(dynamicB)bodyB.velocity.add(impulse.clone().multiplyScalar(invB));
-  const after=(dynamicB?bodyB.velocity:new Vector3()).subtract(dynamicA?bodyA.velocity:new Vector3());
-  const tangent=after.clone().subtract(collision.normal.clone().multiplyScalar(after.dot(collision.normal)));
-  const length=tangent.length();
-  if(length>1e-8){
-    tangent.multiplyScalar(1/length);
-    const mu=Math.sqrt(Math.max(0,bodyA?.friction??0.6)*Math.max(0,bodyB?.friction??0.6));
-    const jt=Math.max(-magnitude*mu,Math.min(magnitude*mu,-after.dot(tangent)/total));
-    const friction=tangent.multiplyScalar(jt);
-    if(dynamicA)bodyA.velocity.subtract(friction.clone().multiplyScalar(invA));
-    if(dynamicB)bodyB.velocity.add(friction.clone().multiplyScalar(invB));
-  }
+  const restitution=Math.max(0,Math.min(1,Math.max(bodyA?.restitution||0,bodyB?.restitution||0))),bounce=iteration===0&&vn < -1?restitution*vn:0,denom=effectiveMass(collision.normal,bodyA,a,ra,bodyB,b,rb,invA,invB),magnitude=-(vn+bounce)/denom,normalImpulse=collision.normal.clone().multiplyScalar(magnitude);
+  applyImpulse(bodyA,a,normalImpulse,ra,-1);applyImpulse(bodyB,b,normalImpulse,rb,1);
+  const va2=dynamicA?bodyA.velocity.clone().add(bodyA.angularVelocity.cross(ra)):new Vector3(),vb2=dynamicB?bodyB.velocity.clone().add(bodyB.angularVelocity.cross(rb)):new Vector3(),after=vb2.subtract(va2),tangent=after.clone().subtract(collision.normal.clone().multiplyScalar(after.dot(collision.normal))),length=tangent.length();
+  if(length>1e-8){tangent.multiplyScalar(1/length);const friction=Math.sqrt(Math.max(0,bodyA?.friction??0.6)*Math.max(0,bodyB?.friction??0.6)),tangentMass=effectiveMass(tangent,bodyA,a,ra,bodyB,b,rb,invA,invB),jt=Math.max(-magnitude*friction,Math.min(magnitude*friction,-after.dot(tangent)/tangentMass)),frictionImpulse=tangent.multiplyScalar(jt);applyImpulse(bodyA,a,frictionImpulse,ra,-1);applyImpulse(bodyB,b,frictionImpulse,rb,1);}
 }
 function capturePositions(){
   return new Map(entities.map(entity=>[entity,entity.transform.position.clone()]));
