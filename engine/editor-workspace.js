@@ -2001,6 +2001,14 @@ export function initializeEditorWorkspace(root = document) {
       if(event.detail?.state==="stop")stopGame();
       else if(event.detail?.state==="pause")toggleGamePause();
     });
+    root.defaultView.addEventListener("webide:audio-state",event=>{
+      const detail=event.detail||{};
+      const state=audioPlaybackState.get(detail.id)||{playing:false,offset:0};
+      if(detail.type==="playing")audioPlaybackState.set(detail.id,{...state,playing:true});
+      else if(detail.type==="paused")audioPlaybackState.set(detail.id,{playing:false,offset:Number(detail.offset)||0});
+      else if(detail.type==="stopped"||detail.type==="ended")audioPlaybackState.set(detail.id,{playing:false,offset:0});
+      if(["playing","paused","stopped","ended"].includes(detail.type))renderImportedAssets();
+    });
   }
 
   function addFileFromButton() {
