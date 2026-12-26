@@ -254,36 +254,6 @@ function notifyCollision(a, b, collision, phase, trigger) {
     }
   }
 }
-function detectCollisions() {
-  const colliders = [];
-  for (const entity of entities) {
-    for (const item of componentsFor(entity)) {
-      const collider = item.component;
-      if (collider.enabled && collider instanceof Collider) colliders.push({ entity, collider, bounds: colliderBounds(entity, collider) });
-    }
-  }
-  if (colliders.length > 2000) throw new RangeError("Physics supports at most 2,000 active colliders in the script runtime.");
-  const next = new Map();
-  for (let i = 0; i < colliders.length; i++) {
-    const a = colliders[i];
-    for (let j = i + 1; j < colliders.length; j++) {
-      const b = colliders[j];
-      if (a.entity === b.entity) continue;
-      const collision = intersectBounds(a.bounds, b.bounds);
-      if (!collision) continue;
-      const key = a.entity.id < b.entity.id ? a.entity.id + "|" + b.entity.id : b.entity.id + "|" + a.entity.id;
-      const trigger = a.collider.isTrigger || b.collider.isTrigger;
-      next.set(key, { a: a.entity, b: b.entity, collision, trigger });
-      notifyCollision(a.entity, b.entity, collision, collisionPairs.has(key) ? "stay" : "enter", trigger);
-      if (!trigger) resolveCollision(a.entity, b.entity, collision);
-    }
-  }
-  for (const [key, pair] of collisionPairs) {
-    if (!next.has(key)) notifyCollision(pair.a, pair.b, pair.collision, "exit", pair.trigger);
-  }
-  collisionPairs = next;
-}
-
 function normalizeModuleName(name) {
   if(typeof name!=="string"||!name||name.length>240||name.includes("\\")||name.startsWith("/")||name.includes(":")) {
     throw new TypeError("スクリプトのモジュール名が不正です。");
