@@ -236,3 +236,94 @@ test("glTF associated sidecar size accounting does not count the root file twice
     /256 MB/
   );
 });
+
+test("glTF skin imports JOINTS_0, WEIGHTS_0 and inverse bind matrices", async () => {
+  const buffer = new ArrayBuffer(164);
+  const view = new DataView(buffer);
+  [0,0,0, 1,0,0, 0,1,0].forEach((value,index)=>view.setFloat32(index*4,value,true));
+  // JOINTS_0: one joint influence per expanded vertex.
+  for(let i=0;i<12;i++)view.setUint8(36+i,0);
+  // WEIGHTS_0: full weight on the first joint.
+  for(let vertex=0;vertex<3;vertex++){
+    view.setFloat32(48+vertex*16,1,true);
+    view.setFloat32(52+vertex*16,0,true);
+    view.setFloat32(56+vertex*16,0,true);
+    view.setFloat32(60+vertex*16,0,true);
+  }
+  const identity=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  identity.forEach((value,index)=>view.setFloat32(96+index*4,value,true));
+  const document={
+    asset:{version:"2.0"},
+    buffers:[{byteLength:buffer.byteLength,uri:"data:application/octet-stream;base64,"+base64(new Uint8Array(buffer))}],
+    bufferViews:[
+      {buffer:0,byteOffset:0,byteLength:36},
+      {buffer:0,byteOffset:36,byteLength:12},
+      {buffer:0,byteOffset:48,byteLength:48},
+      {buffer:0,byteOffset:96,byteLength:64}
+    ],
+    accessors:[
+      {bufferView:0,componentType:5126,count:3,type:"VEC3"},
+      {bufferView:1,componentType:5121,count:3,type:"VEC4"},
+      {bufferView:2,componentType:5126,count:3,type:"VEC4"},
+      {bufferView:3,componentType:5126,count:1,type:"MAT4"}
+    ],
+    meshes:[{primitives:[{attributes:{POSITION:0,JOINTS_0:1,WEIGHTS_0:2}}]}],
+    nodes:[{name:"SkinnedMesh",mesh:0,skin:0},{name:"RootBone",translation:[0,2,0]}],
+    skins:[{name:"SimpleRig",joints:[1],inverseBindMatrices:3,skeleton:1}],
+    scenes:[{nodes:[0,1]}],scene:0
+  };
+  const result=await parseGLTF(new File([JSON.stringify(document)],"skin.gltf"));
+  const mesh=result.objects.find(object=>object.name==="SkinnedMesh");
+  const bone=result.objects.find(object=>object.name==="RootBone");
+  assert.ok(mesh.skin);
+  assert.equal(mesh.skin.joints.length,1);
+  assert.equal(mesh.skin.joints[0],bone);
+  assert.equal(mesh.geometry.skinJoints.length,12);
+  assert.equal(mesh.geometry.skinWeights[0],1);
+  assert.equal(mesh.geometry.bindVertices.length,24);
+});
+
+test("glTF animation imports LINEAR translation tracks linked to node objects", async () => {
+  const buffer=new ArrayBuffer(32);
+  const view=new DataView(buffer);
+  view.setFloat32(0,0,true);view.setFloat32(4,1,true);
+  [0,0,0, 2,0,0].forEach((value,index)=>view.setFloat32(8+index*4,value,true));
+  const document={
+    asset:{version:"2.0"},
+    buffers:[{byteLength:buffer.byteLength,uri:"data:application/octet-stream;base64,"+base64(new Uint8Array(buffer))}],
+    bufferViews:[{buffer:0,byteOffset:0,byteLength:8},{buffer:0,byteOffset:8,byteLength:24}],
+    accessors:[{bufferView:0,componentType:5126,count:2,type:"SCALAR"},{bufferView:1,componentType:5126,count:2,type:"VEC3"}],
+    nodes:[{name:"AnimatedNode"}],scenes:[{nodes:[0]}],scene:0,
+    animations:[{
+      name:"Slide",
+      samplers:[{input:0,output:1,interpolation:"LINEAR"}],
+      channels:[{sampler:0,target:{node:0,path:"translation"}}]
+    }]
+  };
+  const result=await parseGLTF(new File([JSON.stringify(document)],"animation.gltf"));
+  assert.equal(result.animations.length,1);
+  assert.equal(result.animations[0].duration,1);
+  assert.equal(result.animations[0].channels[0].targetObject,result.objects[0]);
+  assert.deepEqual([...result.animations[0].channels[0].times],[0,1]);
+  assert.deepEqual([...result.animations[0].channels[0].values],[0,0,0,2,0,0]);
+});
+
+test("glTF animation rejects unsupported morph-weight channels and malformed time ordering", async () => {
+  const buffer=new ArrayBuffer(32);
+  const view=new DataView(buffer);
+  [1,0].forEach((value,index)=>view.setFloat32(index*4,value,true));
+  [0,0,0, 1,0,0].forEach((value,index)=>view.setFloat32(8+index*4,value,true));
+  const base={
+    asset:{version:"2.0"},
+    buffers:[{byteLength:32,uri:"data:application/octet-stream;base64,"+base64(new Uint8Array(buffer))}],
+    bufferViews:[{buffer:0,byteOffset:0,byteLength:8},{buffer:0,byteOffset:8,byteLength:24}],
+    accessors:[{bufferView:0,componentType:5126,count:2,type:"SCALAR"},{bufferView:1,componentType:5126,count:2,type:"VEC3"}],
+    nodes:[{name:"AnimatedNode"}],scenes:[{nodes:[0]}],scene:0
+  };
+  const morph=structuredClone(base);
+  morph.animations=[{samplers:[{input:0,output:1}],channels:[{sampler:0,target:{node:0,path:"weights"}}]}];
+  await assert.rejects(()=>parseGLTF(new File([JSON.stringify(morph)],"morph.gltf")),/morph-weight/);
+  const unordered=structuredClone(base);
+  unordered.animations=[{samplers:[{input:0,output:1}],channels:[{sampler:0,target:{node:0,path:"translation"}}]}];
+  await assert.rejects(()=>parseGLTF(new File([JSON.stringify(unordered)],"unordered.gltf")),/strictly increasing/);
+});
