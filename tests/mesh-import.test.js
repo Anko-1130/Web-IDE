@@ -146,6 +146,7 @@ test("FBX binary parser validates complete 23-byte signature before reading node
   const bytes = new Uint8Array(40);
   const magic = new TextEncoder().encode("Kaydara FBX Binary  \0\x1a\0");
   bytes.set(magic, 0);
+  bytes[22] = 1;
   new DataView(bytes.buffer).setUint32(23, 7400, true);
   await assert.rejects(() => parseMeshFile(new File([bytes], "bad-signature.fbx")), /header is invalid/);
   const valid = bytes.slice();
