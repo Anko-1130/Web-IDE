@@ -319,7 +319,7 @@ body[data-mode="split"] .environment-button { display: none; }
   .scene-toolbar { gap: 3px; padding-inline: 5px; }.tool-group { gap: 0; }.tool-button { width: 27px; }.tool-select { font-size: 9px; }.environment-button { max-width: 58px; }
   .scene-toolbar .backend-toggle { max-width: 66px; padding-inline: 3px; font-size: 7px; }
   .scene-toolbar .hdr-import-button { min-width: 31px; padding-inline: 3px; justify-content: center; }
-  .scene-toolbar > .tool-button[title="Focus selection"] { display: none; }
+  .scene-toolbar > .tool-button[title="選択対象にフォーカス"] { display: none; }
   .viewport-bottom-right { display: none; }.viewport-bottom-left { gap: 4px; bottom: 8px; left: 7px; }.coord-label { font-size: 8px; padding: 3px; }
   .mobile-nav-item { font-size: 8px; }
   .mobile-asset-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -418,10 +418,10 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
           <div class="asset-browser">
             <div class="section-label"><span>アセット</span><button class="subtle-icon" aria-label="Import asset"><svg viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 15v4h16v-4"/></svg></button></div>
             <div class="asset-grid">
-              <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>Materials</span></button>
+              <button class="asset-tile"><span class="asset-thumb material-thumb"></span><span>マテリアル</span></button>
               <button class="asset-tile"><span class="asset-thumb mesh-thumb"><svg viewBox="0 0 40 40"><path d="m20 5 14 8v14l-14 8-14-8V13zM6 13l14 8 14-8M20 21v14"/></svg></span><span>メッシュ</span></button>
-              <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>Textures</span></button>
-              <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>Audio</span></button>
+              <button class="asset-tile"><span class="asset-thumb texture-thumb"></span><span>テクスチャ</span></button>
+              <button class="asset-tile"><span class="asset-thumb audio-thumb"><svg viewBox="0 0 40 40"><path d="M9 17h6l8-6v18l-8-6H9zM28 15q7 5 0 10M31 11q12 9 0 18"/></svg></span><span>オーディオ</span></button>
             </div>
           </div>
         </section>
@@ -477,17 +477,17 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
         <div class="workspace-view scene-view" id="sceneView">
           <div class="scene-toolbar">
             <div class="tool-group">
-              <button class="tool-button is-active" data-tool="select" title="Select"><svg viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></svg></button>
-              <button class="tool-button" data-tool="move" title="Move"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
-              <button class="tool-button" data-tool="rotate" title="Rotate"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L4 8m0-5v5h5M4 13a8 8 0 0 0 14 5l2-2m0 5v-5h-5"/></svg></button>
-              <button class="tool-button" data-tool="scale" title="Scale"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M4 4l6 6m10 5v5h-5m5 0-6-6M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg></button>
+              <button class="tool-button is-active" data-tool="select" title="選択"><svg viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></svg></button>
+              <button class="tool-button" data-tool="move" title="移動"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3m-3 3 3 3m15-3-3-3m3 3-3 3"/></svg></button>
+              <button class="tool-button" data-tool="rotate" title="回転"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L4 8m0-5v5h5M4 13a8 8 0 0 0 14 5l2-2m0 5v-5h-5"/></svg></button>
+              <button class="tool-button" data-tool="scale" title="拡大・縮小"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M4 4l6 6m10 5v5h-5m5 0-6-6M15 4h5v5m0-5-6 6M9 20H4v-5m0 5 6-6"/></svg></button>
             </div>
             <span class="toolbar-divider"></span>
-            <button class="tool-select" id="spaceToggle">World <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
-            <button class="tool-button compact" id="snapToggle" title="Toggle snapping"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
+            <button class="tool-select" id="spaceToggle">ワールド <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-button compact" id="snapToggle" title="スナップ切り替え"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
             <div class="scene-toolbar-spacer"></div>
-            <button class="tool-select environment-button" id="environmentButton">Daylight <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
-            <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Load a Radiance HDR environment map">HDR…</button>
+            <button class="tool-select environment-button" id="environmentButton">昼光 <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button>
+            <button class="tool-select hdr-import-button" id="importHdrButton" type="button" title="Radiance HDR環境マップを読み込む">HDR…</button>
             <input id="hdrFileInput" type="file" accept=".hdr,.rgbe,image/vnd.radiance" hidden>
             <button class="tool-button compact" title="Focus selection"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
           </div>
@@ -497,7 +497,7 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 
             <div class="viewport-vignette"></div>
             <div class="viewport-info"><span class="viewport-scene-name">メインシーン</span><span class="viewport-separator">/</span><span>Environment</span><span class="viewport-info-spacer"></span><span class="camera-label">透視投影</span></div>
-            <div class="axis-gizmo" aria-label="View orientation"><span class="axis-y">Y</span><span class="axis-x">X</span><span class="axis-z">Z</span><i></i></div>
+            <div class="axis-gizmo" aria-label="視点の向き"><span class="axis-y">Y</span><span class="axis-x">X</span><span class="axis-z">Z</span><i></i></div>
             <div class="transform-gizmo" aria-hidden="true"><span class="gizmo-y"></span><span class="gizmo-x"></span><span class="gizmo-center"></span></div>
             <div class="viewport-bottom-left"><span class="coord-label">X&nbsp; 0.00</span><span class="coord-label">Y&nbsp; 1.25</span><span class="coord-label">Z&nbsp; 0.00</span></div>
             <div class="viewport-bottom-right"><span>グリッド：オン</span><span>スナップ：オフ</span></div>
@@ -509,25 +509,25 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
       <aside class="right-sidebar panel" aria-label="インスペクター">
         <div class="panel-heading inspector-heading"><div class="panel-tabs"><button class="panel-tab is-active" data-inspector-tab="inspector">インスペクター</button><button class="panel-tab" data-inspector-tab="environment">環境</button></div><button class="subtle-icon" aria-label="Inspector options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
         <section class="inspector-content" data-inspector-content="inspector">
-          <div class="object-header"><div class="object-icon sun-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></div><div><strong>平行光源</strong><span>Light Object</span></div><button class="subtle-icon" aria-label="More object actions"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong><span class="component-menu">···</span></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00" aria-label="Position X"><span class="axis-label y-label">Y</span><input value="8.00" aria-label="Position Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Position Z"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00" aria-label="Rotation X"><span class="axis-label y-label">Y</span><input value="-30.00" aria-label="Rotation Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Rotation Z"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00" aria-label="Scale X"><span class="axis-label y-label">Y</span><input value="1.00" aria-label="Scale Y"><span class="axis-label z-label">Z</span><input value="1.00" aria-label="Scale Z"></div></div></div></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong><span class="component-menu">···</span></button><div class="component-body"><div class="property-row"><label>Color</label><button class="color-field"><i></i><span>#FFF1D6</span></button></div><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Temperature</label><input class="value-input" value="6500 K" aria-label="Temperature"></div><div class="property-row"><label>Shadows</label><button class="toggle is-on" aria-label="Shadows enabled"><i></i></button></div></div></div>
-          <div class="component-section collapsed"><button class="component-heading"><span class="component-chevron">›</span><span class="component-symbol">◈</span><strong>Shadow Settings</strong><span class="component-menu">···</span></button></div>
+          <div class="object-header"><div class="object-icon sun-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></div><div><strong>平行光源</strong><span>ライト</span></div><button class="subtle-icon" aria-label="More object actions"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>トランスフォーム</strong><span class="component-menu">···</span></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00" aria-label="Position X"><span class="axis-label y-label">Y</span><input value="8.00" aria-label="Position Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Position Z"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00" aria-label="Rotation X"><span class="axis-label y-label">Y</span><input value="-30.00" aria-label="Rotation Y"><span class="axis-label z-label">Z</span><input value="0.00" aria-label="Rotation Z"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00" aria-label="Scale X"><span class="axis-label y-label">Y</span><input value="1.00" aria-label="Scale Y"><span class="axis-label z-label">Z</span><input value="1.00" aria-label="Scale Z"></div></div></div></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong><span class="component-menu">···</span></button><div class="component-body"><div class="property-row"><label>色</label><button class="color-field"><i></i><span>#FFF1D6</span></button></div><div class="property-row"><label>強度</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>色温度</label><input class="value-input" value="6500 K" aria-label="Temperature"></div><div class="property-row"><label>シャドウ</label><button class="toggle is-on" aria-label="Shadows enabled"><i></i></button></div></div></div>
+          <div class="component-section collapsed"><button class="component-heading"><span class="component-chevron">›</span><span class="component-symbol">◈</span><strong>シャドウ設定</strong><span class="component-menu">···</span></button></div>
           <button class="add-component"><span>+</span> Add Component</button>
         </section>
         <section class="inspector-content is-hidden" data-inspector-content="environment">
-          <div class="environment-heading"><strong>Environment</strong><span>Scene settings</span></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>Preset</label><select class="value-input"><option>Daylight</option><option>Sunset</option><option>Night</option><option>Studio</option></select></div><div class="property-row"><label>Exposure</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>Fog</label><button class="toggle is-on"><i></i></button></div></div></div>
-          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>Lighting</strong></button><div class="component-body"><div class="property-row"><label>Ambient Intensity</label><input class="value-input" value="0.65"></div><div class="property-row"><label>Reflections</label><button class="toggle is-on"><i></i></button></div></div></div>
+          <div class="environment-heading"><strong>Environment</strong><span>シーン設定</span></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">◐</span><strong>Sky & Atmosphere</strong></button><div class="component-body"><div class="property-row"><label>プリセット</label><select class="value-input"><option>Daylight</option><option>Sunset</option><option>Night</option><option>Studio</option></select></div><div class="property-row"><label>露出</label><div class="slider-field"><div class="fake-slider"><i style="width:58%"></i></div><span>1.00</span></div></div><div class="property-row"><label>フォグ</label><button class="toggle is-on"><i></i></button></div></div></div>
+          <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol">☼</span><strong>ライティング</strong></button><div class="component-body"><div class="property-row"><label>環境光の強度</label><input class="value-input" value="0.65"></div><div class="property-row"><label>反射</label><button class="toggle is-on"><i></i></button></div></div></div>
         </section>
       </aside>
     </main>
 
     <section class="bottom-dock panel desktop-only" aria-label="Output panels">
-      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">PROFILER</button><button class="dock-tab" data-dock-tab="shader">SHADER</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
+      <div class="dock-header"><div class="dock-tabs"><button class="dock-tab is-active" data-dock-tab="console">CONSOLE <span class="count-pill">0</span></button><button class="dock-tab" data-dock-tab="profiler">プロファイラー</button><button class="dock-tab" data-dock-tab="shader">シェーダー</button></div><div class="dock-actions"><span class="console-filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><input placeholder="Filter" aria-label="Filter console"></span><button class="subtle-icon" aria-label="Clear output"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button><button class="subtle-icon" aria-label="Collapse output"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div></div>
       <div class="dock-content" data-dock-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>コンソールの準備ができました。実行時のメッセージがここに表示されます。</span></div></div>
       <div class="dock-content is-hidden" data-dock-content="profiler"><div class="profiler-summary"><span>CPU <b>2.4 ms</b></span><span>GPU <b>5.8 ms</b></span><span>Memory <b>486 MB</b></span><span>Draw Calls <b>124</b></span></div><div class="profiler-track"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
-      <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">Select a material to inspect its shader graph.</div></div>
+      <div class="dock-content is-hidden" data-dock-content="shader"><div class="empty-console">マテリアルを選択すると、シェーダーの構成を確認できます。</div></div>
     </section>
 
     <div class="mobile-symbolbar" id="mobileSymbolbar" aria-label="Code quick symbols">
@@ -535,18 +535,18 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
     </div>
 
     <nav class="mobile-bottom-bar mobile-only" aria-label="Mobile panels">
-      <button class="mobile-nav-item" data-open-drawer="left"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg><span>Hierarchy</span></button>
-      <button class="mobile-nav-item" data-open-sheet="assets"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>Assets</span></button>
-      <button class="mobile-nav-item" data-open-sheet="console"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></svg><span>Console</span></button>
-      <button class="mobile-nav-item" data-open-drawer="right"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16"/></svg><span>Inspector</span></button>
+      <button class="mobile-nav-item" data-open-drawer="left"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg><span>階層</span></button>
+      <button class="mobile-nav-item" data-open-sheet="assets"><svg viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H10l2 2h7.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>アセット</span></button>
+      <button class="mobile-nav-item" data-open-sheet="console"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7"/></svg><span>コンソール</span></button>
+      <button class="mobile-nav-item" data-open-drawer="right"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16"/></svg><span>インスペクター</span></button>
     </nav>
   </div>
 
   <div class="modal-backdrop" id="modalBackdrop" hidden></div>
   <aside class="mobile-drawer left-drawer" id="leftDrawer" aria-label="Hierarchy drawer" aria-hidden="true">
-    <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="パネルを閉じる">×</button></div>
     <div class="drawer-title-row"><strong>Hierarchy</strong><button class="subtle-icon" aria-label="Add entity">+</button></div>
-    <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">SCENE</button><button data-drawer-tab="files">FILES</button></div>
+    <div class="drawer-tabs"><button class="is-active" data-drawer-tab="hierarchy">シーン</button><button data-drawer-tab="files">ファイル</button></div>
     <div class="drawer-content" data-drawer-content="hierarchy"><div class="tree-list"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Environment</span></button><div class="tree-children"><button class="tree-row is-selected"><span class="object-dot sun-dot"></span><span>Directional Light</span></button><button class="tree-row"><span class="object-dot camera-dot"></span><span>Main Camera</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Terrain</span></button><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Water</span></button></div><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Gameplay</span></button><div class="tree-children"><button class="tree-row"><span class="object-dot mesh-dot"></span><span>Player</span></button></div></div></div>
     <div class="drawer-content is-hidden" data-drawer-content="files"><div class="tree-list"><button class="tree-row"><span>▸</span><span>Scripts</span></button><div class="tree-children"><button class="tree-row is-current"><span class="file-type ts">TS</span><span>PlayerController.ts</span></button><button class="tree-row"><span class="file-type ts">TS</span><span>CameraRig.ts</span></button></div><button class="tree-row"><span>▸</span><span>Scenes</span></button><button class="tree-row"><span>▸</span><span>Materials</span></button></div></div>
   </aside>
@@ -555,14 +555,14 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
     <div class="sheet-handle-row"><span class="sheet-handle"></span><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
     <div class="drawer-title-row"><strong>Inspector</strong><span class="drawer-object-label">Directional Light</span></div>
     <div class="mobile-inspector-content">
-      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong></button><div class="component-body"><div class="vector-group"><label>Position</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00"><span class="axis-label y-label">Y</span><input value="8.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Rotation</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00"><span class="axis-label y-label">Y</span><input value="-30.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>Scale</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00"><span class="axis-label y-label">Y</span><input value="1.00"><span class="axis-label z-label">Z</span><input value="1.00"></div></div></div></div>
+      <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol transform-symbol">↗</span><strong>Transform</strong></button><div class="component-body"><div class="vector-group"><label>位置</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="0.00"><span class="axis-label y-label">Y</span><input value="8.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>回転</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="50.00"><span class="axis-label y-label">Y</span><input value="-30.00"><span class="axis-label z-label">Z</span><input value="0.00"></div></div><div class="vector-group"><label>スケール</label><div class="vector-fields"><span class="axis-label x-label">X</span><input value="1.00"><span class="axis-label y-label">Y</span><input value="1.00"><span class="axis-label z-label">Z</span><input value="1.00"></div></div></div></div>
       <div class="component-section"><button class="component-heading"><span class="component-chevron">⌄</span><span class="component-symbol light-symbol">☼</span><strong>Light</strong></button><div class="component-body"><div class="property-row"><label>Intensity</label><div class="slider-field"><div class="fake-slider"><i style="width:72%"></i></div><span>1.80</span></div></div><div class="property-row"><label>Shadows</label><button class="toggle is-on"><i></i></button></div></div></div>
       <button class="add-component"><span>+</span> Add Component</button>
     </div>
   </aside>
 
   <section class="mobile-bottom-sheet" id="bottomSheet" aria-label="Bottom panel" aria-hidden="true">
-    <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="Close bottom panel"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">Assets</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
+    <div class="sheet-handle-row"><button class="sheet-handle-button" aria-label="下部パネルを閉じる"><span class="sheet-handle"></span></button><strong id="bottomSheetTitle">Assets</strong><button class="subtle-icon close-overlay" aria-label="Close panel">×</button></div>
     <div class="sheet-body" data-sheet-content="assets"><div class="mobile-asset-grid"><button><span class="asset-thumb material-thumb"></span>Materials</button><button><span class="asset-thumb mesh-thumb"></span>Meshes</button><button><span class="asset-thumb texture-thumb"></span>Textures</button><button><span class="asset-thumb audio-thumb"></span>Audio</button></div></div>
     <div class="sheet-body is-hidden" data-sheet-content="console"><div class="empty-console"><span class="console-prompt">›</span><span>Console is ready. Runtime messages will appear here.</span></div></div>
   </section>
