@@ -1375,14 +1375,17 @@ export function initializeEditorWorkspace(root = document) {
       toast("初期シーンのオブジェクトは削除できません。追加したオブジェクトのみ削除できます。");
       return;
     }
-    const index = engine.scene.objects.indexOf(selectedObject);
-    if (index < 0) return;
     const removed = selectedObject;
-    engine.scene.objects.splice(index, 1);
-    selectedObject = null;
-    renderSceneTree();
-    updateInspector(null);
-    toast("「" + removed.name + "」を削除しました。");
+    try {
+      if (!engine.removeSceneObject(removed,{preserveChildren:true})) return;
+      selectedObject = null;
+      renderSceneTree();
+      updateInspector(null);
+      drawTransformGizmo();
+      toast("「" + removed.name + "」を削除しました。子オブジェクトはルート階層へ移動しました。");
+    } catch(error) {
+      toast("オブジェクトを削除できません："+error.message);
+    }
   }
 
   function setTool(tool) {
