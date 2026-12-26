@@ -91,6 +91,8 @@ export class EngineRenderer {
       rotationY:0
     }));
     this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
+    this.assetFiles = new Map();
+    this.animationClips = new Map();
     this.audioAssets = new AudioAssetManager({
       onState: state => this.canvas.ownerDocument?.defaultView?.dispatchEvent(
         new CustomEvent("webide:audio-state",{detail:state})
@@ -441,13 +443,14 @@ export class EngineRenderer {
       textureIds.set(key,id);
     }
     for(const object of imported.objects) {
-      if(object.baseColorMap&&textureIds.has(object.baseColorMap)) {
-        object.baseColorMap=textureIds.get(object.baseColorMap);
+      for(const role of ["baseColorMap","normalMap","metallicRoughnessMap","emissiveMap","occlusionMap"]) {
+        if(object[role]&&textureIds.has(object[role])) object[role]=textureIds.get(object[role]);
       }
       object.webideCreated=true;
       object.assetSource=file.name;
       this.scene.objects.push(object);
     }
+    for(const animation of imported.animations||[]) this.animationClips.set(animation.name,animation);
     updateWorldTransforms(this.scene.objects);
     return imported.objects;
   }
@@ -464,6 +467,7 @@ export class EngineRenderer {
     const url=URL.createObjectURL(file);
     try {
       await this.loadTexture(assetId,url,10);
+      this.assetFiles.set(assetId,file);
       return assetId;
     } finally {
       URL.revokeObjectURL(url);
@@ -471,7 +475,29 @@ export class EngineRenderer {
   }
 
   async importAudioFile(file) {
-    return this.audioAssets.importFile(file);
+    const id=await this.audioAssets.importFile(file);
+    this.assetFiles.set(id,file);
+    return id;
+  }
+
+  async restorePersistentAssets(assets) {
+    for(const asset of assets||[]) {
+      if(!asset?.file||typeof asset.id!=="string") continue;
+      if(asset.kind==="audio") {
+        const id=await this.audioAssets.importFile(asset.file,{id:asset.id});
+        this.assetFiles.set(id,asset.file);
+      } else if(asset.kind==="texture") {
+        await this.loadTextureFile(asset.file,asset.id);
+      }
+    }
+  }
+
+  getPersistentAssets() {
+    const result=[];
+    for(const [id,file] of this.assetFiles) {
+      result.push({id,kind:this.audioAssets.assets?.has(id)?"audio":"texture",name:file.name||id,file});
+    }
+    return result;
   }
 
   playAudio(id,options={}) {
@@ -906,6 +932,8 @@ export class EngineRenderer {
     this.radianceCache?.clear();
     this.audioAssets?.dispose();
     this.audioEmitters?.clear();
+    this.assetFiles?.clear();
+    this.animationClips?.clear();
     this.frameCallbacks?.clear();
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.sceneVisibilityObserver?.disconnect();
