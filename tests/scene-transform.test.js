@@ -65,3 +65,17 @@ test("imported affine local matrices are retained as the authoritative local tra
   updateWorldTransforms([parent,child]);
   assert.deepEqual([...child._worldPosition],[6,3,4]);
 });
+
+test("world-axis rotation preserves the pivot and changes the child's world basis", async () => {
+  const { rotateObjectInWorld } = await import("../engine/scene-transform.js");
+  const parent=object("Parent",[3,0,0]);
+  const child=object("Child",[2,0,0]);
+  child.parent=parent;
+  const objects=[parent,child];
+  updateWorldTransforms(objects);
+  const before=[...child._worldPosition];
+  rotateObjectInWorld(child,[0,0,1],Math.PI/2,objects);
+  assert.deepEqual([...child._worldPosition],before);
+  assert.ok(Math.abs(child._worldMatrix[0])<1e-5);
+  assert.ok(Math.abs(child._worldMatrix[1]-1)<1e-5);
+});
