@@ -29,8 +29,15 @@ function updateState(state) {
     if (headerFps) headerFps.textContent = String(state.fps);
     if (headerDrawCalls) headerDrawCalls.textContent = String(state.drawCalls);
     if (metrics) metrics.textContent = "FPS " + state.fps + " · JS " + state.frameMs + " MS · " +
-      state.drawCalls + " DRAWS · " + state.resolution +
-      (state.renderScale < 1 ? " · SCALE " + Math.round(state.renderScale * 100) + "%" : "");
+      state.drawCalls + " DRAWS · " + state.resolution;
+    const profilerFps = document.getElementById("profilerFps");
+    const profilerFrameMs = document.getElementById("profilerFrameMs");
+    const profilerDrawCalls = document.getElementById("profilerDrawCalls");
+    const profilerBackend = document.getElementById("profilerBackend");
+    if (profilerFps) profilerFps.textContent = String(state.fps);
+    if (profilerFrameMs) profilerFrameMs.textContent = Number(state.frameMs).toFixed(2) + " ms";
+    if (profilerDrawCalls) profilerDrawCalls.textContent = String(state.drawCalls);
+    if (profilerBackend) profilerBackend.textContent = state.backend || "—";
   }
   if (statusLine) {
     const message = state.status === "error" ? "3D描画を開始できません" : state.backend ? state.backend + " で描画中" : "グラフィックスを初期化しています…";
