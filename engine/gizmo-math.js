@@ -7,8 +7,9 @@ export function projectGizmoPoint(viewProjection, point, width, height, minimumC
   const [x,y,z]=point;
   const clipX=viewProjection[0]*x+viewProjection[4]*y+viewProjection[8]*z+viewProjection[12];
   const clipY=viewProjection[1]*x+viewProjection[5]*y+viewProjection[9]*z+viewProjection[13];
+  const clipZ=viewProjection[2]*x+viewProjection[6]*y+viewProjection[10]*z+viewProjection[14];
   const clipW=viewProjection[3]*x+viewProjection[7]*y+viewProjection[11]*z+viewProjection[15];
-  if(!Number.isFinite(clipW)||clipW<=minimumClipW)return null;
+  if(!Number.isFinite(clipW)||!Number.isFinite(clipZ)||clipW<=minimumClipW||clipZ<0||clipZ>clipW)return null;
   const px=(clipX/clipW*0.5+0.5)*width;
   const py=(0.5-clipY/clipW*0.5)*height;
   if(!Number.isFinite(px)||!Number.isFinite(py))return null;
