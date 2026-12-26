@@ -37,14 +37,27 @@ function stableId(object, index) {
 export function serializeScene(scene) {
   if (!scene || !Array.isArray(scene.objects)) throw new TypeError("Scene object list is required.");
   if (scene.objects.length > MAX_SCENE_OBJECTS) throw new RangeError("Scene has more than 50,000 objects.");
-  updateWorldTransforms(scene.objects);
+  const objectSet = new Set(scene.objects);
   const ids = new Map();
+  const idSet = new Set();
   scene.objects.forEach((object, index) => {
     if (!object || typeof object !== "object") throw new TypeError("Scene contains an invalid object.");
     const id = stableId(object, index);
-    if (ids.has(id)) throw new Error("Scene object IDs must be unique.");
+    if (idSet.has(id)) throw new Error("Scene object IDs must be unique.");
+    idSet.add(id);
     ids.set(object, id);
   });
+  for (const object of scene.objects) {
+    const path = new Set();
+    let cursor = object;
+    while (cursor) {
+      if (path.has(cursor)) throw new Error("Scene hierarchy contains a cycle.");
+      path.add(cursor);
+      if (cursor.parent && !objectSet.has(cursor.parent)) throw new Error("Scene parent must belong to the same scene.");
+      cursor = cursor.parent || null;
+    }
+  }
+  updateWorldTransforms(scene.objects);
   let totalVertices = 0;
   const objects = scene.objects.map(object => {
     const result = { id: ids.get(object), parentId: object.parent ? ids.get(object.parent) : null };
