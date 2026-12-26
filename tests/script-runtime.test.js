@@ -92,6 +92,7 @@ async function createWorkerHarness(){
   const output=[];
   const context={
     location:{href:"https://webide.test/engine/script-worker.js"},
+    URL,
     postMessage:message=>output.push(message),
     fetch:async url=>{
       const name=new URL(url).pathname.split("/").pop();
