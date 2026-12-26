@@ -1366,6 +1366,238 @@ export function initializeEditorWorkspace(root = document) {
     toast(names[tool] + "ツールを選択しました。数値入力はインスペクターから行えます。");
   }
 
+  const SVG_NS="http://www.w3.org/2000/svg";
+  const GIZMO_COLORS=["#ee7777","#74d39a","#78aaff"];
+  const WORLD_AXES=[[1,0,0],[0,1,0],[0,0,1]];
+
+  function projectWorldPoint(point) {
+    if(!engine?.viewProjection)return null;
+    const rect=find("#viewport")?.getBoundingClientRect();
+    if(!rect?.width||!rect.height)return null;
+    const m=engine.viewProjection;
+    const x=point[0],y=point[1],z=point[2];
+    const clipX=m[0]*x+m[4]*y+m[8]*z+m[12];
+    const clipY=m[1]*x+m[5]*y+m[9]*z+m[13];
+    const clipW=m[3]*x+m[7]*y+m[11]*z+m[15];
+    if(!Number.isFinite(clipW)||clipW<=0.001)return null;
+    const ndcX=clipX/clipW,ndcY=clipY/clipW;
+    const px=(ndcX*0.5+0.5)*rect.width;
+    const py=(0.5-ndcY*0.5)*rect.height;
+    if(!Number.isFinite(px)||!Number.isFinite(py))return null;
+    return {x:px,y:py};
+  }
+
+  function axisForGizmo(axisIndex) {
+    if(transformSpace==="local") {
+      const local=getWorldAxis(selectedObject,axisIndex);
+      if(local)return [...local];
+    }
+    return [...WORLD_AXES[axisIndex]];
+  }
+
+  function addSvgElement(tag,attributes,parent=gizmoSvg) {
+    const element=root.createElementNS(SVG_NS,tag);
+    for(const [name,value] of Object.entries(attributes))element.setAttribute(name,String(value));
+    parent.append(element);
+    return element;
+  }
+
+  function drawTransformGizmo() {
+    if(!gizmoSvg)return;
+    if(!engine||!selectedObject||!["scene","split"].includes(root.body.dataset.mode)) {
+      gizmoSvg.classList.remove("is-active");
+      gizmoSvg.replaceChildren();
+      return;
+    }
+    const viewport=find("#viewport");
+    const rect=viewport?.getBoundingClientRect();
+    if(!rect?.width||!rect.height||!engine.backend) {
+      gizmoSvg.classList.remove("is-active");
+      return;
+    }
+    updateWorldTransforms(engine.scene.objects);
+    const worldPosition=getWorldPosition(selectedObject);
+    const center=projectWorldPoint(worldPosition);
+    if(!center) {
+      gizmoSvg.classList.remove("is-active");
+      gizmoSvg.replaceChildren();
+      return;
+    }
+    gizmoSvg.classList.add("is-active");
+    gizmoSvg.setAttribute("viewBox","0 0 "+rect.width+" "+rect.height);
+    gizmoSvg.setAttribute("width",String(rect.width));
+    gizmoSvg.setAttribute("height",String(rect.height));
+    gizmoSvg.replaceChildren();
+    const worldLength=Math.max(0.65,Math.min(3.5,engine.camera.distance*0.16));
+    if(selectedTool==="rotate") {
+      for(let axisIndex=0;axisIndex<3;axisIndex++) {
+        const normal=axisForGizmo(axisIndex);
+        let u=axisForGizmo((axisIndex+1)%3);
+        const dot=u[0]*normal[0]+u[1]*normal[1]+u[2]*normal[2];
+        u=[u[0]-normal[0]*dot,u[1]-normal[1]*dot,u[2]-normal[2]*dot];
+        let length=Math.hypot(...u);
+        if(length<0.0001) {
+          const fallback=Math.abs(normal[0])<0.8?[1,0,0]:[0,1,0];
+          const projection=fallback[0]*normal[0]+fallback[1]*normal[1]+fallback[2]*normal[2];
+          u=[fallback[0]-normal[0]*projection,fallback[1]-normal[1]*projection,fallback[2]-normal[2]*projection];
+          length=Math.hypot(...u);
+        }
+        u=u.map(value=>value/length);
+        const v=[
+          normal[1]*u[2]-normal[2]*u[1],
+          normal[2]*u[0]-normal[0]*u[2],
+          normal[0]*u[1]-normal[1]*u[0]
+        ];
+        const points=[];
+        const radius=worldLength*0.72;
+        for(let step=0;step<=48;step++) {
+          const theta=step/48*Math.PI*2;
+          const p=[
+            worldPosition[0]+(u[0]*Math.cos(theta)+v[0]*Math.sin(theta))*radius,
+            worldPosition[1]+(u[1]*Math.cos(theta)+v[1]*Math.sin(theta))*radius,
+            worldPosition[2]+(u[2]*Math.cos(theta)+v[2]*Math.sin(theta))*radius
+          ];
+          const projected=projectWorldPoint(p);
+          if(projected)points.push(projected);
+        }
+        if(points.length<3)continue;
+        const d=points.map((p,index)=>(index?"L":"M")+p.x.toFixed(2)+" "+p.y.toFixed(2)).join(" ");
+        addSvgElement("path",{d,fill:"none",stroke:GIZMO_COLORS[axisIndex],"stroke-width":2.5,"stroke-linecap":"round","pointer-events":"none",opacity:0.95});
+        addSvgElement("path",{d,fill:"none",stroke:"transparent","stroke-width":26,"pointer-events":"stroke","data-gizmo-kind":"rotate","data-axis":axisIndex,class:"gizmo-rotation-hit"});
+      }
+    } else {
+      for(let axisIndex=0;axisIndex<3;axisIndex++) {
+        const axis=axisForGizmo(axisIndex);
+        const endpoint=[
+          worldPosition[0]+axis[0]*worldLength,
+          worldPosition[1]+axis[1]*worldLength,
+          worldPosition[2]+axis[2]*worldLength
+        ];
+        const projected=projectWorldPoint(endpoint);
+        if(!projected)continue;
+        const dataKind=selectedTool==="scale"?"scale":"move";
+        addSvgElement("line",{x1:center.x,y1:center.y,x2:projected.x,y2:projected.y,stroke:GIZMO_COLORS[axisIndex],class:"gizmo-axis-line"});
+        addSvgElement("line",{x1:center.x,y1:center.y,x2:projected.x,y2:projected.y,class:"gizmo-hit-line","data-gizmo-kind":dataKind,"data-axis":axisIndex});
+        const radius=selectedTool==="scale"?8:5;
+        addSvgElement("circle",{cx:projected.x,cy:projected.y,r:radius,fill:GIZMO_COLORS[axisIndex],stroke:"#121820","stroke-width":2,"pointer-events":"none"});
+      }
+    }
+    addSvgElement("circle",{cx:center.x,cy:center.y,r:7,class:"gizmo-center","pointer-events":"none"});
+  }
+
+  function axisIndexFromElement(target) {
+    const handle=target?.closest?.("[data-gizmo-kind][data-axis]");
+    if(!handle)return null;
+    const kind=handle.dataset.gizmoKind;
+    const axis=Number(handle.dataset.axis);
+    if(!Number.isInteger(axis)||axis<0||axis>2)return null;
+    return {kind,axis,element:handle};
+  }
+
+  function beginGizmoDrag(event) {
+    const handle=axisIndexFromElement(event.target);
+    if(!handle||!selectedObject||!engine)return;
+    event.preventDefault();
+    event.stopPropagation();
+    const center=getWorldPosition(selectedObject);
+    const screenCenter=projectWorldPoint(center);
+    const axis=axisForGizmo(handle.axis);
+    if(!screenCenter)return;
+    const rect=find("#viewport").getBoundingClientRect();
+    const worldLength=Math.max(0.65,Math.min(3.5,engine.camera.distance*0.16));
+    const endpoint=projectWorldPoint([
+      center[0]+axis[0]*worldLength,
+      center[1]+axis[1]*worldLength,
+      center[2]+axis[2]*worldLength
+    ]);
+    const screenAxis=endpoint?{x:endpoint.x-screenCenter.x,y:endpoint.y-screenCenter.y}:null;
+    const screenLength=screenAxis?Math.hypot(screenAxis.x,screenAxis.y):0;
+    const pointerAngle=Math.atan2(event.clientY-rect.top-screenCenter.y,event.clientX-rect.left-screenCenter.x);
+    gizmoDrag={
+      pointerId:event.pointerId,kind:handle.kind,axisIndex:handle.axis,axis,
+      startX:event.clientX,startY:event.clientY,
+      screenCenter,screenAxis,screenLength,worldLength,pointerAngle,
+      appliedAngle:0,
+      initialWorldPosition:[...center],
+      initialScale:[...selectedObject.scale],
+      initialPosition:[...selectedObject.position]
+    };
+    gizmoSvg.setPointerCapture?.(event.pointerId);
+  }
+
+  function moveGizmoDrag(event) {
+    if(!gizmoDrag||event.pointerId!==gizmoDrag.pointerId||!selectedObject||!engine)return;
+    event.preventDefault();
+    event.stopPropagation();
+    const drag=gizmoDrag;
+    if(drag.kind==="rotate") {
+      const rect=find("#viewport").getBoundingClientRect();
+      const angle=Math.atan2(event.clientY-rect.top-drag.screenCenter.y,event.clientX-rect.left-drag.screenCenter.x);
+      let total=angle-drag.pointerAngle;
+      while(total>Math.PI)total-=Math.PI*2;
+      while(total<-Math.PI)total+=Math.PI*2;
+      if(snapEnabled)total=Math.round(total/(Math.PI/12))*(Math.PI/12);
+      const delta=total-drag.appliedAngle;
+      if(Math.abs(delta)<1e-5)return;
+      try {
+        rotateObjectInWorld(selectedObject,drag.axis,delta,engine.scene.objects);
+        drag.appliedAngle=total;
+      } catch(error) { toast("回転を適用できません："+error.message); }
+    } else {
+      if(!drag.screenAxis||drag.screenLength<3)return;
+      const dx=event.clientX-drag.startX,dy=event.clientY-drag.startY;
+      const unitX=drag.screenAxis.x/drag.screenLength,unitY=drag.screenAxis.y/drag.screenLength;
+      let worldDelta=(dx*unitX+dy*unitY)*drag.worldLength/drag.screenLength;
+      if(drag.kind==="move") {
+        if(snapEnabled) {
+          const current=drag.initialWorldPosition;
+          const step=0.5;
+          worldDelta=Math.round(worldDelta/step)*step;
+          const position=[
+            current[0]+drag.axis[0]*worldDelta,
+            current[1]+drag.axis[1]*worldDelta,
+            current[2]+drag.axis[2]*worldDelta
+          ];
+          setWorldPosition(selectedObject,position);
+        } else {
+          setWorldPosition(selectedObject,[
+            drag.initialWorldPosition[0]+drag.axis[0]*worldDelta,
+            drag.initialWorldPosition[1]+drag.axis[1]*worldDelta,
+            drag.initialWorldPosition[2]+drag.axis[2]*worldDelta
+          ]);
+        }
+      } else if(drag.kind==="scale") {
+        const step= snapEnabled?0.1:0;
+        let next=drag.initialScale[drag.axisIndex]+worldDelta*0.35;
+        if(step)next=Math.round(next/step)*step;
+        next=Math.max(0.01,next);
+        selectedObject.scale[drag.axisIndex]=next;
+        selectedObject.localMatrix=null;
+      }
+    }
+    updateWorldTransforms(engine.scene.objects);
+    updateInspector(selectedObject);
+    renderSceneTree();
+    drawTransformGizmo();
+  }
+
+  function endGizmoDrag(event) {
+    if(!gizmoDrag||event.pointerId!==gizmoDrag.pointerId)return;
+    gizmoDrag=null;
+    try{gizmoSvg?.releasePointerCapture?.(event.pointerId);}catch{}
+  }
+
+  function bindTransformGizmo(instance) {
+    gizmoSvg=find("#transformGizmoOverlay");
+    if(!gizmoSvg||!instance?.addFrameCallback)return;
+    gizmoSvg.addEventListener("pointerdown",beginGizmoDrag);
+    root.defaultView.addEventListener("pointermove",moveGizmoDrag,{passive:false});
+    root.defaultView.addEventListener("pointerup",endGizmoDrag);
+    root.defaultView.addEventListener("pointercancel",endGizmoDrag);
+    instance.addFrameCallback(drawTransformGizmo);
+    drawTransformGizmo();
+  }
+
   function toggleSplitMode() {
     if (root.defaultView.matchMedia("(max-width: 1023px)").matches) {
       toast("分割表示は画面幅 1024 px 以上で利用できます。");
