@@ -796,7 +796,7 @@ export function initializeEditorWorkspace(root = document) {
     };
     const object = {
       ...base,
-      name: source ? source.name + " Copy" : base.name.replace(/\\s+\\d+$/, "") + " " + count,
+      name: source ? source.name + " の複製" : base.name.replace(/ [0-9]+$/, "") + " " + count,
       position: [...base.position],
       scale: [...base.scale],
       color: [...(base.color || [0.5, 0.5, 0.5])],
@@ -806,15 +806,16 @@ export function initializeEditorWorkspace(root = document) {
     renderSceneTree();
     selectObject(object);
     engine.focusObject?.(object);
-    toast(source ? "オブジェクトを複製しました。" : "立方体をシーンに追加しました。");
+    toast(source ? "オブジェクトを複製しました。" : "「" + object.name + "」をシーンに追加しました。");
   }
 
   function openPrimitiveMenu() {
+    if (!engine) { toast("3Dエンジンの初期化が完了していません。"); return; }
     const primitives = [
-      { name: "Cube", label: "立方体", geometry: () => createCube(), position: [0, 1, 0], color: [0.28, 0.48, 0.62], metalness: 0.2, roughness: 0.38 },
-      { name: "Sphere", label: "球体", geometry: () => createSphere(32, 20), position: [0, 1, 0], color: [0.62, 0.51, 0.36], metalness: 0.28, roughness: 0.24 },
-      { name: "Plane", label: "平面", geometry: () => createPlane(4), position: [0, 0, 0], color: [0.32, 0.38, 0.4], metalness: 0.05, roughness: 0.78 },
-      { name: "Pyramid", label: "ピラミッド", geometry: () => createPyramid(), position: [0, 1, 0], color: [0.32, 0.48, 0.37], metalness: 0.1, roughness: 0.62 }
+      { name: "立方体", label: "立方体", geometry: () => createCube(), position: [0, 1, 0], color: [0.28, 0.48, 0.62], metalness: 0.2, roughness: 0.38 },
+      { name: "球体", label: "球体", geometry: () => createSphere(32, 20), position: [0, 1, 0], color: [0.62, 0.51, 0.36], metalness: 0.28, roughness: 0.24 },
+      { name: "平面", label: "平面", geometry: () => createPlane(4), position: [0, 0, 0], color: [0.32, 0.38, 0.4], metalness: 0.05, roughness: 0.78 },
+      { name: "ピラミッド", label: "ピラミッド", geometry: () => createPyramid(), position: [0, 1, 0], color: [0.32, 0.48, 0.37], metalness: 0.1, roughness: 0.62 }
     ];
     openModal("オブジェクトを追加", (body) => {
       const note = root.createElement("p");
