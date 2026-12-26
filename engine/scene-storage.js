@@ -8,7 +8,7 @@ const MAX_SCENE_VERTICES = 30_000_000;
 const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 
 const OBJECT_FIELDS = [
-  "name", "position", "rotation", "scale", "localMatrix", "color", "opacity",
+  "name", "position", "rotation", "rotationQuaternion", "scale", "localMatrix", "color", "opacity",
   "metalness", "roughness", "emissiveColor", "emissiveIntensity", "unlit",
   "visible", "castShadow", "receiveShadow", "wetness", "puddleStrength",
   "rippleStrength", "normalScale", "occlusionStrength", "alphaMode", "alphaCutoff",
@@ -67,6 +67,8 @@ export function serializeScene(scene) {
       if (value === undefined || value === null) continue;
       if (["position", "rotation", "scale", "color", "emissiveColor", "waterAbsorptionColor"].includes(key)) {
         result[key] = copyVector(value);
+      } else if (key === "rotationQuaternion") {
+        result[key] = copyVector(value, 4);
       } else if (key === "localMatrix") {
         if (value.length !== 16) throw new TypeError("Object localMatrix must have 16 elements.");
         result[key] = copyVector(value, 16);
