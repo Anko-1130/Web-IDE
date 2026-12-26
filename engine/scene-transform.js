@@ -101,8 +101,7 @@ export function composeLocalMatrix(object, timeSeconds = 0, out = new Float32Arr
   return out;
 }
 
-function writeNormalMatrix(out, worldMatrix) {
-  const inverse=new Float32Array(16);
+function writeNormalMatrix(out, worldMatrix, inverse) {
   if(!mat4Invert(inverse,worldMatrix)) throw new RangeError("World transform is singular; scale values must not collapse an axis to zero.");
   out[0]=inverse[0];out[1]=inverse[4];out[2]=inverse[8];out[3]=0;
   out[4]=inverse[1];out[5]=inverse[5];out[6]=inverse[9];out[7]=0;
@@ -135,7 +134,8 @@ function updateOne(object, objects, state, timeSeconds, stack) {
   object._worldScale[1]=Math.hypot(world[4],world[5],world[6]);
   object._worldScale[2]=Math.hypot(world[8],world[9],world[10]);
   object._worldNormalMatrix ||= new Float32Array(16);
-  writeNormalMatrix(object._worldNormalMatrix,world);
+  object._inverseWorldMatrix ||= new Float32Array(16);
+  writeNormalMatrix(object._worldNormalMatrix,world,object._inverseWorldMatrix);
   state.set(object,2);
   stack.push(object);
 }
