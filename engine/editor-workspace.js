@@ -151,6 +151,10 @@ function installStyles(root = document) {
     ".workspace-find{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #34383d;background:#25282c}",
     ".workspace-find input{min-width:0;flex:1;padding:7px 9px;border:1px solid #454a50;border-radius:4px;background:#17191c;color:#edf0f2}",
     ".workspace-find button{padding:6px 9px;border:1px solid #454a50;border-radius:4px;background:#30343a;color:#dce1e5}",
+    ".console-entry{padding:4px 10px;border-bottom:1px solid #2b3036;color:#bfc7cf;font:11px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}",
+    ".console-entry[data-level=error]{color:#f2a29a}",
+    ".console-entry[data-level=warning]{color:#e7c17c}",
+    ".console-placeholder{padding:10px 12px;color:#929aa3;font-size:11px}",
     ".tree-row[data-scene-object-id]{cursor:pointer}",
     ".tree-row[data-scene-object-id]:focus-visible{outline:1px solid #aebbc5}",
     ".inspector-content input[data-transform-kind],.mobile-inspector-content input[data-transform-kind]{min-width:0;width:100%}",
@@ -561,6 +565,122 @@ export function initializeEditorWorkspace(root = document) {
   function closeModal() {
     find("#workspaceModal")?.remove();
   }
+  function appendConsoleEntry(level, message) {
+    const panel = find('[data-dock-content="console"]');
+    if (!panel) return;
+    panel.querySelector("[data-console-placeholder]")?.remove();
+    const row = root.createElement("div");
+    row.className = "console-entry";
+    row.dataset.level = level === "error" || level === "warning" ? level : "log";
+    const timestamp = new Date().toLocaleTimeString();
+    row.textContent = "[" + timestamp + "] " + String(message);
+    panel.append(row);
+    while (panel.querySelectorAll(".console-entry").length > 200) {
+      panel.querySelector(".console-entry")?.remove();
+    }
+    const count = panel.querySelector(".count-pill") || find(".dock-tabs .count-pill");
+    if (count) count.textContent = String(panel.querySelectorAll(".console-entry").length);
+    const filter = find('[aria-label="コンソールを検索"]');
+    if (filter?.value) applyConsoleFilter(filter.value);
+  }
+
+  function applyConsoleFilter(query) {
+    const normalized = String(query || "").trim().toLocaleLowerCase();
+    find('[data-dock-content="console"]')?.querySelectorAll(".console-entry").forEach(row => {
+      row.hidden = normalized !== "" && !row.textContent.toLocaleLowerCase().includes(normalized);
+    });
+  }
+
+  function clearConsole() {
+    const panel = find('[data-dock-content="console"]');
+    if (!panel) return;
+    panel.replaceChildren();
+    const placeholder = root.createElement("div");
+    placeholder.className = "console-placeholder";
+    placeholder.dataset.consolePlaceholder = "";
+    placeholder.textContent = "コンソールを消去しました。";
+    panel.append(placeholder);
+    const count = find(".dock-tabs .count-pill");
+    if (count) count.textContent = "0";
+    const filter = find('[aria-label="コンソールを検索"]');
+    if (filter) filter.value = "";
+    toast("コンソールの出力を消去しました。");
+  }
+
+  function toggleOutputPanel(_event, button) {
+    const dock = find(".bottom-dock");
+    if (!dock) return;
+    const collapsed = !dock.classList.contains("is-collapsed");
+    dock.classList.toggle("is-collapsed", collapsed);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.title = collapsed ? "出力パネルを展開" : "出力パネルを折りたたむ";
+    button.setAttribute("aria-label", button.title);
+  }
+
+  function toggleEnvironmentFog(_event, button) {
+    const enabled = button.getAttribute("aria-pressed") !== "true";
+    const setter = root.defaultView.webIDESetFogEnabled;
+    if (typeof setter !== "function") {
+      toast("環境設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    setter(enabled);
+  }
+
+  function syncEnvironmentControls(detail = {}) {
+    const preset = find("[data-environment-preset]");
+    const exposure = find('[data-environment-kind="exposure"]');
+    const exposureValue = find("#environmentExposureValue");
+    const fog = find("[data-environment-fog]");
+    if (Number.isInteger(detail.index) && preset) preset.value = String(detail.index);
+    if (Number.isFinite(detail.exposure)) {
+      if (exposure) exposure.value = String(detail.exposure);
+      if (exposureValue) exposureValue.textContent = Number(detail.exposure).toFixed(2);
+    }
+    if (typeof detail.fogEnabled === "boolean" && fog) {
+      fog.classList.toggle("is-on", detail.fogEnabled);
+      fog.setAttribute("aria-pressed", String(detail.fogEnabled));
+    }
+  }
+
+  function applyEnvironmentPreset() {
+    const preset = find("[data-environment-preset]");
+    const apply = root.defaultView.webIDEApplyEnvironment;
+    if (!preset || typeof apply !== "function") {
+      toast("環境設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    apply(Number(preset.value));
+  }
+
+  function applyEnvironmentExposure() {
+    const exposure = find('[data-environment-kind="exposure"]');
+    const value = find("#environmentExposureValue");
+    const setter = root.defaultView.webIDESetExposure;
+    if (!exposure || typeof setter !== "function") {
+      toast("露出設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    const actual = setter(Number(exposure.value));
+    if (actual !== false && value) value.textContent = Number(actual).toFixed(2);
+  }
+
+  function applyEnvironmentIntensity() {
+    const input = find('[data-environment-kind="intensity"]');
+    const setter = root.defaultView.webIDESetEnvironmentIntensity;
+    if (!input || typeof setter !== "function") {
+      toast("環境光設定エンジンがまだ初期化されていません。");
+      return;
+    }
+    const raw = input.value.trim();
+    const actual = setter(Number(raw));
+    if (actual === false || raw === "") {
+      toast("環境光の強度には 0 ～ 4 の数値を入力してください。");
+      return;
+    }
+    input.value = Number(actual).toFixed(2);
+  }
+
 
   function openSettings() {
     openModal("エディター設定", (body, footer) => {
@@ -1043,7 +1163,8 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="More object actions"], [aria-label="オブジェクト操作"], [aria-label="インスペクターの操作"]', openObjectActionsMenu);
   registerButton('[aria-label="Panel options"], [aria-label="パネルの操作"]', openCommandPalette);
   registerButton(".toggle[data-object-visibility]", toggleObjectVisibility);
-  registerButton(".toggle:not([data-object-visibility])", (_event, button) => {
+  registerButton(".toggle[data-environment-fog]", toggleEnvironmentFog);
+  registerButton(".toggle:not([data-object-visibility]):not([data-environment-fog])", (_event, button) => {
     const label = button.getAttribute("aria-label") || button.title || button.textContent.trim() || "この設定";
     toast(label + "は現在の描画エンジンに接続されていません。表示だけを切り替える動作は行いません。");
   });
@@ -1060,6 +1181,19 @@ export function initializeEditorWorkspace(root = document) {
   registerButton('[aria-label="Create object"], [aria-label="Add entity"]', openPrimitiveMenu);
   registerButton('[aria-label="Split editor"]', toggleSplitMode);
   registerButton('[aria-label="More editor options"]', openCommandPalette);
+  registerButton('[aria-label="出力を消去"]', clearConsole);
+  registerButton('[aria-label="出力パネルを折りたたむ"]', toggleOutputPanel);
+  registerButton(".component-heading", (_event, button) => {
+    const section = button.closest(".component-section");
+    if (!section) return;
+    const collapsed = !section.classList.contains("collapsed");
+    section.classList.toggle("collapsed", collapsed);
+    const body = section.querySelector(".component-body");
+    if (body) body.classList.toggle("is-hidden", collapsed);
+    button.setAttribute("aria-expanded", String(!collapsed));
+    const chevron = button.querySelector(".component-chevron");
+    if (chevron) chevron.textContent = collapsed ? "›" : "⌄";
+  });
   registerButton('button[title="Focus selection"], button[title="選択物にフォーカス"]', focusSelection);
   registerButton(".tool-button[data-tool]", (_event, button) => setTool(button.dataset.tool));
   registerButton("#snapToggle", () => {
@@ -1286,6 +1420,30 @@ export function initializeEditorWorkspace(root = document) {
     getActive().content = codeInput.value;
     persist(false);
   });
+  root.defaultView.addEventListener("webide:environment-changed", event => {
+    syncEnvironmentControls(event.detail || {});
+  });
+  root.defaultView.addEventListener("webide:environment-intensity-changed", event => {
+    const input = find('[data-environment-kind="intensity"]');
+    if (input && Number.isFinite(event.detail?.intensity)) {
+      input.value = Number(event.detail.intensity).toFixed(2);
+    }
+  });
+  find("[data-environment-preset]")?.addEventListener("change", applyEnvironmentPreset);
+  find('[data-environment-kind="exposure"]')?.addEventListener("input", applyEnvironmentExposure);
+  find('[data-environment-kind="intensity"]')?.addEventListener("change", applyEnvironmentIntensity);
+  const consoleFilter = find('[aria-label="コンソールを検索"]');
+  consoleFilter?.addEventListener("input", () => applyConsoleFilter(consoleFilter.value));
+  root.defaultView.addEventListener("error", event => {
+    appendConsoleEntry("error", event.message || "JavaScript エラー");
+  });
+  root.defaultView.addEventListener("unhandledrejection", event => {
+    appendConsoleEntry("error", event.reason?.message || String(event.reason || "未処理の非同期エラー"));
+  });
+  root.defaultView.addEventListener("webide:console", event => {
+    appendConsoleEntry(event.detail?.level || "log", event.detail?.message || "");
+  });
+
   if (root.defaultView.webIDEEngine) bindEngine(root.defaultView.webIDEEngine);
 
   // Save-state and editor controls that were previously presentational only.
