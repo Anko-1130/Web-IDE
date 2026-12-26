@@ -91,7 +91,7 @@ test("OBJ MTL imports material factors and resolves quoted texture sidecars", as
     "usemtl RedPaint",
     "f 1/1 2/2 3/3 4/4"
   ].join("\n")], "mesh.obj");
-  const mtl = new File([
+  const mtl = new File([[
     "newmtl RedPaint",
     "Kd 0.8 0.2 0.1",
     "Pr 0.25",
@@ -100,7 +100,7 @@ test("OBJ MTL imports material factors and resolves quoted texture sidecars", as
     "d 0.9",
     'map_Kd "red diffuse.png"',
     "map_Bump -bm 0.5 normal.png"
-  ].join("\n"), "materials.mtl");
+  ].join("\n")], "materials.mtl");
   const diffuse = new File(["diffuse"], "red diffuse.png", { type: "image/png" });
   const normal = new File(["normal"], "normal.png", { type: "image/png" });
   const result = await parseMeshFile(obj, [obj, mtl, diffuse, normal]);
