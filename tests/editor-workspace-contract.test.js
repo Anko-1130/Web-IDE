@@ -22,7 +22,9 @@ test("the user-visible editor actions have connected handlers or explicit unavai
   assert.match(workspace, /registerButton\('#undoButton/);
   assert.match(workspace, /registerButton\('#redoButton/);
   assert.match(workspace, /registerButton\("#snapToggle"/);
-  assert.match(workspace, /registerButton\("#playButton, #pauseButton, #stopButton"/);
+  assert.match(workspace, /registerButton\("#playButton",toggleGamePlayback\)/);
+  assert.match(workspace, /registerButton\("#pauseButton, #gamePauseButton",toggleGamePause\)/);
+  assert.match(workspace, /registerButton\("#stopButton",stopGame\)/);
   assert.match(workspace, /GitHubには同期されません/);
   assert.match(workspace, /まだ接続されていません/);
 });
