@@ -93,11 +93,40 @@ export function serializeScene(scene) {
         } : {})
       };
     }
+    if(object.skin){
+      const joints=object.skin.joints||[];
+      if(joints.length!==object.skin.inverseBindMatrices?.length) throw new Error("Scene skin joint and inverse-bind counts do not match.");
+      result.skin={
+        name:String(object.skin.name||"Skin"),
+        jointIds:joints.map(joint=>{
+          const id=ids.get(joint);
+          if(!id)throw new Error("Scene skin joint must belong to the saved scene.");
+          return id;
+        }),
+        inverseBindMatrices:object.skin.inverseBindMatrices.map(matrix=>copyVector(matrix,16)),
+        skeletonIndex:Number.isInteger(object.skin.skeletonIndex)?object.skin.skeletonIndex:null
+      };
+    }
     return result;
+  });
+  const animations=(scene.animations||[]).map(clip=>{
+    if(typeof clip.name!=="string"||!Array.isArray(clip.channels)) throw new TypeError("Scene animation clip is invalid.");
+    return {
+      name:clip.name,duration:Number(clip.duration)||0,
+      channels:clip.channels.map(channel=>{
+        const targetId=ids.get(channel.targetObject);
+        if(!targetId)throw new Error("Scene animation target must belong to the saved scene.");
+        return {
+          targetId,path:channel.path,interpolation:channel.interpolation,
+          times:new Float32Array(channel.times),values:new Float32Array(channel.values)
+        };
+      })
+    };
   });
   return {
     version: 1,
     savedAt: Date.now(),
+    animations,
     settings: {
       lightDirection: copyVector(scene.lightDirection),
       environmentTop: copyVector(scene.environmentTop),
