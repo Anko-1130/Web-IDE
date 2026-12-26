@@ -1802,13 +1802,30 @@ export function initializeEditorWorkspace(root = document) {
       ? "ローカル座標を選択しました。現在のシーンは親子変換を持たないため、数値はルート座標と同じ値です。"
       : "ワールド座標を選択しました。");
   });
-  registerButton("#playButton, #pauseButton, #stopButton", () => {
-    toast("ゲームスクリプトの実行・一時停止機能はまだ接続されていません。シーン描画と編集は利用できます。");
-  });
-  registerButton('[aria-label="Import asset"], [aria-label="アセットを読み込む"]', () => {
-    toast("現在読み込める環境アセットはRadiance HDRです。シーンツールバーの「HDR…」から読み込んでください。");
+  registerButton("#playButton",toggleGamePlayback);
+  registerButton("#pauseButton, #gamePauseButton",toggleGamePause);
+  registerButton("#stopButton",stopGame);
+  registerButton('[aria-label="Import asset"], [aria-label="アセットを読み込む"]',()=>{
+    openModal("アセットを読み込む",body=>{
+      const commands=[
+        ["3Dメッシュ（OBJ / glTF / GLB）","meshFileInput"],
+        ["テクスチャ画像","textureFileInput"],
+        ["音声（WAV / MP3 / Ogg など）","audioFileInput"]
+      ];
+      commands.forEach(([label,id])=>{
+        const button=root.createElement("button");
+        button.type="button";button.textContent=label;
+        button.style.display="block";button.style.width="100%";button.style.margin="7px 0";
+        button.addEventListener("click",()=>{closeModal();openFilePicker(id);});
+        body.append(button);
+      });
+      const note=root.createElement("p");
+      note.textContent="glTF形式で外部ファイルを参照している場合は、.binや画像ファイルも同時に選択してください。";
+      body.append(note);
+    });
   });
   registerButton(".asset-tile, .mobile-asset-grid button", handleAssetTile);
+  bindRuntimeControls();
   registerButton(".color-field, .add-component", (_event, button) => {
     const label = button.textContent.trim() || button.getAttribute("aria-label") || "この操作";
     toast(label + "はまだエンジン設定に接続されていません。表示だけが切り替わる動作は行いません。");
