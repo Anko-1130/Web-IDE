@@ -1,22 +1,97 @@
+import { setWorldPosition, updateWorldTransforms } from "./scene-transform.js";
+
 const MAX_SCRIPT_CHARS = 500_000;
 const FRAME_TIMEOUT_MS = 500;
 const START_TIMEOUT_MS = 5_000;
 
-const TYPE = "(?:number|string|boolean|void|Vector3|Rigidbody|Component|any|unknown)";
+const PRIMITIVE_TYPE = "(?:any|unknown|never|void|boolean|string|number|bigint|symbol|null|undefined|object|this)";
+const IDENTIFIER = "[A-Za-z_$][\\w$]*";
+
+function stripBalancedDeclaration(source, keyword) {
+  const pattern = new RegExp("\\\\b(?:export\\\\s+)?(?:declare\\\\s+)?" + keyword + "\\\\s+" + IDENTIFIER + "(?:\\\\s*<[^<>]*>)?[^\\\\{;]*\\\\{", "g");
+  let output = source, cursor = 0;
+  while (true) {
+    pattern.lastIndex = cursor;
+    const found = pattern.exec(output);
+    if (!found) break;
+    const open = output.indexOf("{", found.index);
+    let depth = 1, quote = "";
+    let index = open + 1;
+    while (index < output.length && depth > 0) {
+      const ch = output[index];
+      if (quote) {
+        if (ch === "\\" && index + 1 < output.length) index++;
+        else if (ch === quote) quote = "";
+      } else if (ch === "'" || ch === '"' || ch === "\`") quote = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      index++;
+    }
+    if (depth !== 0) throw new SyntaxError("TypeScript " + keyword + " declaration has unmatched braces.");
+    output = output.slice(0, found.index) + output.slice(index);
+    cursor = found.index;
+  }
+  return output;
+}
+
+function stripTypeAliases(source) {
+  return source.replace(/^\\s*(?:export\\s+)?(?:declare\\s+)?type\\s+[\w$]+(?:\\s*<[^>]+>)?\\s*=.*?;\\s*$/gm, "");
+}
+
+function transpileEnumDeclarations(source) {
+  return source.replace(/\\b(?:const\\s+)?enum\\s+([\w$]+)\\s*\\{([^{}]*)\\}/g, (_match, name, body) => {
+    const members = [];
+    let nextValue = 0;
+    for (const entry of body.split(",")) {
+      const value = entry.trim();
+      if (!value) continue;
+      const item = /^([\w$]+)\\s*(?:=\\s*(.+))?$/.exec(value);
+      if (!item) throw new SyntaxError("Only simple TypeScript enum members are supported.");
+      let memberValue;
+      if (item[2] === undefined) memberValue = nextValue;
+      else if (/^-?\\d+(?:\\.\\d+)?$/.test(item[2].trim())) memberValue = Number(item[2]);
+      else if (/^(['"]).*\\1$/.test(item[2].trim())) memberValue = item[2].trim().slice(1, -1);
+      else throw new SyntaxError("Enum member values must be numeric or string literals.");
+      members.push(JSON.stringify(item[1]) + ":" + JSON.stringify(memberValue));
+      nextValue = typeof memberValue === "number" ? memberValue + 1 : nextValue + 1;
+    }
+    return "const " + name + " = Object.freeze({" + members.join(",") + "});";
+  });
+}
+
+function stripTypeAnnotation(source, annotation, terminator) {
+  const pattern = new RegExp("(:\\\\s*)" + annotation + "(?=\\\\s*(?:" + terminator + "))", "g");
+  return source.replace(pattern, "");
+}
 
 export function transpileTypeScriptSubset(source) {
   if (typeof source !== "string") throw new TypeError("Script source must be a string.");
   if (source.length > MAX_SCRIPT_CHARS) throw new RangeError("A script cannot exceed 500 KB.");
-  if (/^\s*(?:import|export)\s/m.test(source)) {
+  if (/^\\s*(?:import|export)\\s/m.test(source)) {
     throw new Error("モジュールの import / export は現在のゲームスクリプトで使用できません。");
   }
-  let output = source
-    .replace(/@(?:exposed|serialized|serialize)(?:\s*\([^)]*\))?\s*/g, "")
-    .replace(/\b(?:private|public|protected|readonly|override)\s+/g, "")
-    .replace(new RegExp("\\b([A-Za-z_$][\\w$]*)\\s*:\\s*" + TYPE + "(?:\\[\\])?(?=\\s*(?:=|;|,|\\n|\\)))", "g"), "$1")
-    .replace(new RegExp("\\)\\s*:\\s*" + TYPE + "(?=\\s*[{=>])", "g"), ")")
-    .replace(/\s+as\s+(?:number|string|boolean|Vector3|Rigidbody|Component|any|unknown)\b/g, "")
-    .replace(/\bimplements\s+[A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*/g, "");
+
+  let output = stripTypeAliases(stripBalancedDeclaration(source, "interface"));
+  output = transpileEnumDeclarations(output);
+  output = stripBalancedDeclaration(output, "namespace");
+  output = output
+    .replace(/@(?:exposed|serialized|serialize)(?:\\s*\\([^)]*\\))?\\s*/g, "")
+    .replace(/\\b(?:private|public|protected|readonly|override|declare|abstract)\\s+/g, "")
+    .replace(/\\bimplements\\s+[\w$]+(?:\\s*<[^<>]*>)?(?:\\s*,\\s*[\w$]+(?:\\s*<[^<>]*>)?)*/g, "")
+    .replace(/\\bclass\\s+([\w$]+)\\s*<[^>{}]+>/g, "class $1")
+    .replace(/\\b(?:const|let|var)\\s+([\w$]+)\\s*!?\\s*:\\s*([^=;\\n]+)(?=\\s*[=;])/g, "$&")
+    .replace(/\\s+as\\s+(?:const|[\w$]+(?:\\s*<[^<>]*>)?(?:\\[\\])?)/g, "")
+    .replace(/\\s+satisfies\\s+[\w$]+(?:\\s*<[^<>]*>)?/g, "")
+    .replace(/([A-Za-z_$][\\w$]*)!(?=\\s*[.\\[;,)=])/g, "$1");
+
+  // Remove simple parameter/property/return annotations, including custom and generic types.
+  const typeExpr = "(?:typeof\\\\s+)?[\\\\w$]+(?:\\\\s*<[^<>\\\\n]*>)?(?:\\\\[\\\\])?(?:\\\\s*\\\\|\\\\s*[\\\\w$]+(?:\\\\s*<[^<>\\\\n]*>)?(?:\\\\[\\\\])?)*";
+  output = output.replace(new RegExp("(" + IDENTIFIER + "\\\\s*\\\\?)\\\\s*:\\\\s*" + typeExpr + "(?=\\\\s*[,)=])", "g"), "$1");
+  output = output.replace(new RegExp("(" + IDENTIFIER + ")\\\\s*:\\\\s*" + typeExpr + "(?=\\\\s*[,)=])", "g"), "$1");
+  output = output.replace(new RegExp("\\\\)\\\\s*:\\\\s*(?:" + typeExpr + "|Promise\\\\s*<[^<>\\\\n]+>)(?=\\\\s*[{=>])", "g"), ")");
+  output = output.replace(new RegExp("([\\\\w$]+)\\\\s*\\\\??\\\\s*:\\\\s*" + typeExpr + "(?=\\\\s*(?:=|;|,|\\\\n|\\\\}))", "g"), "$1");
+  output = output.replace(/\\b(?:public|private|protected|readonly|override)\\s+/g, "");
+
   if (output.length > MAX_SCRIPT_CHARS) throw new RangeError("Transpiled script exceeds the 500 KB limit.");
   return output;
 }
