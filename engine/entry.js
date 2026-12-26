@@ -48,10 +48,13 @@ function updateCanvas(nextCanvas) {
 
 async function startEngine() {
   engine = new EngineRenderer(canvas, { onCanvas: updateCanvas, onState: updateState });
+  applyEnvironment(environmentIndex);
+  setExposure(exposureValue);
   window.webIDEEngine = engine;
   window.dispatchEvent(new CustomEvent("webide:engine-created", { detail: { engine } }));
   try {
     await engine.initialize("auto");
+    setExposure(exposureValue);
     viewport?.classList.add("engine-ready");
   } catch (error) {
     if (backendBadge) { backendBadge.textContent = "描画エンジンを利用できません"; backendBadge.dataset.state = "error"; }
@@ -104,19 +107,75 @@ const environments = [
   { name: "スタジオ", background: "radial-gradient(ellipse at 50% 30%,#63717a 0%,#303b44 56%,#172027 100%)", light: [-0.3,-0.9,-0.25], top: [0.38,0.42,0.46], bottom: [0.12,0.14,0.16], fog: [0.22,0.25,0.29], density: 0.002, intensity: 0.85 }
 ];
 let environmentIndex = 0;
-environmentButton?.addEventListener("click", () => {
-  environmentIndex = (environmentIndex + 1) % environments.length;
+let fogEnabled = true;
+let exposureValue = 1;
+
+function publishEnvironmentState() {
+  window.dispatchEvent(new CustomEvent("webide:environment-changed", {
+    detail: { index: environmentIndex, fogEnabled, exposure: exposureValue }
+  }));
+}
+
+function applyEnvironment(index) {
+  const requested = Number(index);
+  if (!Number.isInteger(requested)) return false;
+  environmentIndex = ((requested % environments.length) + environments.length) % environments.length;
   const environment = environments[environmentIndex];
-  environmentButton.childNodes[0].textContent = environment.name + " ";
-  viewport.style.background = environment.background;
-  if (engine) {
-    engine.scene.lightDirection = environment.light;
-    engine.scene.environmentTop = environment.top;
-    engine.scene.environmentBottom = environment.bottom;
-    engine.scene.fogColor = environment.fog;
-    engine.scene.fogDensity = environment.density;
+  if (environmentButton) {
+    const label = environmentButton.firstChild;
+    if (label?.nodeType === Node.TEXT_NODE) label.textContent = environment.name + " ";
+    else environmentButton.textContent = environment.name + " ";
+  }
+  if (viewport) viewport.style.background = environment.background;
+  if (engine?.scene) {
+    engine.scene.lightDirection = [...environment.light];
+    engine.scene.environmentTop = [...environment.top];
+    engine.scene.environmentBottom = [...environment.bottom];
+    engine.scene.fogColor = [...environment.fog];
+    engine.scene.fogDensity = fogEnabled ? environment.density : 0;
     engine.scene.environmentIntensity = environment.intensity;
   }
+  publishEnvironmentState();
+  return true;
+}
+
+function setFogEnabled(enabled) {
+  fogEnabled = Boolean(enabled);
+  if (engine?.scene) {
+    engine.scene.fogDensity = fogEnabled ? environments[environmentIndex].density : 0;
+  }
+  publishEnvironmentState();
+  return fogEnabled;
+}
+
+function setEnvironmentIntensity(value) {
+  const intensity = Number(value);
+  if (!Number.isFinite(intensity)) return false;
+  const clamped = Math.max(0, Math.min(4, intensity));
+  if (engine?.scene) engine.scene.environmentIntensity = clamped;
+  window.dispatchEvent(new CustomEvent("webide:environment-intensity-changed", {
+    detail: { intensity: clamped }
+  }));
+  return clamped;
+}
+
+function setExposure(value) {
+  const exposure = Number(value);
+  if (!Number.isFinite(exposure)) return false;
+  exposureValue = Math.max(0.25, Math.min(3, exposure));
+  if (engine?.postSettings) engine.postSettings.exposure = exposureValue;
+  engine?.backend?.setPostProcessSettings?.(engine.postSettings);
+  publishEnvironmentState();
+  return exposureValue;
+}
+
+window.webIDEApplyEnvironment = applyEnvironment;
+window.webIDESetFogEnabled = setFogEnabled;
+window.webIDESetEnvironmentIntensity = setEnvironmentIntensity;
+window.webIDESetExposure = setExposure;
+
+environmentButton?.addEventListener("click", () => {
+  applyEnvironment(environmentIndex + 1);
 });
 
 window.addEventListener("beforeunload", () => engine?.dispose(), { once: true });
