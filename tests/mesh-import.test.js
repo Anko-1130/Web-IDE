@@ -327,3 +327,74 @@ test("glTF animation rejects unsupported morph-weight channels and malformed tim
   unordered.animations=[{samplers:[{input:0,output:1}],channels:[{sampler:0,target:{node:0,path:"translation"}}]}];
   await assert.rejects(()=>parseGLTF(new File([JSON.stringify(unordered)],"unordered.gltf")),/strictly increasing/);
 });
+
+
+test("FBX ASCII imports model hierarchy, cluster skin weights and inverse bind matrices",async()=>{
+  const fbx=new File([[
+    "; FBX 7.4.0 project file",
+    "FBXHeaderExtension: { FBXVersion: 7400 }",
+    "Objects: {",
+    ' Model: 1, "Model::SkinnedMesh", "Mesh" {',
+    '  Properties70: { P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0 }',
+    " }",
+    ' Model: 2, "Model::RootBone", "LimbNode" {',
+    '  Properties70: { P: "Lcl Translation", "Lcl Translation", "", "A", 0,1,0 }',
+    " }",
+    ' Geometry: 10, "Geometry::Triangle", "Mesh" {',
+    "  Vertices: *9 { a: 0,0,0, 1,0,0, 0,1,0 }",
+    "  PolygonVertexIndex: *3 { a: 0,1,-3 }",
+    " }",
+    ' Deformer: 20, "Deformer::Skin", "Skin" { Version: 101 }',
+    ' Deformer: 21, "SubDeformer::Cluster", "Cluster" {',
+    "  Indexes: *3 { a: 0,1,2 }",
+    "  Weights: *3 { a: 1,1,1 }",
+    "  Transform: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }",
+    "  TransformLink: *16 { a: 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }",
+    " }",
+    "}",
+    "Connections: {",
+    ' C: "OO", 10, 1',
+    ' C: "OO", 20, 10',
+    ' C: "OO", 21, 20',
+    ' C: "OO", 2, 21',
+    "}"
+  ].join("\n"),"skinned.fbx");
+  const result=await parseMeshFile(fbx);
+  const mesh=result.objects.find(item=>item.name==="SkinnedMesh");
+  const bone=result.objects.find(item=>item.name==="RootBone");
+  assert.ok(mesh&&bone);
+  assert.equal(mesh.skin.joints[0],bone);
+  assert.deepEqual([...mesh.geometry.skinWeights],[1,0,0,0,1,0,0,0,1,0,0,0]);
+  assert.equal(mesh.geometry.skinJoints.length,12);
+  assert.equal(mesh.geometry.bindVertices.length,24);
+});
+test("FBX ASCII animation curves link translation tracks to model objects",async()=>{
+  const fbx=new File([[
+    "; FBX 7.4.0 project file",
+    "FBXHeaderExtension: { FBXVersion: 7400 }",
+    "Objects: {",
+    ' Model: 1, "Model::Animated", "Mesh" {',
+    '  Properties70: { P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0 }',
+    " }",
+    ' AnimationStack: 100, "AnimStack::Walk", "" { }',
+    ' AnimationLayer: 101, "AnimLayer::Base", "" { }',
+    ' AnimationCurveNode: 102, "AnimCurveNode::T", "" { }',
+    ' AnimationCurve: 103, "AnimCurve::T.X", "" {',
+    "  KeyTime: *2 { a: 0,46186158000 }",
+    "  KeyValueFloat: *2 { a: 0,2 }",
+    " }",
+    "}",
+    "Connections: {",
+    ' C: "OP", 103, 102, "d|X"',
+    ' C: "OP", 102, 1, "Lcl Translation"',
+    ' C: "OO", 102, 101',
+    ' C: "OO", 101, 100',
+    "}"
+  ].join("\n"),"animated.fbx");
+  const result=await parseMeshFile(fbx);
+  assert.equal(result.animations.length,1);
+  assert.equal(result.animations[0].name,"Walk");
+  assert.equal(result.animations[0].duration,1);
+  assert.equal(result.animations[0].channels[0].targetObject,result.objects[0]);
+  assert.deepEqual([...result.animations[0].channels[0].values],[0,0,0,2,0,0]);
+});
