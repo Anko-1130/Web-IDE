@@ -11,6 +11,9 @@ function ensure(condition, message) {
 
 function geometryFromTriangles(triangles, name = "Imported Mesh") {
   const data = [];
+  const jointData = [];
+  const weightData = [];
+  let hasSkinAttributes = false;
   let radiusSquared = 0;
   for (const triangle of triangles) {
     const [a,b,c] = triangle;
@@ -31,6 +34,22 @@ function geometryFromTriangles(triangles, name = "Imported Mesh") {
         throw new Error("Mesh contains non-finite vertex data.");
       }
       data.push(...vertex.p,...normal,...uv);
+      if(vertex.joints||vertex.weights){
+        ensure(Array.isArray(vertex.joints)&&vertex.joints.length===4&&
+          Array.isArray(vertex.weights)&&vertex.weights.length===4,
+          "Mesh skin influences must contain four joint indices and weights.");
+        ensure(vertex.joints.every(v=>Number.isInteger(v)&&v>=0&&v<=65535)&&
+          vertex.weights.every(v=>Number.isFinite(v)&&v>=0),
+          "Mesh skin influences contain invalid values.");
+        const sum=vertex.weights.reduce((a,b)=>a+b,0);
+        ensure(sum>1e-8,"Mesh skin weights cannot all be zero.");
+        jointData.push(...vertex.joints);
+        weightData.push(...vertex.weights.map(v=>v/sum));
+        hasSkinAttributes=true;
+      }else{
+        jointData.push(0,0,0,0);
+        weightData.push(1,0,0,0);
+      }
       radiusSquared=Math.max(radiusSquared,
         vertex.p[0]**2+vertex.p[1]**2+vertex.p[2]**2);
       if(data.length/8>MAX_VERTICES) throw new RangeError("Mesh exceeds the 1.5 million vertex import limit.");
@@ -39,11 +58,14 @@ function geometryFromTriangles(triangles, name = "Imported Mesh") {
   ensure(data.length>=24,"Mesh has no non-degenerate triangles.");
   const vertices=new Float32Array(data);
   return {
-    name,
-    vertices,
-    count:vertices.length/8,
-    topology:"triangle-list",
-    boundsRadius:Math.sqrt(radiusSquared)
+    name, vertices, count:vertices.length/8, topology:"triangle-list",
+    boundsRadius:Math.sqrt(radiusSquared),
+    ...(hasSkinAttributes?{
+      skinJoints:new Uint16Array(jointData),
+      skinWeights:new Float32Array(weightData),
+      bindVertices:new Float32Array(vertices),
+      version:0
+    }:{})
   };
 }
 
