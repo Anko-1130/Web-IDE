@@ -90,6 +90,9 @@ export class EngineRenderer {
       castShadow:false,
       rotationY:0
     }));
+    this.rainSystem.objects.forEach(object=>{object.webideSystemObject=true;});
+    this.waterSplashObjects.forEach(object=>{object.webideSystemObject=true;});
+    this.waterDropletObjects.forEach(object=>{object.webideSystemObject=true;});
     this.scene.objects.push(...this.rainSystem.objects,...this.waterSplashObjects,...this.waterDropletObjects);
     this.assetFiles = new Map();
     this.animationClips = new Map();
