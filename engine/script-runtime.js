@@ -2,86 +2,12 @@ import { setWorldPosition, updateWorldTransforms } from "./scene-transform.js";
 
 const MAX_SCRIPT_CHARS = 500_000;
 const FRAME_TIMEOUT_MS = 500;
-const START_TIMEOUT_MS = 5_000;
+const START_TIMEOUT_MS = 20_000;
 
-const IDENTIFIER = "[A-Za-z_$][\\w$]*";
-
-function stripBalancedDeclaration(source, keyword) {
-  const pattern = new RegExp("\\b(?:export\\s+)?(?:declare\\s+)?" + keyword + "\\s+" + IDENTIFIER + "(?:\\s*<[^<>]*>)?[^\\{;]*\\{", "g");
-  let output = source, cursor = 0;
-  while (true) {
-    pattern.lastIndex = cursor;
-    const found = pattern.exec(output);
-    if (!found) break;
-    const open = output.indexOf("{", found.index);
-    let depth = 1, quote = "";
-    let index = open + 1;
-    while (index < output.length && depth > 0) {
-      const ch = output[index];
-      if (quote) {
-        if (ch === "\\" && index + 1 < output.length) index++;
-        else if (ch === quote) quote = "";
-      } else if (ch === "'" || ch === '"' || ch === "\`") quote = ch;
-      else if (ch === "{") depth++;
-      else if (ch === "}") depth--;
-      index++;
-    }
-    if (depth !== 0) throw new SyntaxError("TypeScript " + keyword + " declaration has unmatched braces.");
-    output = output.slice(0, found.index) + output.slice(index);
-    cursor = found.index;
-  }
-  return output;
-}
-
-function stripTypeAliases(source) {
-  return source.replace(/^\s*(?:export\s+)?(?:declare\s+)?type\s+[\w$]+(?:\s*<[^>]+>)?\s*=.*?;\s*$/gm, "");
-}
-
-function transpileEnumDeclarations(source) {
-  return source.replace(/\b(?:const\s+)?enum\s+([\w$]+)\s*\{([^{}]*)\}/g, (_match, name, body) => {
-    const members = [];
-    let nextValue = 0;
-    for (const entry of body.split(",")) {
-      const value = entry.trim();
-      if (!value) continue;
-      const item = /^([\w$]+)\s*(?:=\s*(.+))?$/.exec(value);
-      if (!item) throw new SyntaxError("Only simple TypeScript enum members are supported.");
-      let memberValue;
-      if (item[2] === undefined) memberValue = nextValue;
-      else if (/^-?\d+(?:\.\d+)?$/.test(item[2].trim())) memberValue = Number(item[2]);
-      else if (/^(['"]).*\1$/.test(item[2].trim())) memberValue = item[2].trim().slice(1, -1);
-      else throw new SyntaxError("Enum member values must be numeric or string literals.");
-      members.push(JSON.stringify(item[1]) + ":" + JSON.stringify(memberValue));
-      nextValue = typeof memberValue === "number" ? memberValue + 1 : nextValue + 1;
-    }
-    return "const " + name + " = Object.freeze({" + members.join(",") + "});";
-  });
-}
-
-export function transpileTypeScriptSubset(source) {
+export function validateTypeScriptSource(source) {
   if (typeof source !== "string") throw new TypeError("Script source must be a string.");
   if (source.length > MAX_SCRIPT_CHARS) throw new RangeError("A script cannot exceed 500 KB.");
-  if (/^\s*(?:import|export)\s/m.test(source)) {
-    throw new Error("モジュールの import / export は現在のゲームスクリプトで使用できません。");
-  }
-
-  let output = stripTypeAliases(stripBalancedDeclaration(source, "interface"));
-  output = stripBalancedDeclaration(transpileEnumDeclarations(output), "namespace");
-  output = output
-    .replace(/@(?:exposed|serialized|serialize)(?:\s*\([^)]*\))?\s*/g, "")
-    .replace(/\b(?:private|public|protected|readonly|override|declare|abstract)\s+/g, "")
-    .replace(/\bimplements\s+[\w$]+(?:\s*<[^<>]*>)?(?:\s*,\s*[\w$]+(?:\s*<[^<>]*>)?)*/g, "")
-    .replace(/\bclass\s+([\w$]+)\s*<[^>{}]+>/g, "class $1")
-    .replace(/\s+as\s+(?:const|[\w$]+(?:\s*<[^<>]*>)?(?:\[\])?)/g, "")
-    .replace(/\s+satisfies\s+[\w$]+(?:\s*<[^<>]*>)?/g, "")
-    .replace(/([A-Za-z_$][\w$]*)!(?=\s*[.\[;,)=])/g, "$1");
-
-  // Remove common TypeScript annotations while preserving ordinary JavaScript expressions.
-  output = output.replace(/(\b[A-Za-z_$][\w$]*)\s*\??\s*:\s*(?:typeof\s+)?[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?(?:\s*\|\s*[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?)*(?=\s*(?:[,)=;]|\n|=))/g, "$1");
-  output = output.replace(/\)\s*:\s*(?:typeof\s+)?[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?(?=\s*[{=>])/g, ")");
-
-  if (output.length > MAX_SCRIPT_CHARS) throw new RangeError("Transpiled script exceeds the 500 KB limit.");
-  return output;
+  return source;
 }
 
 function normalizeEntity(entity,index) {
@@ -133,7 +59,7 @@ export class GameScriptRuntime {
     this.generation=0;
   }
 
-  async start(source,entities,assignments=null) {
+  async start(source,entities,assignments=null,modules=[],defaultEntityId=null,sourceName="main.ts") {
     if (this.disposed) throw new Error("Game script runtime is disposed.");
     if (typeof this.WorkerClass!=="function" || typeof URL!=="function") {
       throw new Error("このブラウザーではゲームスクリプト用Workerを利用できません。");
@@ -141,22 +67,24 @@ export class GameScriptRuntime {
     if (!Array.isArray(entities) || !entities.length) {
       throw new Error("シーンにスクリプトを実行できるオブジェクトがありません。");
     }
-    const transpiled=transpileTypeScriptSubset(source);
+    validateTypeScriptSource(source);
+    if(!Array.isArray(modules)||modules.length>64) throw new RangeError("ゲームスクリプトの追加モジュールは64ファイルまでです。");
+    const moduleBytes=modules.reduce((sum,item)=>sum+String(item?.content||"").length,source.length);
+    if(moduleBytes>2_000_000) throw new RangeError("ゲームスクリプト全体は2 MBまでです。");
     const sceneObjects=entities.map(entity=>entity.object).filter(Boolean);
     updateWorldTransforms(sceneObjects);
     const normalized=entities.map(normalizeEntity);
     const ids=new Set(normalized.map(entity=>entity.id));
     if (ids.size!==normalized.length) throw new Error("シーン内の実行対象IDが重複しています。");
-    const componentNames=[...source.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+Component\b/g)].map(match=>match[1]);
-    if (!componentNames.length) throw new Error("Componentを継承したクラスが見つかりません。");
-    const componentAssignments=assignments||normalized.flatMap(entity=>
-      componentNames.map(className=>({entityId:entity.id,className}))
-    );
-    for (const assignment of componentAssignments) {
-      if (!ids.has(String(assignment.entityId)) || !componentNames.includes(assignment.className)) {
-        throw new Error("スクリプトの割り当て先またはクラス名が不正です。");
+    const componentAssignments=assignments||null;
+    if(componentAssignments!==null){
+      for(const assignment of componentAssignments){
+        if(!ids.has(String(assignment.entityId))||typeof assignment.className!=="string"||!assignment.className){
+          throw new Error("スクリプトの割り当て先またはクラス名が不正です。");
+        }
       }
     }
+    if(defaultEntityId!==null&&!ids.has(String(defaultEntityId))) throw new Error("既定のスクリプト割り当て先がシーンに存在しません。");
 
     this.stop();
     const generation=++this.generation;
@@ -182,15 +110,17 @@ export class GameScriptRuntime {
     const payload={
       type:"start",
       source:String(source),
-      transpiled,
-      assignments:componentAssignments.map(item=>({entityId:String(item.entityId),className:item.className})),
+      sourceName:String(sourceName||"main.ts"),
+      modules:modules.map(item=>({name:String(item.name),content:String(item.content||"")})),
+      defaultEntityId:defaultEntityId==null?null:String(defaultEntityId),
+      assignments:componentAssignments?.map(item=>({entityId:String(item.entityId),className:item.className}))||null,
       entities:normalized.map(({id,name,position,rotation,scale})=>({id,name,position,rotation,scale}))
     };
     const started=new Promise((resolve,reject)=>{
       this.startResolve=resolve;
       this.startReject=reject;
       this.startTimeout=this.window.setTimeout(()=>{
-        this.fail(new Error("スクリプト初期化が5秒以内に完了しませんでした。"));
+        this.fail(new Error("スクリプトのコンパイルと初期化が20秒以内に完了しませんでした。"));
       },START_TIMEOUT_MS);
     });
     try {
