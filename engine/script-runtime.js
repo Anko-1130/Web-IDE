@@ -224,8 +224,10 @@ export class GameScriptRuntime {
     this.paused=true;
     if (this.frameId) this.window.cancelAnimationFrame(this.frameId);
     this.frameId=0;
-    this.window.clearTimeout(this.watchdog);
-    this.watchdog=0;
+    if(!this.pendingFrame){
+      this.window.clearTimeout(this.watchdog);
+      this.watchdog=0;
+    }
     this.clearInput();
     this.onState({state:"paused"});
     return true;
