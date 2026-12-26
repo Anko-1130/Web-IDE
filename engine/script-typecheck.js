@@ -33,6 +33,18 @@ self.__webideTypeChecker=function(ts,files,libs,resolveModuleName,formatDiagnost
   ].join("\n");
   const sources=new Map([...files].map(([name,text])=>["/project/"+name,text]));
   sources.set("/project/@webide-engine.d.ts",api);
+  for(const [fileName,text] of files){
+    const source=ts.createSourceFile(fileName,text,ts.ScriptTarget.Latest,true);
+    const visit=node=>{
+      let specifier=null;
+      if(ts.isImportDeclaration(node)||ts.isExportDeclaration(node))specifier=node.moduleSpecifier?.text;
+      else if(ts.isImportTypeNode(node)&&ts.isLiteralTypeNode(node.argument))specifier=node.argument.literal.text;
+      else if(ts.isCallExpression(node)&&node.expression.kind===ts.SyntaxKind.ImportKeyword&&node.arguments[0]?.kind===ts.SyntaxKind.StringLiteral)specifier=node.arguments[0].text;
+      if(specifier!==null&&specifier!=="@webide/engine"&&!specifier.startsWith("."))throw new Error("外部パッケージ "+specifier+" はWorkerに同梱されていません。相対モジュールか @webide/engine を使用してください。");
+      ts.forEachChild(node,visit);
+    };
+    visit(source);
+  }
   const libraries=new Map(Object.entries(libs).map(([name,text])=>["/vendor/"+name,text]));
   const options={target:ts.ScriptTarget.ES2017,module:ts.ModuleKind.CommonJS,moduleResolution:ts.ModuleResolutionKind.Node10,lib:["lib.es2017.d.ts"],experimentalDecorators:true,useDefineForClassFields:false,strict:false,noEmit:true,skipLibCheck:true,types:[],allowJs:true,checkJs:false};
   const host=ts.createCompilerHost(options,true);
