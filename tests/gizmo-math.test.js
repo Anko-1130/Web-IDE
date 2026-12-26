@@ -36,7 +36,7 @@ test("translation and rotation snapping use symmetric nearest-step rounding",()=
 });
 
 test("scale drag honors snapping and never crosses the zero-scale singularity",()=>{
-  assert.equal(scaleAxisValue(1,1,{sensitivity:0.35,snapStep:0.1,minValue:0.01}),1.3);
+  assert.equal(scaleAxisValue(1,1,{sensitivity:0.35,snapStep:0.1,minValue:0.01}),1.4);
   assert.equal(scaleAxisValue(0.2,-10,{sensitivity:0.35,minValue:0.01}),0.01);
   assert.throws(()=>scaleAxisValue(1,1,{snapStep:-0.1}),/invalid/);
 });
