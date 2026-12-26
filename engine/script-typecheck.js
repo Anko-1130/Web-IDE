@@ -75,5 +75,5 @@ self.__webideTypeChecker=function(ts,files,libs,resolveModuleName,formatDiagnost
   roots.push("/project/@webide-engine.d.ts");
   const program=ts.createProgram({rootNames:roots,options,host});
   const diagnostics=ts.getPreEmitDiagnostics(program).filter(item=>item.category===ts.DiagnosticCategory.Error);
-  if(diagnostics.length)throw new TypeError("TypeScript型チェックに失敗しました:\n"+formatDiagnostics(ts,diagnostics,"Game Scripts"));
+  if(diagnostics.length){const details=diagnostics.map(item=>formatDiagnostics(ts,[item],item.file?.fileName||"Game Scripts")).join("\n");throw new TypeError("TypeScript型チェックに失敗しました:\n"+details);}
 };
