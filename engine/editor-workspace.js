@@ -174,7 +174,7 @@ function installStyles(root = document) {
     ".tree-row.is-hidden{opacity:.48}",
     ".object-header .mesh-icon{display:grid;place-items:center}",
     ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}",
-    ".scene-tree-node{min-width:0}.scene-tree-node>.tree-children{margin-left:10px;padding-left:10px;border-left:1px solid #3c4653}",
+    ".scene-tree-node{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:start;min-width:0}.scene-tree-node:not(.has-children)>.tree-row{grid-column:1/-1}.scene-tree-node.has-children>.tree-row{grid-column:2}.scene-tree-node>.tree-children{grid-column:2;margin-left:10px;padding-left:10px;border-left:1px solid #3c4653}",
     ".scene-tree-disclosure{width:22px;min-width:22px;height:26px;border:0;background:transparent;color:#9daabb;border-radius:4px}",
     ".scene-tree-disclosure:hover{background:#303b49;color:#edf2f8}",
     ".tree-row[data-scene-object-id]{display:flex;width:100%;min-width:0;text-align:left;gap:7px;align-items:center;touch-action:pan-y}",
@@ -963,6 +963,7 @@ export function initializeEditorWorkspace(root = document) {
           const node=root.createElement("div");
           node.className="scene-tree-node";
           const nested=objects.some(item=>item.parent===object);
+          node.classList.toggle("has-children",nested);
           const row=createSceneTreeRow(object,index,depth);
           if(nested){
             const childList=root.createElement("div");
