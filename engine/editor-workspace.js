@@ -1858,6 +1858,28 @@ export function initializeEditorWorkspace(root = document) {
             const object=record.objects.find(item=>engine?.scene.objects.includes(item));
             if(object){selectObject(object);engine.focusObject(object);find('[data-mode-button="scene"]')?.click();}
           });
+          if(record.animations?.length){
+            const animationSelect=root.createElement("select");
+            animationSelect.className="asset-channel-select";
+            animationSelect.setAttribute("aria-label","再生するアニメーション");
+            for(const animation of record.animations){
+              const option=root.createElement("option");
+              option.value=animation.name;
+              option.textContent=animation.name;
+              animationSelect.append(option);
+            }
+            row.append(animationSelect);
+            addAssetButton(row,"アニメーション再生",()=>{
+              try{
+                engine.playAnimation(animationSelect.value,{loop:true});
+                toast("「"+animationSelect.value+"」を再生します。");
+              }catch(error){toast("アニメーションを再生できません："+error.message);}
+            });
+            addAssetButton(row,"停止",()=>{
+              engine.stopAnimation(animationSelect.value);
+              toast("アニメーションを停止しました。");
+            });
+          }
         }else if(assetKind==="textures") {
           const channel=root.createElement("select");
           channel.className="asset-channel-select";
@@ -1924,7 +1946,8 @@ export function initializeEditorWorkspace(root = document) {
     for(const file of meshFiles) {
       try {
         const objects=await engine.importMeshFile(file,list);
-        const record={id:"mesh-asset-"+Date.now().toString(36)+"-"+assetRecords.meshes.length,name:file.name,objects};
+        const animations=[...engine.animationClips.values()].filter(clip=>clip.sourceFile===file.name);
+        const record={id:"mesh-asset-"+Date.now().toString(36)+"-"+assetRecords.meshes.length,name:file.name,objects,animations};
         addAssetRecord("meshes",record);
         renderSceneTree();
         if(objects.length){selectObject(objects[0]);engine.focusObject(objects[0]);}
