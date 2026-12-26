@@ -175,6 +175,8 @@ function installStyles(root = document) {
     ".object-header .mesh-icon{display:grid;place-items:center}",
     ".object-header .mesh-icon svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round}",
     ".scene-tree-node{min-width:0}.scene-tree-node>.tree-children{margin-left:10px;padding-left:10px;border-left:1px solid #3c4653}",
+    ".scene-tree-disclosure{width:22px;min-width:22px;height:26px;border:0;background:transparent;color:#9daabb;border-radius:4px}",
+    ".scene-tree-disclosure:hover{background:#303b49;color:#edf2f8}",
     ".tree-row[data-scene-object-id]{display:flex;width:100%;min-width:0;text-align:left;gap:7px;align-items:center;touch-action:pan-y}",
     ".tree-row[data-scene-object-id] .scene-node-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}",
     ".tree-row.is-drag-over{outline:1px solid #b8c7d9;background:#364657}",
@@ -960,13 +962,29 @@ export function initializeEditorWorkspace(root = document) {
           visited.add(object);
           const node=root.createElement("div");
           node.className="scene-tree-node";
-          node.append(createSceneTreeRow(object,index,depth));
           const nested=objects.some(item=>item.parent===object);
+          const row=createSceneTreeRow(object,index,depth);
           if(nested){
             const childList=root.createElement("div");
             childList.className="tree-children";
             appendBranch(object,childList,depth+1);
-            node.append(childList);
+            const disclosure=root.createElement("button");
+            disclosure.type="button";
+            disclosure.className="scene-tree-disclosure";
+            disclosure.textContent="▾";
+            disclosure.setAttribute("aria-label","子オブジェクトを折りたたむ");
+            disclosure.setAttribute("aria-expanded","true");
+            disclosure.addEventListener("click",event=>{
+              event.preventDefault();
+              event.stopPropagation();
+              childList.hidden=!childList.hidden;
+              disclosure.textContent=childList.hidden?"▸":"▾";
+              disclosure.setAttribute("aria-expanded",String(!childList.hidden));
+              disclosure.setAttribute("aria-label",childList.hidden?"子オブジェクトを展開":"子オブジェクトを折りたたむ");
+            });
+            node.append(disclosure,row,childList);
+          }else{
+            node.append(row);
           }
           parentNode.append(node);
         });
