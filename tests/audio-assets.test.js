@@ -5,7 +5,7 @@ import { AudioAssetManager } from "../engine/audio-assets.js";
 class FakeAudioContext {
   static last;
   constructor(){this.state="running";this.currentTime=0;this.destination={};this.sources=[];FakeAudioContext.last=this;}
-  async decodeAudioData(){return {duration:4,numberOfChannels:2,sampleRate:48000};}
+  async decodeAudioData(){return {duration:4,numberOfChannels:2,sampleRate:48000,length:192000};}
   createBufferSource(){
     const source={buffer:null,loop:false,onended:null,connected:false,connect(){this.connected=true;},disconnect(){this.connected=false;},start(_when,offset){this.offset=offset;this.started=true;},stop(){this.started=false;}};
     this.sources.push(source);return source;
