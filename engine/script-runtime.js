@@ -76,12 +76,9 @@ export function transpileTypeScriptSubset(source) {
     .replace(/\s+satisfies\s+[\w$]+(?:\s*<[^<>]*>)?/g, "")
     .replace(/([A-Za-z_$][\w$]*)!(?=\s*[.\[;,)=])/g, "$1");
 
-  // Type expressions are intentionally bounded to one generic level.
-  const typeExpr = String.raw\`(?:typeof\\s+)?[\\w$]+(?:\\s*<[^<>\\n]*>)?(?:\\[\\])?(?:\\s*\\|\\s*[\\w$]+(?:\\s*<[^<>\\n]*>)?(?:\\[\\])?)*\`;
-  output = output.replace(new RegExp("(" + IDENTIFIER + "\\\\s*\\\\?)\\\\s*:\\\\s*" + typeExpr + "(?=\\\\s*[,)=])", "g"), "$1");
-  output = output.replace(new RegExp("(" + IDENTIFIER + ")\\\\s*:\\\\s*" + typeExpr + "(?=\\\\s*[,)=])", "g"), "$1");
-  output = output.replace(/\\)\\s*:\\s*(?:typeof\\s+)?[\\w$]+(?:\\s*<[^<>\\n]*>)?(?:\\[\\])?(?=\\s*[{=>])/g, ")");
-  output = output.replace(/([\\w$]+)\\s*\\??\\s*:\\s*(?:typeof\\s+)?[\\w$]+(?:\\s*<[^<>\\n]*>)?(?:\\[\\])?(?:\\s*\\|\\s*[\\w$]+(?:\\s*<[^<>\\n]*>)?(?:\\[\\])?)*(?=\\s*(?:=|;|,|\\n|\\)|\\}))/g, "$1");
+  // Remove common TypeScript annotations while preserving ordinary JavaScript expressions.
+  output = output.replace(/(\b[A-Za-z_$][\w$]*\??)\s*:\s*(?:typeof\s+)?[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?(?:\s*\|\s*[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?)*(?=\s*(?:[,)=;]|\n|=))/g, "$1");
+  output = output.replace(/\)\s*:\s*(?:typeof\s+)?[\w$]+(?:\s*<[^<>\n]*>)?(?:\[\])?(?=\s*[{=>])/g, ")");
 
   if (output.length > MAX_SCRIPT_CHARS) throw new RangeError("Transpiled script exceeds the 500 KB limit.");
   return output;
