@@ -369,7 +369,7 @@ test("FBX ASCII imports model hierarchy, cluster skin weights and inverse bind m
   assert.equal(mesh.geometry.bindVertices.length,24);
 });
 test("FBX ASCII animation curves link translation tracks to model objects",async()=>{
-  const fbx=new File([
+  const fbx=new File([[
     "; FBX 7.4.0 project file",
     "FBXHeaderExtension: { FBXVersion: 7400 }",
     "Objects: {",
