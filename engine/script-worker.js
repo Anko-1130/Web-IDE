@@ -22,6 +22,7 @@ const compilerReady = (async () => {
 })();
 
 importScripts(new URL('./physics-core.js', self.location.href).href);
+importScripts(new URL('./script-typecheck.js', self.location.href).href);
 self.fetch = undefined;
 self.XMLHttpRequest = undefined;
 self.WebSocket = undefined;
@@ -335,6 +336,7 @@ function compileGameModules(ts,message,libs) {
     if(item.content.length>500_000||totalBytes>2_000_000)throw new RangeError("ゲームスクリプト全体は2 MBまでです。");
     files.set(name,item.content);
   }
+  self.__webideTypeChecker(ts,files,libs,resolveModuleName,formatTypeScriptDiagnostics);
   const compiled=new Map(),classesByName=new Map();
   const options={
     target:ts.ScriptTarget.ES2017,
