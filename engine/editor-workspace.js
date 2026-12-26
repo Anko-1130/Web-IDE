@@ -872,7 +872,11 @@ export function initializeEditorWorkspace(root = document) {
     toast(label + "はまだエンジン設定に接続されていません。表示だけが切り替わる動作は行いません。");
   });
 
-  root.querySelectorAll(".tree-row.file-row").forEach(button => {
+  const fileRows = new Set([
+    ...root.querySelectorAll(".tree-row.file-row"),
+    ...root.querySelectorAll('[data-drawer-content="files"] .tree-row')
+  ].filter(button => button.querySelector(".file-type")));
+  fileRows.forEach(button => {
     button.dataset.webideHandled = "true";
     button.addEventListener("click", event => {
       event.preventDefault();
