@@ -90,7 +90,7 @@ test("OBJ MTL imports material factors and resolves quoted texture sidecars", as
     "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1",
     "usemtl RedPaint",
     "f 1/1 2/2 3/3 4/4"
-  ].join("\n"), "mesh.obj");
+  ].join("\n")], "mesh.obj");
   const mtl = new File([
     "newmtl RedPaint",
     "Kd 0.8 0.2 0.1",
@@ -142,7 +142,7 @@ test("FBX ASCII mesh importer triangulates polygons and validates indices", asyn
     "  Vertices: *9 { a: 0,0,0,1,0,0,1,1,0 }",
     "  PolygonVertexIndex: *3 { a: 0,1,-9 }",
     "}"
-  ].join("\n"), "bad.fbx")), /out of range/);
+  ].join("\n")], "bad.fbx")), /out of range/);
 });
 
 test("FBX binary parser validates complete 23-byte signature before reading nodes", async () => {
