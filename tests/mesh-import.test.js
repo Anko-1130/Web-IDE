@@ -376,7 +376,7 @@ test("FBX ASCII animation curves link translation tracks to model objects",async
     ' Model: 1, "Model::Animated", "Mesh" {',
     '  Properties70: { P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0 }',
     " }",
-    ' AnimationStack: 100, "AnimStack::Walk", "" { }',
+    ' AnimationStack: 100, "AnimationStack::Walk", "" { }',
     ' AnimationLayer: 101, "AnimLayer::Base", "" { }',
     ' AnimationCurveNode: 102, "AnimCurveNode::T", "" { }',
     ' AnimationCurve: 103, "AnimCurve::T.X", "" {',
