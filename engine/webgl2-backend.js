@@ -356,7 +356,7 @@ const FRAGMENT_SHADER = [
 "  vec4 baseColor=uBaseColor;",
 "  if(uHasBaseColorMap>0.5) { vec4 mapSample=texture(uBaseColorMap,vUv); baseColor.rgb*=mapSample.rgb; baseColor.a*=mapSample.a; }",
 "  if(uPlanarCaptureMode>0.5 && dot(vec4(vWorldPosition,1.0),uCapturePlane)<-0.001) discard;",
-"  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }
+"  if (uMaterial.w > 0.5) { outColor=vec4(integrateVolumetricFog(baseColor.rgb,vWorldPosition,vViewDepth),baseColor.a); outNormalData=vec4(0.0,0.0,1.0,-1.0); outReflection=vec4(0.0); outOptics=vec4(0.0); return; }",
 "  vec3 n=normalize(vWorldNormal);",
 "  float metallic=clamp(uMaterial.x,0.0,1.0);",
 "  float baseRoughness=clamp(uMaterial.y,0.045,1.0);",
