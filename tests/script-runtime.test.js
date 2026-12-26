@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 import { GameScriptRuntime, validateTypeScriptSource } from "../engine/script-runtime.js";
 
 const starter = [
@@ -99,10 +99,11 @@ async function createWorkerHarness(){
       const source=await readFile(new URL("../engine/vendor/"+name,import.meta.url),"utf8");
       return {ok:true,text:async()=>source};
     },
-    importScripts:()=>runInNewContext(physicsSource,context)
+    importScripts:()=>runInContext(physicsSource,vmContext)
   };
-  context.self=context;
-  runInNewContext(workerSource,context);
+  const vmContext=createContext(context);
+  context.self=vmContext;
+  runInContext(workerSource,vmContext);
   return {context,output};
 }
 async function waitFor(output,predicate,timeout=15000){
