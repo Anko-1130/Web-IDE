@@ -40,7 +40,10 @@ function materialKey(object) {
     Number(object.transmission??(object.waterDroplet?1:0)).toPrecision(7),
     Number(object.anisotropy??(object.surfaceModel==="wood"?0.72:0)).toPrecision(7),
     (object.waterAbsorptionColor||[0.12,0.045,0.018]).map(value=>Number(value).toPrecision(7)).join(","),
-    Number(object.reflectionProbeWeight??1).toPrecision(7)
+    Number(object.reflectionProbeWeight??1).toPrecision(7),
+    Number(object.clearcoat??0).toPrecision(7),
+    Number(object.clearcoatRoughness??0.1).toPrecision(7),
+    Number(object.thinFilmThickness??0).toPrecision(7)
   ].join("|");
 }
 
