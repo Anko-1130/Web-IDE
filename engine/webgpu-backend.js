@@ -620,6 +620,16 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let grain=mix(0.5,mix(bands,pores,0.24),antialias);
     let grainFactor=mix(0.78,1.12,grain);
     baseColor=vec4<f32>(baseColor.rgb*grainFactor,baseColor.a);
+    let woodHeight=(grain-0.5)*0.0015;
+    let worldDx=dpdx(input.worldPosition);
+    let worldDy=dpdy(input.worldPosition);
+    let projectedArea=dot(cross(worldDx,worldDy),n);
+    if(abs(projectedArea)>1e-8){
+      let heightDx=dpdx(woodHeight);
+      let heightDy=dpdy(woodHeight);
+      let woodGradient=(cross(worldDy,n)*heightDx+cross(n,worldDx)*heightDy)/projectedArea;
+      n=normalize(n-woodGradient);
+    }
   }
   let rawMetallic=clamp(uniforms.material.x*metallicRoughnessMap.b,0.0,1.0);
   let metallic=select(rawMetallic,0.0,glassModel||waterModel);
@@ -636,7 +646,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let waterFilm=clamp(max(max(wetness,uniforms.waterParams.x),select(0.0,1.0,waterModel)),0.0,1.0);
   let filmRoughness=mix(baseRoughness,0.065,waterFilm);
   var roughness=filmRoughness+select(0.0,(1.0-smoothstep(0.15,0.85,0.5+0.5*sin(input.uv.y*520.0)))*0.055,woodModel);
-  let materialAnisotropy=select(0.0,clamp(uniforms.weatherParams.w,0.0,0.95),woodModel);
+  let materialAnisotropy=clamp(uniforms.weatherParams.w,0.0,0.95);
   let pbrBaseColor=select(baseColor.rgb,vec3<f32>(0.0),glassModel||waterModel);
   var foamMask=0.0;
   if(waterFilm>0.001&&(uniforms.surfaceParams.z>0.001||puddleMask>0.001)){
