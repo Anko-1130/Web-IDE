@@ -599,10 +599,18 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let duvdy=dpdy(input.uv);
   let dpdyPerp=cross(dpdyPosition,n);
   let dpdxPerp=cross(n,dpdxPosition);
-  let tangent=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x;
-  let bitangent=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y;
-  let invMax=inverseSqrt(max(dot(tangent,tangent),dot(bitangent,bitangent)));
-  n=normalize(mat3x3<f32>(tangent*invMax,bitangent*invMax,n)*normalize(tangentNormal));
+  let tangentRaw=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x;
+  let bitangentRaw=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y;
+  var tangent=tangentRaw-n*dot(n,tangentRaw);
+  if(dot(tangent,tangent)<1e-8){
+    let fallbackAxis=select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,1.0,0.0),abs(n.z)>0.9);
+    tangent=cross(fallbackAxis,n);
+  }
+  tangent=normalize(tangent);
+  var handedness=1.0;
+  if(dot(bitangentRaw,bitangentRaw)>1e-8&&dot(cross(n,tangent),bitangentRaw)<0.0){handedness=-1.0;}
+  let bitangent=normalize(cross(n,tangent))*handedness;
+  n=normalize(tangent*tangentNormal.x+bitangent*tangentNormal.y+n*tangentNormal.z);
   var woodTangent=tangent-n*dot(n,tangent);
   if(dot(woodTangent,woodTangent)<1e-8){woodTangent=normalize(cross(abs(n.y)<0.9?vec3<f32>(0.0,1.0,0.0):vec3<f32>(1.0,0.0,0.0),n));}
   woodTangent=normalize(woodTangent);
