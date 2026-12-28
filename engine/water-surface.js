@@ -167,7 +167,9 @@ export class WaterSurfaceSimulation {
     const inverseCellSquared = 1 / (this.cellSize * this.cellSize);
     const damping = this.damping;
     const flowDamping=Math.exp(-Math.max(0.04,damping*0.32)*dt);
+    const foamDecay=Math.exp(-1.15*dt);
     const maximumFlow=this.waveSpeed*1.5;
+    const maximumFlowSquared=maximumFlow*maximumFlow;
     for (let y = 0; y < size; y++) {
       const row = y * size;
       const northRow = (y === 0 ? size - 1 : y - 1) * size;
@@ -185,8 +187,12 @@ export class WaterSurfaceSimulation {
         const gradientZ=(height[southRow+x]-height[northRow+x])/(2*this.cellSize);
         let nextSurfaceFlowX=(flowX[index]-c2*gradientX*dt)*flowDamping;
         let nextSurfaceFlowZ=(flowZ[index]-c2*gradientZ*dt)*flowDamping;
-        const flowLength=Math.hypot(nextSurfaceFlowX,nextSurfaceFlowZ);
-        if(flowLength>maximumFlow){const scale=maximumFlow/flowLength;nextSurfaceFlowX*=scale;nextSurfaceFlowZ*=scale;}
+        const flowLengthSquared=nextSurfaceFlowX*nextSurfaceFlowX+nextSurfaceFlowZ*nextSurfaceFlowZ;
+        if(flowLengthSquared>maximumFlowSquared){
+          const scale=maximumFlow/Math.sqrt(flowLengthSquared);
+          nextSurfaceFlowX*=scale;
+          nextSurfaceFlowZ*=scale;
+        }
         const backtraceX=x-(nextSurfaceFlowX+this.windX)*dt/this.cellSize;
         const backtraceZ=y-(nextSurfaceFlowZ+this.windZ)*dt/this.cellSize;
         const advectedFoam=samplePeriodicBilinear(foam,size,backtraceX,backtraceZ);
@@ -194,7 +200,7 @@ export class WaterSurfaceSimulation {
         const foamDiffusion = (foamNeighbours - 4 * foam[index]) * 0.075;
         const crestFoam = Math.min(0.12, Math.abs(laplacian) * 0.018 + Math.abs(nextSpeed) * 0.0015);
         const nextFoamValue = Math.max(0, Math.min(1,
-          advectedFoam * Math.exp(-1.15 * dt) + crestFoam * dt + foamDiffusion * dt
+          advectedFoam * foamDecay + crestFoam * dt + foamDiffusion * dt
         ));
         if (!finite(nextSpeed) || !finite(nextValue) || !finite(nextFoamValue)) {
           throw new RangeError("Water surface solver became non-finite; simulation step was rejected.");
