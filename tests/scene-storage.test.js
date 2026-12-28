@@ -136,3 +136,9 @@ test("scene persistence round-trips wood, glass and water optics and reflection 
     enabled:true,plane:[0,1,0,-2.5],weight:0.9,waterSurfaceId:"water"
   });
 });
+
+test("scene restoration rejects unknown material optical workflows",()=>{
+  assert.throws(()=>deserializeScene({version:1,objects:[
+    {id:"bad",surfaceModel:"magic"}
+  ]}),/Unsupported material surface model/);
+});
