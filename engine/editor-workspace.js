@@ -2,6 +2,7 @@ import { createCube, createSphere, createPlane, createPyramid } from "./geometry
 import { GameScriptRuntime } from "./script-runtime.js";
 import { SceneStorage } from "./scene-storage.js";
 import { projectGizmoPoint, projectedAxisDelta, wrappedAngleDelta, snapScalar, scaleAxisValue } from "./gizmo-math.js";
+import { resolveMaterialOptics, normalizeSurfaceModel } from "./material-models.js";
 import {
   updateWorldTransforms, getWorldPosition, getWorldAxis,
   setWorldPosition, setObjectParent, setLocalRotation, rotateObjectInWorld
@@ -1231,13 +1232,32 @@ export function initializeEditorWorkspace(root = document) {
       selectedObject.color = color;
       return;
     }
+    if(kind==="surfaceModel"){
+      try{
+        selectedObject.surfaceModel=normalizeSurfaceModel(input.value);
+        if(selectedObject.surfaceModel==="wood"){
+          selectedObject.metalness=0;
+          if(selectedObject.anisotropy===undefined)selectedObject.anisotropy=0.72;
+          if(selectedObject.transmission===undefined)selectedObject.transmission=0;
+        }else if(selectedObject.surfaceModel==="glass"){
+          selectedObject.metalness=0;
+          if(selectedObject.ior===undefined)selectedObject.ior=1.5;
+          if(selectedObject.transmission===undefined)selectedObject.transmission=1;
+        }
+      }catch(error){toast("材質モデルを変更できません："+error.message);}
+      updateInspector(selectedObject);
+      return;
+    }
     const ranges = {
       metalness: [0, 1],
       roughness: [0.045, 1],
       emissiveIntensity: [0, 100],
       wetness: [0, 1],
       puddleStrength: [0, 1],
-      rippleStrength: [0, 1]
+      rippleStrength: [0, 1],
+      ior: [1.0001, 2.5],
+      transmission: [0, 1],
+      anisotropy: [0, 0.95]
     };
     const range = ranges[kind];
     const raw = Number(input.value);
@@ -1339,8 +1359,14 @@ export function initializeEditorWorkspace(root = document) {
           input.value = colorToHex(object.color || [0.5, 0.5, 0.5]);
           return;
         }
-        const value = object[kind] ?? (kind === "roughness" ? 1 : 0);
-        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : 2);
+        if(kind==="surfaceModel"){
+          input.value=resolveMaterialOptics(object).model;
+          return;
+        }
+        const optics=resolveMaterialOptics(object);
+        const defaults={roughness:1,ior:optics.ior,transmission:optics.transmission,anisotropy:optics.anisotropy};
+        const value = object[kind] ?? defaults[kind] ?? 0;
+        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : kind==="ior"?3:2);
       });
       const visibility = container.querySelector("[data-object-visibility]");
       if (visibility) {
