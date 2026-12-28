@@ -616,7 +616,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   woodTangent=normalize(woodTangent);
   let surfaceModel=uniforms.material.w;
   let glassModel=surfaceModel>1.5&&surfaceModel<2.5;
-  let waterModel=surfaceModel>2.5;
+  let waterModel=surfaceModel>2.5&&surfaceModel<3.5;
   let woodModel=surfaceModel>0.5&&surfaceModel<1.5;
   if(woodModel){
     let warp=valueNoise(input.uv*vec2<f32>(5.0,17.0));
