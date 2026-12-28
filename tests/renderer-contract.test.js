@@ -410,6 +410,8 @@ test("WebGPU planar reflection capture has an isolated render target and capture
   ]);
   assert.match(renderer,/createPlanarReflectionCamera/);
   assert.match(webgl,/renderPlanarReflectionCapture/);
+  assert.match(webgpu,/if\(batch\.transparent\|\|batch\.material\?\.surfaceModel==="water"\) continue;/);
+  assert.match(webgl,/if\(batch\.transparent\|\|batch\.material\?\.surfaceModel==="water"\) continue;/);
   assert.match(webgpu,/planarCaptureTexture=this\.device\.createTexture/);
   assert.match(webgpu,/usage:GPUTextureUsage\.RENDER_ATTACHMENT\|GPUTextureUsage\.TEXTURE_BINDING/);
   assert.match(webgpu,/planarReflectionTexture: texture_2d<f32>/);
