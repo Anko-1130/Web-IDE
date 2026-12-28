@@ -124,7 +124,8 @@ export class WaterSurfaceSimulation {
         const previousVelocity=this.velocity[index];
         const nextVelocity=previousVelocity+impulse*weight;
         this.velocity[index]=nextVelocity;
-        this.cachedEnergy+=nextVelocity*nextVelocity-previousVelocity*previousVelocity;
+        const storedVelocity=this.velocity[index];
+        this.cachedEnergy+=storedVelocity*storedVelocity-previousVelocity*previousVelocity;
         this.foam[index] = Math.min(1, this.foam[index] + Math.min(1, Math.abs(impulse) * weight * 0.34));
       }
     }
@@ -192,9 +193,9 @@ export class WaterSurfaceSimulation {
         const gradientZ=(height[southRow+x]-height[northRow+x])/(2*this.cellSize);
         let nextSurfaceFlowX=(flowX[index]-c2*gradientX*dt)*flowDamping;
         let nextSurfaceFlowZ=(flowZ[index]-c2*gradientZ*dt)*flowDamping;
-        const flowLengthSquared=nextSurfaceFlowX*nextSurfaceFlowX+nextSurfaceFlowZ*nextSurfaceFlowZ;
-        if(flowLengthSquared>maximumFlowSquared){
-          const scale=maximumFlow/Math.sqrt(flowLengthSquared);
+        const flowLength=Math.hypot(nextSurfaceFlowX,nextSurfaceFlowZ);
+        if(flowLength>maximumFlow){
+          const scale=maximumFlow/flowLength;
           nextSurfaceFlowX*=scale;
           nextSurfaceFlowZ*=scale;
         }
@@ -212,7 +213,12 @@ export class WaterSurfaceSimulation {
         }
         nextVelocity[index] = nextSpeed;
         nextHeight[index] = nextValue;
-        nextEnergy+=nextSpeed*nextSpeed+c2*nextValue*nextValue*inverseCellSquared;
+        const storedSpeed=nextVelocity[index];
+        const storedHeight=nextHeight[index];
+        if(!finite(storedSpeed)||!finite(storedHeight)){
+          throw new RangeError("Water surface Float32 storage exceeded its finite range.");
+        }
+        nextEnergy+=storedSpeed*storedSpeed+c2*storedHeight*storedHeight*inverseCellSquared;
         nextFlowX[index]=nextSurfaceFlowX;
         nextFlowZ[index]=nextSurfaceFlowZ;
         nextFoam[index] = nextFoamValue;
