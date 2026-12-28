@@ -1229,6 +1229,19 @@ export function initializeEditorWorkspace(root = document) {
     return [1, 3, 5].map(index => toLinear(parseInt(hex.slice(index, index + 2), 16) / 255));
   }
 
+  function syncAutoWaterReflectionPlane(object) {
+    if(!object||!engine?.scene?.planarReflection||
+      engine.scene.planarReflection.waterSurfaceId!==object.webIDEId)return;
+    updateWorldTransforms(engine.scene.objects);
+    const position=getWorldPosition(object)||object.position||[0,0,0];
+    const height=Number(position[1])||0;
+    const current=engine.scene.planarReflection.plane;
+    if(current&&Math.abs(current[3]+height)<1e-5)return;
+    const weight=engine.scene.planarReflection.weight??1;
+    engine.setPlanarReflection({enabled:true,plane:[0,1,0,-height],weight});
+    engine.scene.planarReflection.waterSurfaceId=object.webIDEId;
+  }
+
   function applyMaterialInput(input) {
     if (!selectedObject) return;
     const kind = input.dataset.materialKind;
@@ -1258,6 +1271,12 @@ export function initializeEditorWorkspace(root = document) {
           selectedObject.waterAbsorptionColor=[0.12,0.045,0.018];
           selectedObject.rippleStrength=1;
           selectedObject.planarReflectionWeight=1;
+          if(engine&&!engine.scene.planarReflection){
+            updateWorldTransforms(engine.scene.objects);
+            const position=getWorldPosition(selectedObject)||selectedObject.position||[0,0,0];
+            engine.setPlanarReflection({enabled:true,plane:[0,1,0,-(Number(position[1])||0)],weight:1});
+            engine.scene.planarReflection.waterSurfaceId=selectedObject.webIDEId;
+          }
         }
       }catch(error){toast("材質モデルを変更できません："+error.message);}
       updateInspector(selectedObject);
@@ -1437,6 +1456,7 @@ export function initializeEditorWorkspace(root = document) {
         selectedObject.localMatrix=null;
       }
       updateWorldTransforms(engine.scene.objects);
+      syncAutoWaterReflectionPlane(selectedObject);
       updateInspector(selectedObject);
       renderSceneTree();
     }catch(error){
