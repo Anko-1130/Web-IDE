@@ -1064,7 +1064,10 @@ struct PostUniforms {
   depth: vec4<f32>,
   hizScale: vec4<f32>,
   inverseView: mat4x4<f32>,
-  previousViewProjection: mat4x4<f32>
+  previousViewProjection: mat4x4<f32>,
+  colorLift: vec4<f32>,
+  colorGamma: vec4<f32>,
+  colorGain: vec4<f32>
 };
 @group(0) @binding(0) var sceneTexture: texture_2d<f32>;
 @group(0) @binding(1) var depthTexture: texture_depth_2d;
@@ -1102,6 +1105,18 @@ fn decodeOctahedral(encoded:vec2<f32>)->vec3<f32>{
   var n=vec3<f32>(f,1.0-abs(f.x)-abs(f.y));
   if(n.z<0.0){n=vec3<f32>((vec2<f32>(1.0)-abs(n.yx))*sign(n.xy),n.z);}
   return normalize(n);
+}
+fn applyColorGrading(inputColor:vec3<f32>)->vec3<f32>{
+  var graded=max(inputColor+settings.colorLift.xyz,vec3<f32>(0.0));
+  graded=pow(graded,vec3<f32>(1.0)/max(settings.colorGamma.xyz,vec3<f32>(0.1)));
+  graded*=max(settings.colorGain.xyz,vec3<f32>(0.0));
+  let luminance=dot(graded,vec3<f32>(0.2126,0.7152,0.0722));
+  graded=mix(vec3<f32>(luminance),graded,clamp(settings.colorLift.w,0.0,2.0));
+  graded=(graded-vec3<f32>(0.18))*clamp(settings.colorGamma.w,0.0,2.0)+vec3<f32>(0.18);
+  let temperature=clamp(settings.colorGain.w,-1.0,1.0);
+  graded.r*=1.0+max(temperature,0.0)*0.08;
+  graded.b*=1.0+max(-temperature,0.0)*0.08;
+  return max(graded,vec3<f32>(0.0));
 }
 fn aces(x:vec3<f32>)->vec3<f32>{
   return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),vec3<f32>(0.0),vec3<f32>(1.0));
@@ -1349,7 +1364,7 @@ struct PostOutput {
     textureSample(sceneTexture,postSampler,input.uv+texel*vec2<f32>(0.0,2.0)).rgb+
     textureSample(sceneTexture,postSampler,input.uv-texel*vec2<f32>(0.0,2.0)).rgb)*0.25;
   color=mix(color,blur,blurAmount);
-  color=aces((color*ao+bloom)*max(settings.depth.y,0.0001));
+  color=aces(applyColorGrading((color*ao+bloom)*max(settings.depth.y,0.0001)));
   var output:PostOutput;
   output.color=vec4<f32>(pow(color,vec3<f32>(1.0/2.2)),1.0);
   output.history=temporalReflection;
@@ -1405,7 +1420,7 @@ export class WebGPUBackend {
     this.shadowSize = 1024;
     this.pipelines = null;
     this.postSettings = { ssaoIntensity:0.7,bloomIntensity:0.25,dofIntensity:0.1,bloomThreshold:1.12,bloomRadius:1.6,focusDistance:12,focusRange:5.5 };
-    this.postUniformScratch = new Float32Array(80);
+    this.postUniformScratch = new Float32Array(96);
     this.localLightOverflowReported = false;
   }
 
@@ -2113,7 +2128,7 @@ export class WebGPUBackend {
     });
     this.hiZView=this.hiZTexture.createView({baseMipLevel:0,mipLevelCount:this.hiZMipLevelCount});
     if(!this.postSampler) this.postSampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
-    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:320,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    if(!this.postUniformBuffer) this.postUniformBuffer=this.device.createBuffer({size:384,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.historyColorTextures=Array.from({length:2},()=>this.device.createTexture({
       size:{width:this.canvas.width,height:this.canvas.height,depthOrArrayLayers:1},
       format:"rgba16float",usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING
@@ -2702,6 +2717,11 @@ export class WebGPUBackend {
     postValues[46]=postValues[47]=0;
     postValues.set(this.inverseViewScratch,48);
     postValues.set(previousViewProjection,64);
+    const grading=this.postSettings.colorGrading||{};
+    const lift=grading.lift||[0,0,0],gamma=grading.gamma||[1,1,1],gain=grading.gain||[1,1,1];
+    postValues.set([lift[0],lift[1],lift[2],grading.saturation??1],80);
+    postValues.set([gamma[0],gamma[1],gamma[2],grading.contrast??1],84);
+    postValues.set([gain[0],gain[1],gain[2],grading.temperature??0],88);
     this.device.queue.writeBuffer(this.postUniformBuffer,0,postValues);
     const writeIndex=1-this.historyReadIndex;
     const finalPass=sceneEncoder.beginRenderPass({
