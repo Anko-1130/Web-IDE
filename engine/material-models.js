@@ -83,3 +83,36 @@ export function distributionAnisotropicGGX(normal,halfVector,tangent,bitangent,r
   const q=ht*ht/(ax*ax)+hb*hb/(ay*ay)+hn*hn;
   return 1/(Math.PI*ax*ay*q*q);
 }
+
+
+/**
+ * Unpolarized coherent thin-film reflectance for an air / dielectric-film /
+ * dielectric-substrate stack. Wavelengths are evaluated independently in RGB.
+ * Thickness is in nanometres; the result is spectral reflectance, not display RGB.
+ */
+export function thinFilmReflectance(cosIncident,thicknessNm,filmIor=1.38,substrateIor=1.5){
+  const cosine=bounded(cosIncident,0,1,1,"cosIncident");
+  const thickness=bounded(thicknessNm,0,2000,0,"thicknessNm");
+  const nf=bounded(filmIor,1.0001,2.5,1.38,"filmIor");
+  const ns=bounded(substrateIor,1.0001,2.5,1.5,"substrateIor");
+  const sinFilmSquared=(1-cosine*cosine)/(nf*nf);
+  if(sinFilmSquared>=1)return [1,1,1];
+  const cosFilm=Math.sqrt(Math.max(0,1-sinFilmSquared));
+  const sinSubstrateSquared=(1-cosine*cosine)/(ns*ns);
+  const cosSubstrate=Math.sqrt(Math.max(0,1-sinSubstrateSquared));
+  const reflectance=(wavelength)=>{
+    const rs01=(cosine-nf*cosFilm)/(cosine+nf*cosFilm);
+    const rp01=(nf*cosine-cosFilm)/(nf*cosine+cosFilm);
+    const rs12=(nf*cosFilm-ns*cosSubstrate)/(nf*cosFilm+ns*cosSubstrate);
+    const rp12=(ns*cosFilm-nf*cosSubstrate)/(ns*cosFilm+nf*cosSubstrate);
+    const phase=4*Math.PI*nf*thickness*cosFilm/wavelength;
+    const c=Math.cos(phase);
+    const intensity=(r01,r12)=>{
+      const product=r01*r12;
+      const denominator=1+2*product*c+product*product;
+      return Math.max(0,Math.min(1,(r01*r01+r12*r12+2*product*c)/Math.max(denominator,1e-12)));
+    };
+    return 0.5*(intensity(rs01,rs12)+intensity(rp01,rp12));
+  };
+  return [reflectance(650),reflectance(510),reflectance(475)];
+}
