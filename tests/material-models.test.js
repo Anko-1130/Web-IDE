@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeSurfaceModel,surfaceModelCode,resolveMaterialOptics,
-  fresnelDielectric,beerLambertTransmittance,distributionAnisotropicGGX
+  fresnelDielectric,beerLambertTransmittance,distributionAnisotropicGGX,thinFilmReflectance
 } from "../engine/material-models.js";
 
 test("surface model selection is explicit and rejects unknown workflows",()=>{
@@ -57,4 +57,17 @@ test("anisotropic GGX is finite, isotropic at zero anisotropy and direction-depe
   assert.ok(Number.isFinite(along)&&Number.isFinite(across));
   assert.notEqual(along,across);
   assert.ok(distributionAnisotropicGGX(n,[0,0,1],t,b,0.3,0.7)>0);
+});
+
+test("thin-film interference is spectral, angle-dependent and converges to the bare interface at zero thickness",()=>{
+  const bare=thinFilmReflectance(1,0,1.38,1.5);
+  const expected=fresnelDielectric(1,1.5);
+  assert.ok(bare.every(value=>Math.abs(value-expected)<1e-10));
+  const film=thinFilmReflectance(0.72,420,1.38,1.52);
+  assert.ok(film.every(value=>Number.isFinite(value)&&value>=0&&value<=1));
+  assert.notEqual(film[0],film[1]);
+  assert.notEqual(film[1],film[2]);
+  const grazing=thinFilmReflectance(0.08,420,1.38,1.52);
+  assert.ok(grazing.every(value=>Number.isFinite(value)&&value>=0&&value<=1));
+  assert.throws(()=>thinFilmReflectance(0.5,Infinity),/finite number/);
 });
