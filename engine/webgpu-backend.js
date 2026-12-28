@@ -40,6 +40,7 @@ struct SceneUniforms {
   radianceCacheParams: vec4<f32>,
   radianceCacheOrigin: vec4<f32>,
   waterParams: vec4<f32>,
+  materialExtras: vec4<f32>,
 };
 struct ShadowUniforms { lightViewProjection: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> uniforms: SceneUniforms;
@@ -1692,7 +1693,7 @@ export class WebGPUBackend {
   async createLayoutsAndPipelines() {
     this.device.pushErrorScope("validation");
     this.mainBindGroupLayout=this.device.createBindGroupLayout({entries:[
-      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:768}},
+      {binding:0,visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT,buffer:{type:"uniform",minBindingSize:784}},
       {binding:1,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",viewDimension:"2d-array"}},
       {binding:2,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"comparison"}},
       {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float",viewDimension:"cube"}},
@@ -2197,7 +2198,7 @@ export class WebGPUBackend {
     resource.bindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:768}},
+        {binding:0,resource:{buffer:resource.uniformBuffer,offset:0,size:784}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -2217,7 +2218,7 @@ export class WebGPUBackend {
     resource.captureBindGroup=this.device.createBindGroup({
       layout:this.mainBindGroupLayout,
       entries:[
-        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:768}},
+        {binding:0,resource:{buffer:resource.captureUniformBuffer,offset:0,size:784}},
         {binding:1,resource:this.shadowArrayView},
         {binding:2,resource:this.shadowSampler},
         {binding:3,resource:this.irradianceView},
@@ -2248,8 +2249,8 @@ export class WebGPUBackend {
       resource=null;
     }
     if(!resource){
-      const uniformBuffer=this.device.createBuffer({size:768,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      const captureUniformBuffer=this.device.createBuffer({size:768,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const uniformBuffer=this.device.createBuffer({size:784,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const captureUniformBuffer=this.device.createBuffer({size:784,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       const instanceCapacity=Math.max(1,batch.instanceCount);
       const instanceBuffer=this.device.createBuffer({
         size:instanceCapacity*128,
@@ -2258,7 +2259,7 @@ export class WebGPUBackend {
       const textureId=batch.material.baseColorMap?.id||batch.material.baseColorMap||null;
       resource={
         key:batch.key,geometry,uniformBuffer,captureUniformBuffer,instanceBuffer,capacity:instanceCapacity,materialId:textureId,material:batch.material,
-        uniformScratch:new Float32Array(192),captureUniformScratch:new Float32Array(192)
+        uniformScratch:new Float32Array(196),captureUniformScratch:new Float32Array(196)
       };
       this.rebuildBatchBindGroup(resource);
       this.batchResources.set(batch.key,resource);
@@ -2324,6 +2325,12 @@ export class WebGPUBackend {
     data.set([scene.radianceCacheCellSize||1,32,32,32],180);
     data.set([cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,cacheEnabled?1:0],184);
     data.set([material.waterDroplet?1:0,material.normalScale??1,material.occlusionStrength??1,materialOptics.ior],188);
+    data.set([
+      Math.max(0,Math.min(1,Number(material.clearcoat)||0)),
+      Math.max(0.045,Math.min(1,Number(material.clearcoatRoughness??0.1))),
+      Math.max(0,Math.min(2000,Number(material.thinFilmThickness)||0)),
+      0
+    ],192);
     this.device.queue.writeBuffer(buffer,0,data);
   }
 
