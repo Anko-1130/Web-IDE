@@ -1811,6 +1811,7 @@ export function initializeEditorWorkspace(root = document) {
       }
     }
     updateWorldTransforms(engine.scene.objects);
+    syncAutoWaterReflectionPlane(selectedObject);
     updateInspector(selectedObject);
     drawTransformGizmo();
   }
