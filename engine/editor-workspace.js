@@ -646,7 +646,8 @@ export function initializeEditorWorkspace(root = document) {
       planarReflection:engine.scene.planarReflection?{
         enabled:engine.scene.planarReflection.enabled,
         plane:[...engine.scene.planarReflection.plane],
-        weight:engine.scene.planarReflection.weight
+        weight:engine.scene.planarReflection.weight,
+        waterSurfaceId:engine.scene.planarReflection.waterSurfaceId||null
       }:null,
       animations:[...engine.animationClips.values()].filter(clip=>
         clip.channels.every(channel=>sceneObjects.includes(channel.targetObject))
@@ -710,6 +711,7 @@ export function initializeEditorWorkspace(root = document) {
     engine.scene.fogDensity=settings.fogDensity??engine.scene.fogDensity;
     engine.scene.environmentIntensity=settings.environmentIntensity??engine.scene.environmentIntensity;
     engine.setPlanarReflection?.(settings.planarReflection||null);
+    if(engine.scene.planarReflection)engine.scene.planarReflection.waterSurfaceId=settings.planarReflection?.waterSurfaceId||null;
     assetRecords.meshes=[];
     assetRecords.textures=[];
     assetRecords.audio=[];
