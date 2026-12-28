@@ -7,6 +7,7 @@ import {
 
 test("surface model selection is explicit and rejects unknown workflows",()=>{
   assert.equal(normalizeSurfaceModel(undefined),"standard");
+  assert.equal(surfaceModelCode("water"),3);
   assert.equal(surfaceModelCode("wood"),1);
   assert.equal(surfaceModelCode("glass"),2);
   assert.throws(()=>normalizeSurfaceModel("metal"),/Unsupported material surface model/);
@@ -25,6 +26,7 @@ test("material optics default opaque materials to zero transmission and water dr
   assert.deepEqual(resolveMaterialOptics({surfaceModel:"glass",ior:1.52,transmission:0.92}),{
     model:"glass",modelCode:2,ior:1.52,transmission:0.92,anisotropy:0
   });
+  assert.deepEqual(resolveMaterialOptics({surfaceModel:"water"}),{model:"water",modelCode:3,ior:1.333,transmission:1,anisotropy:0});
   assert.throws(()=>resolveMaterialOptics({ior:Infinity}),/finite number/);
 });
 
