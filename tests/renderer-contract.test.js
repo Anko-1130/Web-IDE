@@ -58,9 +58,9 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgl,/float waterFilm=clamp/);
   assert.match(webgl,/float waveA=dot\(ripplePosition/);
   assert.match(webgl,/vec2 rippleGradient=normalize/);
-  assert.match(webgl,/dielectricFresnel=0\.04\+0\.96\*pow/);
+  assert.match(webgl,/dielectricF0/);
   assert.match(webgl,/reflectionNormal=normalize\(mat3\(uViewMatrix\)\*n\)/);
-  assert.match(webgl,/groundMask=smoothstep\(0\.88,0\.995,max\(n\.y,0\.0\)\)/);
+  assert.match(webgl,/groundMask=smoothstep\(0\.88,0\.995,max\(geometricNormal\.y,0\.0\)\)/);
   assert.match(webgl,/roughness=filmRoughness/);
   assert.match(webgpu,/uniforms\.emissive/);
   assert.match(webgpu,/uniforms\.surfaceParams/);
@@ -70,9 +70,9 @@ test("both native renderers implement HDR PBR, cascaded shadows and instanced ba
   assert.match(webgpu,/let waterFilm=clamp/);
   assert.match(webgpu,/let waveA=dot\(ripplePosition/);
   assert.match(webgpu,/let rippleGradient=normalize/);
-  assert.match(webgpu,/dielectricFresnel=0\.04\+0\.96\*pow/);
+  assert.match(webgpu,/dielectricF0/);
   assert.match(webgpu,/reflectionNormal=normalize\(\(uniforms\.viewMatrix\*vec4<f32>\(n,0\.0\)\)\.xyz\)/);
-  assert.match(webgpu,/groundMask=smoothstep\(0\.88,0\.995,max\(n\.y,0\.0\)\)/);
+  assert.match(webgpu,/groundMask=smoothstep\(0\.88,0\.995,max\(geometricNormal\.y,0\.0\)\)/);
   assert.match(webgpu,/roughness=filmRoughness/);
   assert.match(renderer,/new RainSystem/);
   assert.match(renderer,/this\.rainSystem\.update/);
@@ -295,7 +295,7 @@ test("multiple-scattering GGX and water optics use a dedicated HDR MRT on both b
   assert.match(webgpu,/waterOptics: vec4<f32>/);
   assert.match(webgl,/uniform vec4 uWaterOptics/);
   assert.match(webgpu,/output\.optics=vec4<f32>/);
-  assert.match(webgl,/outOptics=vec4\(uWaterOptics/);
+  assert.match(webgl,/outOptics=vec4\(glassAbsorption/);
   assert.match(webgpu,/sceneOpticsTexture=this\.device\.createTexture/);
   assert.match(webgl,/sceneOpticsTexture=gl\.createTexture/);
   assert.match(webgpu,/opticsTexture: texture_2d<f32>/);
@@ -650,7 +650,7 @@ test("world-space Radiance Cache is sampled by both material backends and update
   assert.match(webgpu,/minBindingSize:768/);
   assert.match(webgpu,/createRadianceCacheResources\(\)/);
   assert.match(webgpu,/uploadRadianceCache\(scene\)/);
-  assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,material\.normalScale\?\?1,material\.occlusionStrength\?\?1,0\],188\)/);
+  assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,material\.normalScale\?\?1,material\.occlusionStrength\?\?1,materialOptics\.ior\],188\)/);
   assert.match(webgl,/uniform sampler3D uRadianceCache/);
   assert.match(webgl,/texture\(uRadianceCache,cacheUv\)/);
   assert.match(webgl,/gl\.texStorage3D\(gl\.TEXTURE_3D,1,gl\.RGBA16F,size,size,size\)/);
