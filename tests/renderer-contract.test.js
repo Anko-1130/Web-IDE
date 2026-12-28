@@ -670,9 +670,9 @@ test("water droplet materials activate optical transmission in both backends",as
     readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js"),readEngineFile("renderer.js")
   ]);
   assert.match(webgpu,/waterParams: vec4<f32>/);
-  assert.match(webgpu,/max\(wetness,uniforms\.waterParams\.x\)/);
+  assert.match(webgpu,/max\(max\(wetness,uniforms\.waterParams\.x\),select\(0\.0,1\.0,waterModel\)\)/);
   assert.match(webgl,/uniform float uWaterDroplet/);
-  assert.match(webgl,/max\(wetness,uWaterDroplet\)/);
+  assert.match(webgl,/max\(max\(wetness,uWaterDroplet\),waterModel\?1\.0:0\.0\)/);
   assert.match(renderer,/waterDroplet:true/);
   assert.match(renderer,/spawnWaterDroplet\(/);
   assert.match(renderer,/updateWaterDropletEffects\(/);
@@ -689,6 +689,9 @@ test("water refraction rejects foreground depth and gates Beer-Lambert transmiss
     assert.match(source,/thicknessConfidence=smoothstep/);
     assert.match(source,/exp\(-max\(optics\.rgb/);
     assert.match(source,/1\.0-fresnel\).*thicknessConfidence/);
+    assert.match(source,/refract\(/);
+    assert.match(source,/etaIncident/);
+    assert.match(source,/sinTransmittedSquared/);
   }
 });
 
@@ -702,4 +705,34 @@ test("WebGL2 froxel uses the same bounded multi-scattering phase orders as WebGP
   assert.match(webgl,/translationDelta<8\.0&&rotationDelta<0\.35/);
   assert.match(webgpu,/projectionDelta<0\.001/);
   assert.match(webgl,/projectionDelta<0\.001/);
+});
+
+
+test("both native shaders provide separate wood anisotropy, glass and water dielectric paths",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  for(const source of [webgpu,webgl]){
+    assert.match(source,/distributionAnisotropicGGX/);
+    assert.match(source,/geometrySmithAnisotropic/);
+    assert.match(source,/surfaceModel/);
+    assert.match(source,/woodModel/);
+    assert.match(source,/glassModel/);
+    assert.match(source,/waterModel/);
+    assert.match(source,/dielectricF0/);
+    assert.match(source,/uMaterialIor|waterParams\.w/);
+    assert.match(source,/glassAbsorption/);
+    assert.match(source,/groundMask=.*geometricNormal/);
+    assert.match(source,/planarRadiance\*environmentFresnel/);
+  }
+});
+
+test("dry non-water materials bypass puddle noise and water heightfield loads",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/if\(uniforms\.surfaceParams\.y>0\.001&&groundMask>0\.001/);
+  assert.match(webgpu,/if\(waterFilm>0\.001&&\(uniforms\.surfaceParams\.z>0\.001\|\|puddleMask>0\.001\)\)/);
+  assert.match(webgl,/if\(uSurface\.y>0\.001&&groundMask>0\.001/);
+  assert.match(webgl,/if\(waterFilm>0\.001&&\(uSurface\.z>0\.001\|\|puddleMask>0\.001\)\)/);
 });
