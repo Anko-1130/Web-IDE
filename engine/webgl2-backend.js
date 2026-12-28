@@ -679,7 +679,7 @@ void main() {
   vec4 temporalReflection=vec4(0.0);
   vec3 currentViewPosition=vec3(0.0);
   vec3 currentViewNormal=vec3(0.0,0.0,1.0);
-  if(rawDepth<0.999999&&metallic>=0.0&&roughness<0.88) {
+  if(rawDepth<0.999999&&roughness<0.88) {
     currentViewPosition=reconstructViewPosition(vUv,rawDepth);
     currentViewNormal=decodeOctahedral(normalData.xy);
     temporalReflection=traceSSR(vUv,currentViewPosition+currentViewNormal*0.035,
