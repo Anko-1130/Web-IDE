@@ -643,6 +643,11 @@ export function initializeEditorWorkspace(root = document) {
       fogColor:engine.scene.fogColor,
       fogDensity:engine.scene.fogDensity,
       environmentIntensity:engine.scene.environmentIntensity,
+      planarReflection:engine.scene.planarReflection?{
+        enabled:engine.scene.planarReflection.enabled,
+        plane:[...engine.scene.planarReflection.plane],
+        weight:engine.scene.planarReflection.weight
+      }:null,
       animations:[...engine.animationClips.values()].filter(clip=>
         clip.channels.every(channel=>sceneObjects.includes(channel.targetObject))
       )
@@ -704,6 +709,7 @@ export function initializeEditorWorkspace(root = document) {
     }
     engine.scene.fogDensity=settings.fogDensity??engine.scene.fogDensity;
     engine.scene.environmentIntensity=settings.environmentIntensity??engine.scene.environmentIntensity;
+    engine.setPlanarReflection?.(settings.planarReflection||null);
     assetRecords.meshes=[];
     assetRecords.textures=[];
     assetRecords.audio=[];
