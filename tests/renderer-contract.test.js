@@ -817,3 +817,24 @@ test("SSR uses GGX roughness sampling and validates reconstructed hit position a
   assert.match(webgpu,/let ssrDirection=sampleGgxReflection/);
   assert.match(webgl,/vec3 ssrDirection=sampleGgxReflection/);
 });
+
+
+test("color grading is evaluated before tone mapping on WebGPU and WebGL2",async()=>{
+  const [webgpu,webgl,renderer]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),
+    readEngineFile("webgl2-backend.js"),
+    readEngineFile("renderer.js")
+  ]);
+  assert.match(webgpu,/applyColorGrading\(\(color\*ao\+bloom\)\*max\(settings\.depth\.y/);
+  assert.match(webgl,/applyColorGrading\(\(color\*ao\+bloom\)\*max\(uExposure/);
+  for(const shader of [webgpu,webgl]){
+    assert.match(shader,/colorLift|uColorLift/);
+    assert.match(shader,/colorGamma|uColorGamma/);
+    assert.match(shader,/colorGain|uColorGain/);
+  }
+  assert.match(webgpu,/postValues\.set\(\[lift\[0\],lift\[1\],lift\[2\],grading\.saturation\?\?1\],80\)/);
+  assert.match(webgpu,/createBuffer\(\{size:384,usage:GPUBufferUsage\.UNIFORM/);
+  assert.match(webgl,/uColorLift/);
+  assert.match(renderer,/setColorGrading\(settings=\{\}\)/);
+  assert.match(renderer,/resetColorGrading\(\)/);
+});
