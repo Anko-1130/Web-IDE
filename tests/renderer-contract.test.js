@@ -152,7 +152,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
   assert.match(webgpu,/minBindingSize:784/);
   assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:784/);
   assert.match(webgpu,/size:784/);
-  assert.match(webgpu,/new Float32Array\(192\)/);
+  assert.match(webgpu,/new Float32Array\(196\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
   assert.match(geometry,/data\.length \/ 8/);
@@ -391,8 +391,8 @@ test("box-projected reflection probe metadata is connected to both material shad
   assert.match(webgpu,/reflectionProbeBoundsMin: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
   assert.match(webgpu,/minBindingSize:784/);
-  assert.match(webgpu,/offset:0,size:768/);
-  assert.match(webgpu,/new Float32Array\(192\)/);
+  assert.match(webgpu,/offset:0,size:784/);
+  assert.match(webgpu,/new Float32Array\(196\)/);
   assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMin/);
   assert.match(webgl,/uniform vec4 uReflectionProbeBoundsMax/);
