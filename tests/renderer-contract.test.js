@@ -149,9 +149,9 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("geometry.js"),
     readEngineFile("renderer.js")
   ]);
-  assert.match(webgpu,/minBindingSize:768/);
+  assert.match(webgpu,/minBindingSize:784/);
   assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:768/);
-  assert.match(webgpu,/size:768/);
+  assert.match(webgpu,/size:784/);
   assert.match(webgpu,/new Float32Array\(192\)/);
   assert.match(webgpu,/arrayStride:32/);
   assert.match(webgl,/false,32,24/);
@@ -205,7 +205,7 @@ test("both renderers consume clustered-light lists without a fixed shader light 
   assert.match(webgpu,/ensureClusterBuffer\(kind,requiredBytes\)/);
   assert.match(webgpu,/maxStorageBufferBindingSize/);
   assert.match(webgpu,/no lights are silently discarded/);
-  assert.match(webgpu,/minBindingSize:768/);
+  assert.match(webgpu,/minBindingSize:784/);
   assert.match(webgl,/uniform sampler2D uClusterLightData/);
   assert.match(webgl,/uniform highp usampler2D uClusterRangeTexture/);
   assert.match(webgl,/uniform highp usampler2D uClusterIndexTexture/);
@@ -390,7 +390,7 @@ test("box-projected reflection probe metadata is connected to both material shad
   assert.match(webgpu,/reflectionProbePosition: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMin: vec4<f32>/);
   assert.match(webgpu,/reflectionProbeBoundsMax: vec4<f32>/);
-  assert.match(webgpu,/minBindingSize:768/);
+  assert.match(webgpu,/minBindingSize:784/);
   assert.match(webgpu,/offset:0,size:768/);
   assert.match(webgpu,/new Float32Array\(192\)/);
   assert.match(webgl,/uniform vec4 uReflectionProbePosition/);
@@ -647,7 +647,7 @@ test("world-space Radiance Cache is sampled by both material backends and update
   assert.match(webgpu,/@group\(0\) @binding\(13\) var radianceCacheTexture: texture_3d/);
   assert.match(webgpu,/radianceCacheSampler/);
   assert.match(webgpu,/textureSampleLevel\(radianceCacheTexture/);
-  assert.match(webgpu,/minBindingSize:768/);
+  assert.match(webgpu,/minBindingSize:784/);
   assert.match(webgpu,/createRadianceCacheResources\(\)/);
   assert.match(webgpu,/uploadRadianceCache\(scene\)/);
   assert.match(webgpu,/data\.set\(\[material\.waterDroplet\?1:0,material\.normalScale\?\?1,material\.occlusionStrength\?\?1,materialOptics\.ior\],188\)/);
@@ -735,4 +735,26 @@ test("dry non-water materials bypass puddle noise and water heightfield loads",a
   assert.match(webgpu,/if\(waterFilm>0\.001&&\(uniforms\.surfaceParams\.z>0\.001\|\|puddleMask>0\.001\)\)/);
   assert.match(webgl,/if\(uSurface\.y>0\.001&&groundMask>0\.001/);
   assert.match(webgl,/if\(waterFilm>0\.001&&\(uSurface\.z>0\.001\|\|puddleMask>0\.001\)\)/);
+});
+
+test("clearcoat and spectral thin-film coatings are evaluated by both rendering backends",async()=>{
+  const [webgpu,webgl,batching,materials]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js"),
+    readEngineFile("batching.js"),readEngineFile("material-models.js")
+  ]);
+  for(const shader of [webgpu,webgl]){
+    assert.match(shader,/thinFilmChannel/);
+    assert.match(shader,/thinFilmReflectance/);
+    assert.match(shader,/materialExtras/);
+    assert.match(shader,/clearcoat/);
+    assert.match(shader,/coatRoughness/);
+    assert.match(shader,/coatAttenuation/);
+  }
+  assert.match(webgpu,/minBindingSize:784/);
+  assert.match(webgpu,/new Float32Array\(196\)/);
+  assert.match(webgpu,/data\.set\(\[\s*Math\.max\(0,Math\.min\(1,Number\(material\.clearcoat\)/);
+  assert.match(webgl,/uMaterialExtras/);
+  assert.match(batching,/clearcoatRoughness/);
+  assert.match(batching,/thinFilmThickness/);
+  assert.match(materials,/thinFilmReflectance/);
 });
