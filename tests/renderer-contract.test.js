@@ -730,6 +730,16 @@ test("both native shaders provide separate wood anisotropy, glass and water diel
   }
 });
 
+test("metal material model does not enter the water transmission and wave-simulation shader path",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/waterModel=surfaceModel>2\.5&&surfaceModel<3\.5/);
+  assert.match(webgl,/waterModel=surfaceModel>2\.5&&surfaceModel<3\.5/);
+  assert.match(webgpu,/metallic=select\(rawMetallic,0\.0,glassModel\|\|waterModel\)/);
+  assert.match(webgl,/metallic=\(glassModel\|\|waterModel\)\?0\.0:rawMetallic/);
+});
+
 test("degenerate UV tangent frames fall back to a finite orthonormal basis on both backends",async()=>{
   const [webgpu,webgl]=await Promise.all([
     readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
