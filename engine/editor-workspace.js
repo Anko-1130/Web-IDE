@@ -1274,7 +1274,12 @@ export function initializeEditorWorkspace(root = document) {
     if(kind==="surfaceModel"){
       try{
         selectedObject.surfaceModel=normalizeSurfaceModel(input.value);
-        if(selectedObject.surfaceModel==="wood"){
+        if(selectedObject.surfaceModel==="metal"){
+          selectedObject.metalness=1;
+          if(selectedObject.roughness===undefined)selectedObject.roughness=0.28;
+          if(selectedObject.anisotropy===undefined)selectedObject.anisotropy=0.2;
+          selectedObject.transmission=0;
+        }else if(selectedObject.surfaceModel==="wood"){
           selectedObject.metalness=0;
           if(selectedObject.anisotropy===undefined)selectedObject.anisotropy=0.72;
           if(selectedObject.transmission===undefined)selectedObject.transmission=0;
