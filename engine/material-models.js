@@ -42,7 +42,7 @@ export function resolveMaterialOptics(material={}){
 /** Exact unpolarized dielectric Fresnel reflectance for an air/material interface. */
 export function fresnelDielectric(cosIncident,ior){
   const cosine=bounded(cosIncident,0,1,1,"cosIncident");
-  const index=bounded(ior,1.0001,2.5,1.5,"ior");
+  const index=bounded(ior,1,2.5,1.5,"ior");
   const sinTransmittedSquared=(1-cosine*cosine)/(index*index);
   if(sinTransmittedSquared>=1)return 1;
   const cosTransmitted=Math.sqrt(Math.max(0,1-sinTransmittedSquared));
