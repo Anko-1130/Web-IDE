@@ -381,7 +381,7 @@ const FRAGMENT_SHADER = [
 "  woodTangent=normalize(woodTangent);",
 "  float surfaceModel=uMaterial.z;",
 "  bool glassModel=surfaceModel>1.5&&surfaceModel<2.5;",
-"  bool waterModel=surfaceModel>2.5;",
+"  bool waterModel=surfaceModel>2.5&&surfaceModel<3.5;",
 "  bool woodModel=surfaceModel>0.5&&surfaceModel<1.5;",
 "  if(woodModel){",
 "    float warp=valueNoise(vUv*vec2(5.0,17.0));",
