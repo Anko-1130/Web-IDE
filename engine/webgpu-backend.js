@@ -2579,7 +2579,7 @@ export class WebGPUBackend {
       this.clusteredLighting=this.updateClusteredLighting(scene,captureCamera.view,captureCamera.projection||projection);
       const captureSettings={camera:captureCamera};
       for(const batch of colorBatches){
-        if(batch.transparent) continue;
+        if(batch.transparent||batch.material?.surfaceModel==="water") continue;
         const resource=this.getBatchResource(batch);
         this.writeBatchUniform(resource,scene,viewProjection,viewMatrix,cameraPosition,cascades,batch.material,captureSettings);
       }
