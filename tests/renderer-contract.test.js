@@ -730,6 +730,18 @@ test("both native shaders provide separate wood anisotropy, glass and water diel
   }
 });
 
+test("degenerate UV tangent frames fall back to a finite orthonormal basis on both backends",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/dot\(tangent,tangent\)<1e-8/);
+  assert.match(webgpu,/tangent=normalize\(tangent\)/);
+  assert.match(webgpu,/bitangent=normalize\(cross\(n,tangent\)\)\*handedness/);
+  assert.match(webgl,/dot\(tangent,tangent\)<1e-8/);
+  assert.match(webgl,/tangent=normalize\(tangent\)/);
+  assert.match(webgl,/bitangent=normalize\(cross\(normal,tangent\)\)\*handedness/);
+});
+
 test("dry non-water materials bypass puddle noise and water heightfield loads",async()=>{
   const [webgpu,webgl]=await Promise.all([
     readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
