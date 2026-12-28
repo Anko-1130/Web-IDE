@@ -11,7 +11,7 @@ test("surface model selection is explicit and rejects unknown workflows",()=>{
   assert.equal(surfaceModelCode("wood"),1);
   assert.equal(surfaceModelCode("metal"),4);
   assert.equal(surfaceModelCode("glass"),2);
-  assert.throws(()=>normalizeSurfaceModel("metal"),/Unsupported material surface model/);
+  assert.throws(()=>normalizeSurfaceModel("vibranium"),/Unsupported material surface model/);
 });
 
 test("material optics default opaque materials to zero transmission and water droplets to water IOR",()=>{
