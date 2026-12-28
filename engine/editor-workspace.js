@@ -1245,11 +1245,13 @@ export function initializeEditorWorkspace(root = document) {
           if(selectedObject.transmission===undefined)selectedObject.transmission=1;
         }else if(selectedObject.surfaceModel==="water"){
           selectedObject.metalness=0;
-          selectedObject.roughness=Math.max(0.045,Math.min(1,selectedObject.roughness??0.045));
+          selectedObject.roughness=0.045;
           selectedObject.ior=1.333;
           selectedObject.transmission=1;
-          selectedObject.waterAbsorptionColor=selectedObject.waterAbsorptionColor||[0.12,0.045,0.018];
-          selectedObject.rippleStrength=selectedObject.rippleStrength??1;
+          selectedObject.wetness=1;
+          selectedObject.waterAbsorptionColor=[0.12,0.045,0.018];
+          selectedObject.rippleStrength=1;
+          selectedObject.planarReflectionWeight=1;
         }
       }catch(error){toast("材質モデルを変更できません："+error.message);}
       updateInspector(selectedObject);
