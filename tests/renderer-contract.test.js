@@ -798,3 +798,22 @@ test("split-sum BRDF integration is sampled by both PBR backends without adding 
   assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uLtcAmplitude,11\)/);
   assert.doesNotMatch(webgl,/uniform sampler2D uBrdfIntegrationLut/);
 });
+
+
+test("SSR uses GGX roughness sampling and validates reconstructed hit position and facing normals on both backends",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  for(const shader of [webgpu,webgl]){
+    assert.match(shader,/sampleGgxReflection/);
+    assert.match(shader,/ssrHash21/);
+    assert.match(shader,/hitFacing/);
+    assert.match(shader,/positionTolerance/);
+    assert.match(shader,/reconstructedHit/);
+    assert.match(shader,/smoothstep\(0\.01,0\.28,hitFacing\)/);
+  }
+  assert.match(webgpu,/textureLoad\(normalTexture,hitCoord,0\)/);
+  assert.match(webgl,/texelFetch\(uNormalTexture,hitCoord,0\)/);
+  assert.match(webgpu,/let ssrDirection=sampleGgxReflection/);
+  assert.match(webgl,/vec3 ssrDirection=sampleGgxReflection/);
+});
