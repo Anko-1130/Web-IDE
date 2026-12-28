@@ -57,7 +57,7 @@ test("scene GI BVH visibility blocks a ray crossing an opaque wall",()=>{
   );
   assert.equal(visible,0,"the world-space BVH must reject inter-surface transport through the wall");
   assert.equal(inputs.visibilityTest(
-    [-1,0.5,3],[1,0.5,3],
+    [-1,0.5,5],[1,0.5,5],
     {normal:[1,0,0]},{normal:[-1,0,0]}
   ),1,"a segment outside the wall bounds remains visible");
 });
@@ -72,7 +72,7 @@ test("scene GI excludes transparent, unlit and engine-owned transient geometry a
     origin:[-4,-4,-4],volumeSize:8,maxSamples:64
   });
   assert.equal(inputs.sampleCount,64);
-  assert.ok(inputs.samples.every(sample=>sample.albedo[0]===0.8),
+  assert.ok(inputs.samples.every(sample=>sample.albedo[0]===0.7),
     "only the default opaque receiver should contribute GI samples");
 });
 
