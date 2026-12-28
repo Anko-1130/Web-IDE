@@ -91,6 +91,7 @@ export class WaterSurfaceSimulation {
     this.accumulator = 0;
     this.rainImpactAccumulator = 0;
     this.totalImpacts = 0;
+    this.cachedEnergy = 0;
     this.windX = 0;
     this.windZ = 0;
   }
@@ -120,7 +121,10 @@ export class WaterSurfaceSimulation {
         const x = wrap(Math.round(centerX) + dx, this.size);
         const y = wrap(Math.round(centerY) + dz, this.size);
         const index = y * this.size + x;
-        this.velocity[index] += impulse * weight;
+        const previousVelocity=this.velocity[index];
+        const nextVelocity=previousVelocity+impulse*weight;
+        this.velocity[index]=nextVelocity;
+        this.cachedEnergy+=nextVelocity*nextVelocity-previousVelocity*previousVelocity;
         this.foam[index] = Math.min(1, this.foam[index] + Math.min(1, Math.abs(impulse) * weight * 0.34));
       }
     }
@@ -170,6 +174,7 @@ export class WaterSurfaceSimulation {
     const foamDecay=Math.exp(-1.15*dt);
     const maximumFlow=this.waveSpeed*1.5;
     const maximumFlowSquared=maximumFlow*maximumFlow;
+    let nextEnergy=0;
     for (let y = 0; y < size; y++) {
       const row = y * size;
       const northRow = (y === 0 ? size - 1 : y - 1) * size;
@@ -207,6 +212,7 @@ export class WaterSurfaceSimulation {
         }
         nextVelocity[index] = nextSpeed;
         nextHeight[index] = nextValue;
+        nextEnergy+=nextSpeed*nextSpeed+c2*nextValue*nextValue*inverseCellSquared;
         nextFlowX[index]=nextSurfaceFlowX;
         nextFlowZ[index]=nextSurfaceFlowZ;
         nextFoam[index] = nextFoamValue;
@@ -222,6 +228,7 @@ export class WaterSurfaceSimulation {
     this.nextFlowX=flowX;
     this.nextFlowZ=flowZ;
     this.nextFoam = foam;
+    this.cachedEnergy=nextEnergy;
     this.elapsed += dt;
   }
 
@@ -265,7 +272,7 @@ export class WaterSurfaceSimulation {
       elapsed: this.elapsed,
       steps,
       impacts: this.totalImpacts,
-      activeEnergy: this.energy(),
+      activeEnergy: this.cachedEnergy,
       pendingSplashCount:this.pendingSplashEvents.length,
       windX,
       windZ
