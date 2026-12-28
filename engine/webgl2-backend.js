@@ -362,7 +362,7 @@ const FRAGMENT_SHADER = [
 "  return surfaceColor*transmittance+inScattering;",
 "}",
 "vec3 srgbToLinearMap(vec3 value) { vec3 low=value/12.92; vec3 high=pow((value+0.055)/1.055,vec3(2.4)); return mix(high,low,lessThanEqual(value,vec3(0.04045))); }",
-"mat3 materialTangentFrame(vec3 normal,vec3 position,vec2 uv) { vec3 dpdx=dFdx(position); vec3 dpdy=dFdy(position); vec2 duvdx=dFdx(uv); vec2 duvdy=dFdy(uv); vec3 dpdyPerp=cross(dpdy,normal); vec3 dpdxPerp=cross(normal,dpdx); vec3 tangent=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x; vec3 bitangent=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y; float invMax=inversesqrt(max(dot(tangent,tangent),dot(bitangent,bitangent))); return mat3(tangent*invMax,bitangent*invMax,normal); }",
+"mat3 materialTangentFrame(vec3 normal,vec3 position,vec2 uv) { vec3 dpdx=dFdx(position),dpdy=dFdy(position); vec2 duvdx=dFdx(uv),duvdy=dFdy(uv); vec3 dpdyPerp=cross(dpdy,normal),dpdxPerp=cross(normal,dpdx); vec3 tangentRaw=dpdyPerp*duvdx.x+dpdxPerp*duvdy.x,bitangentRaw=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y; vec3 tangent=tangentRaw-normal*dot(normal,tangentRaw); if(dot(tangent,tangent)<1e-8){vec3 fallbackAxis=abs(normal.z)<0.9?vec3(0,0,1):vec3(0,1,0);tangent=cross(fallbackAxis,normal);} tangent=normalize(tangent); float handedness=dot(bitangentRaw,bitangentRaw)>1e-8&&dot(cross(normal,tangent),bitangentRaw)<0.0?-1.0:1.0; vec3 bitangent=normalize(cross(normal,tangent))*handedness; return mat3(tangent,bitangent,normal); }",
 "void main() {",
 "  vec4 baseColor=uBaseColor;",
 "  vec4 baseMap=texture(uMaterialMaps,vec3(vUv,0.0)); baseColor.rgb*=srgbToLinearMap(baseMap.rgb); baseColor.a*=baseMap.a;",
