@@ -118,20 +118,24 @@ test("scene persistence round-trips wood, glass and water optics and reflection 
   const glass=object("Glass","glass");
   Object.assign(glass,{surfaceModel:"glass",metalness:0,roughness:0.08,ior:1.52,transmission:0.96,
     waterAbsorptionColor:[0.04,0.015,0.008],planarReflectionWeight:0.85});
+  const metal=object("Brushed Metal","metal");
+  Object.assign(metal,{surfaceModel:"metal",metalness:1,roughness:0.28,anisotropy:0.2});
   const water=object("Water","water");
   Object.assign(water,{surfaceModel:"water",metalness:0,roughness:0.045,ior:1.333,transmission:1,
     waterAbsorptionColor:[0.12,0.045,0.018],rippleStrength:1,planarReflectionWeight:1});
-  const restored=deserializeScene(serializeScene({objects:[wood,glass,water],planarReflection:{
+  const restored=deserializeScene(serializeScene({objects:[wood,glass,metal,water],planarReflection:{
     enabled:true,plane:[0,1,0,-2.5],weight:0.9,waterSurfaceId:"water"
   }}));
-  assert.deepEqual(restored.map(item=>item.surfaceModel),["wood","glass","water"]);
+  assert.deepEqual(restored.map(item=>item.surfaceModel),["wood","glass","metal","water"]);
+  assert.equal(restored[2].metalness,1);
+  assert.equal(restored[2].anisotropy,0.2);
   assert.equal(restored[0].anisotropy,0.78);
   assert.equal(restored[1].ior,1.52);
   assert.equal(restored[1].transmission,0.96);
   assert.deepEqual(restored[1].waterAbsorptionColor,[0.04,0.015,0.008]);
   assert.equal(restored[1].planarReflectionWeight,0.85);
-  assert.deepEqual(restored[2].waterAbsorptionColor,[0.12,0.045,0.018]);
-  assert.equal(restored[2].planarReflectionWeight,1);
+  assert.deepEqual(restored[3].waterAbsorptionColor,[0.12,0.045,0.018]);
+  assert.equal(restored[3].planarReflectionWeight,1);
   assert.deepEqual(restored.sceneSettings.planarReflection,{
     enabled:true,plane:[0,1,0,-2.5],weight:0.9,waterSurfaceId:"water"
   });
