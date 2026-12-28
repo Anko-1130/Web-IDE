@@ -9,13 +9,13 @@ const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 
 const OBJECT_FIELDS = [
   "name", "position", "rotation", "rotationQuaternion", "scale", "localMatrix", "color", "opacity",
-  "metalness", "roughness", "emissiveColor", "emissiveIntensity", "unlit",
+  "metalness", "roughness", "emissiveColor", "emissiveIntensity", "unlit", "surfaceModel",
   "visible", "castShadow", "receiveShadow", "wetness", "puddleStrength",
   "rippleStrength", "normalScale", "occlusionStrength", "alphaMode", "alphaCutoff",
   "doubleSided", "assetSource", "webideCreated", "baseColorMap", "normalMap",
   "metallicRoughnessMap", "emissiveMap", "occlusionMap", "transmission",
   "ior", "clearcoat", "clearcoatRoughness", "anisotropy", "thinFilmThickness",
-  "waterDroplet", "waterAbsorptionColor", "scriptSource", "scriptName"
+  "waterDroplet", "waterAbsorptionColor", "planarReflectionWeight", "scriptSource", "scriptName"
 ];
 
 function copyVector(value, length = 3) {
