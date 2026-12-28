@@ -18,6 +18,7 @@ import { validateReflectionProbe,validateReflectionProbes } from "./reflection-p
 import { validateAreaLight } from "./ltc-area-lights.js";
 import { createPlanarReflectionCamera, normalizePlanarReflectionPlane } from "./planar-reflections.js";
 import { WorldRadianceCache } from "./radiance-cache.js";
+import { buildSceneRadianceInputs } from "./scene-radiance.js";
 import { updateWorldTransforms, setObjectParent as reparentSceneObject, getWorldPosition } from "./scene-transform.js";
 import { AudioAssetManager } from "./audio-assets.js";
 import { sampleAnimationChannel, composeQuaternionMatrix, deformSkinnedGeometry } from "./animation.js";
@@ -65,7 +66,10 @@ export class EngineRenderer {
     this.radianceCacheSamples=null;
     this.radianceCacheVisibilityTest=null;
     this.radianceCacheBounceCount=4;
-    this.radianceCacheUpdateInterval=0.25;
+    this.radianceCacheAutomatic=true;
+    this.radianceCacheAutoOptions={maxSamples:768,bounceCount:4,updateInterval:1.0};
+    this.radianceCacheRefreshPending=false;
+    this.radianceCacheUpdateInterval=1.0;
     this.radianceCacheAccumulator=0;
     this.radianceCacheOrigin=[-16,-16,-16];
     this.scene.radianceCacheVolume=null;
@@ -784,7 +788,6 @@ export class EngineRenderer {
     },rainImpacts);
     this.updateWaterDropletEffects(deltaSeconds);
     this.updateWaterSplashEffects(deltaSeconds);
-    this.updateRadianceCache(deltaSeconds);
     this.scene.waterSurfaceHeight = this.waterSurface.height;
     this.scene.waterSurfaceFoam = this.waterSurface.foam;
     this.scene.weather.timeSeconds = this.rainSystem.elapsed;
@@ -795,6 +798,7 @@ export class EngineRenderer {
     this.updateAnimations(deltaSeconds);
     updateWorldTransforms(this.scene.objects,seconds);
     this.updateSkinnedMeshes();
+    this.updateRadianceCache(deltaSeconds,seconds);
     this.updateAudioEmitters();
     this.updateVisibleObjects();
     this.lastRenderBatches = this.batcher.build(this.scene.objects, seconds, this.cameraPosition, this.visibleObjects);
@@ -834,7 +838,70 @@ export class EngineRenderer {
     return ()=>this.frameCallbacks.delete(callback);
   }
 
+  enableAutomaticGI({maxSamples=768,bounceCount=4,updateInterval=1.0}={}) {
+    if(!Number.isInteger(maxSamples)||maxSamples<16||maxSamples>8192) throw new RangeError("Automatic GI maxSamples must be in [16, 8192].");
+    if(!Number.isInteger(bounceCount)||bounceCount<1||bounceCount>4) throw new RangeError("Automatic GI bounceCount must be in [1, 4].");
+    if(!Number.isFinite(updateInterval)||updateInterval<0.25||updateInterval>5) throw new RangeError("Automatic GI updateInterval must be in [0.25, 5] seconds.");
+    this.radianceCacheAutoOptions={maxSamples,bounceCount,updateInterval};
+    this.radianceCacheAutomatic=true;
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheBounceCount=bounceCount;
+    this.radianceCacheUpdateInterval=updateInterval;
+    this.radianceCacheAccumulator=updateInterval;
+    this.radianceCache.clear();
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+    return true;
+  }
+
+  disableAutomaticGI() {
+    this.radianceCacheAutomatic=false;
+    this.radianceCacheSamples=null;
+    this.radianceCacheVisibilityTest=null;
+    this.radianceCacheRefreshPending=false;
+    this.radianceCache.clear();
+    this.scene.radianceCacheVolume=null;
+    this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+    return true;
+  }
+
+  refreshAutomaticGI(timeSeconds=this.rainSystem.elapsed) {
+    const nextOrigin=this.radianceCacheOrigin.slice();
+    const margin=5;
+    let recenter=false;
+    for(let axis=0;axis<3;axis++){
+      const coordinate=this.cameraPosition[axis];
+      if(coordinate<nextOrigin[axis]+margin||coordinate>nextOrigin[axis]+32-margin){
+        nextOrigin[axis]=Math.floor(coordinate-16);
+        recenter=true;
+      }
+    }
+    if(recenter){
+      this.radianceCache.clear();
+      this.radianceCacheOrigin=nextOrigin;
+    }
+    const inputs=buildSceneRadianceInputs(this.scene,{
+      origin:this.radianceCacheOrigin,
+      volumeSize:32,
+      maxSamples:this.radianceCacheAutoOptions.maxSamples,
+      timeSeconds
+    });
+    this.radianceCacheSamples=inputs.samples;
+    this.radianceCacheVisibilityTest=inputs.visibilityTest;
+    this.radianceCacheBounceCount=this.radianceCacheAutoOptions.bounceCount;
+    this.radianceCacheUpdateInterval=this.radianceCacheAutoOptions.updateInterval;
+    if(inputs.sampleCount===0){
+      this.radianceCache.clear();
+      this.scene.radianceCacheVolume=null;
+      this.scene.radianceCacheVersion=(this.scene.radianceCacheVersion||0)+1;
+      return 0;
+    }
+    return this.refreshRadianceCache();
+  }
+
   setRadianceCacheSamples(samples,{visibilityTest=null,bounceCount=4,updateInterval=0.25,origin=[-16,-16,-16]}={}) {
+    this.radianceCacheAutomatic=false;
     if(!Array.isArray(samples)) throw new TypeError("Radiance cache samples must be an array.");
     if(typeof visibilityTest!=="function") throw new TypeError("Radiance cache rendering requires a visibilityTest callback to prevent unoccluded light leaks.");
     if(!Number.isInteger(bounceCount)||bounceCount<1||bounceCount>4) throw new RangeError("Radiance cache bounceCount must be in [1, 4].");
@@ -866,15 +933,34 @@ export class EngineRenderer {
     return count;
   }
 
-  updateRadianceCache(deltaSeconds) {
-    if(!this.radianceCacheSamples) return;
+  updateRadianceCache(deltaSeconds,timeSeconds=this.rainSystem.elapsed) {
     this.radianceCacheAccumulator+=Math.max(0,Math.min(0.1,deltaSeconds));
-    if(this.radianceCacheAccumulator<this.radianceCacheUpdateInterval) return;
+    if(this.radianceCacheAutomatic){
+      if(this.radianceCacheRefreshPending||this.radianceCacheAccumulator<this.radianceCacheUpdateInterval)return;
+      this.radianceCacheAccumulator%=this.radianceCacheUpdateInterval;
+      this.radianceCacheRefreshPending=true;
+      const refresh=()=>{
+        try{
+          if(this.disposed||!this.radianceCacheAutomatic)return;
+          this.refreshAutomaticGI(timeSeconds);
+        }catch(error){
+          this.onState({status:"warning",message:"自動GIの更新に失敗しました："+error.message});
+        }finally{
+          this.radianceCacheRefreshPending=false;
+        }
+      };
+      if(typeof requestIdleCallback==="function")requestIdleCallback(refresh,{timeout:900});
+      else setTimeout(refresh,0);
+      return;
+    }
+    if(!this.radianceCacheSamples)return;
+    if(this.radianceCacheAccumulator<this.radianceCacheUpdateInterval)return;
     this.radianceCacheAccumulator%=this.radianceCacheUpdateInterval;
     this.refreshRadianceCache();
   }
 
   clearRadianceCache() {
+    this.radianceCacheAutomatic=false;
     this.radianceCache.clear();
     this.radianceCacheSamples=null;
     this.radianceCacheVisibilityTest=null;
