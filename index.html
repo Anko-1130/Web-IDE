@@ -358,6 +358,8 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
 @media(max-width:380px){.project-name{max-width:84px}.mode-button{min-width:47px;padding:0 6px}.transport-controls{gap:2px}.tool-button{width:28px;min-width:28px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 
+.material-optics-triplet{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.material-optics-triplet input{min-width:0;width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body data-mode="code">
@@ -537,6 +539,10 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <div class="property-row"><label>屈折率（IOR）</label><input class="value-input material-number-input" type="number" min="1.0001" max="2.5" step="0.001" data-material-kind="ior" value="1.500" aria-label="屈折率"></div>
             <div class="property-row"><label>透過率</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="transmission" value="0" aria-label="透過率"></div>
             <div class="property-row"><label>異方性</label><input class="value-input material-number-input" type="number" min="0" max="0.95" step="0.01" data-material-kind="anisotropy" value="0" aria-label="異方性"></div>
+            <div class="property-row"><label>クリアコート</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="clearcoat" value="0" aria-label="クリアコート強度"></div>
+            <div class="property-row"><label>コート粗さ</label><input class="value-input material-number-input" type="number" min="0.045" max="1" step="0.01" data-material-kind="clearcoatRoughness" value="0.1" aria-label="クリアコート粗さ"></div>
+            <div class="property-row"><label>薄膜厚（nm）</label><input class="value-input material-number-input" type="number" min="0" max="2000" step="10" data-material-kind="thinFilmThickness" value="0" aria-label="薄膜厚"></div>
+            <div class="property-row"><label>吸収係数（RGB）</label><div class="material-optics-triplet"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionR" value="0.12" aria-label="赤色吸収係数"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionG" value="0.045" aria-label="緑色吸収係数"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionB" value="0.018" aria-label="青色吸収係数"></div></div>
             <div class="property-row"><label>金属度</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="metalness" value="0.20" aria-label="金属度"></div>
             <div class="property-row"><label>粗さ</label><input class="value-input material-number-input" type="number" min="0.045" max="1" step="0.01" data-material-kind="roughness" value="0.38" aria-label="粗さ"></div>
             <div class="property-row"><label>発光強度</label><input class="value-input material-number-input" type="number" min="0" max="100" step="0.1" data-material-kind="emissiveIntensity" value="0" aria-label="発光強度"></div>
@@ -600,6 +606,10 @@ button{transition:background-color .12s ease,border-color .12s ease,color .12s e
             <div class="property-row"><label>屈折率（IOR）</label><input class="value-input material-number-input" type="number" min="1.0001" max="2.5" step="0.001" data-material-kind="ior" value="1.500" aria-label="屈折率"></div>
             <div class="property-row"><label>透過率</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="transmission" value="0" aria-label="透過率"></div>
             <div class="property-row"><label>異方性</label><input class="value-input material-number-input" type="number" min="0" max="0.95" step="0.01" data-material-kind="anisotropy" value="0" aria-label="異方性"></div>
+            <div class="property-row"><label>クリアコート</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="clearcoat" value="0" aria-label="クリアコート強度"></div>
+            <div class="property-row"><label>コート粗さ</label><input class="value-input material-number-input" type="number" min="0.045" max="1" step="0.01" data-material-kind="clearcoatRoughness" value="0.1" aria-label="クリアコート粗さ"></div>
+            <div class="property-row"><label>薄膜厚（nm）</label><input class="value-input material-number-input" type="number" min="0" max="2000" step="10" data-material-kind="thinFilmThickness" value="0" aria-label="薄膜厚"></div>
+            <div class="property-row"><label>吸収係数（RGB）</label><div class="material-optics-triplet"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionR" value="0.12" aria-label="赤色吸収係数"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionG" value="0.045" aria-label="緑色吸収係数"><input class="value-input material-number-input" type="number" min="0" max="10" step="0.01" data-material-kind="absorptionB" value="0.018" aria-label="青色吸収係数"></div></div>
         <div class="property-row"><label>金属度</label><input class="value-input material-number-input" type="number" min="0" max="1" step="0.01" data-material-kind="metalness" value="0.20" aria-label="金属度"></div>
         <div class="property-row"><label>粗さ</label><input class="value-input material-number-input" type="number" min="0.045" max="1" step="0.01" data-material-kind="roughness" value="0.38" aria-label="粗さ"></div>
         <div class="property-row"><label>発光強度</label><input class="value-input material-number-input" type="number" min="0" max="100" step="0.1" data-material-kind="emissiveIntensity" value="0" aria-label="発光強度"></div>
