@@ -2,6 +2,7 @@ import { floatToHalf } from "./half-float.js";
 import { buildClusteredLightLists } from "./clustered-lighting.js";
 import { WATER_FIELD_SIZE } from "./water-surface.js";
 import { mat4Invert } from "./math.js";
+import { resolveMaterialOptics } from "./material-models.js";
 import { getLTCTables,LTC_TABLE_SIZE } from "./ltc-tables.js";
 
 const WGSL = `
@@ -156,6 +157,31 @@ fn geometrySmith(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,roughness:f32)->f32 {
   let lightTerm=sqrt(ndv*ndv*(1.0-alphaSquared)+alphaSquared);
   return 0.5/max(ndl*lightTerm+ndv*viewTerm,0.0001);
 }
+fn distributionAnisotropicGGX(n:vec3<f32>,h:vec3<f32>,t:vec3<f32>,b:vec3<f32>,roughness:f32,anisotropy:f32)->f32 {
+  let alpha=roughness*roughness;
+  let aspect=sqrt(1.0-0.9*anisotropy);
+  let ax=max(0.001,alpha/aspect);
+  let ay=max(0.001,alpha*aspect);
+  let ht=dot(h,t);
+  let hb=dot(h,b);
+  let hn=max(dot(h,n),0.0);
+  let q=ht*ht/(ax*ax)+hb*hb/(ay*ay)+hn*hn;
+  return 1.0/max(PI*ax*ay*q*q,0.000001);
+}
+fn lambdaAnisotropic(w:vec3<f32>,n:vec3<f32>,t:vec3<f32>,b:vec3<f32>,ax:f32,ay:f32)->f32 {
+  let wn=max(dot(w,n),0.0001);
+  let wt=dot(w,t);
+  let wb=dot(w,b);
+  let slope=(ax*ax*wt*wt+ay*ay*wb*wb)/(wn*wn);
+  return 0.5*(sqrt(1.0+max(0.0,slope))-1.0);
+}
+fn geometrySmithAnisotropic(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,t:vec3<f32>,b:vec3<f32>,roughness:f32,anisotropy:f32)->f32 {
+  let alpha=roughness*roughness;
+  let aspect=sqrt(1.0-0.9*anisotropy);
+  let ax=max(0.001,alpha/aspect);
+  let ay=max(0.001,alpha*aspect);
+  return 1.0/(1.0+lambdaAnisotropic(v,n,t,b,ax,ay)+lambdaAnisotropic(l,n,t,b,ax,ay));
+}
 fn encodeOctahedral(value:vec3<f32>)->vec2<f32>{
   let n=value/max(abs(value.x)+abs(value.y)+abs(value.z),0.00001);
   var p=n.xy;
@@ -180,15 +206,21 @@ fn puddleNoise(p0:vec2<f32>)->f32{
   for(var i=0;i<4;i=i+1){value+=valueNoise(p)*weight;p=p*2.03+vec2<f32>(17.1,9.2);weight*=0.5;}
   return value;
 }
-fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,metallic:f32,roughness:f32,radiance:vec3<f32>)->vec3<f32>{
+fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,metallic:f32,roughness:f32,radiance:vec3<f32>,tangent:vec3<f32>,anisotropy:f32)->vec3<f32>{
   let ndl=max(dot(n,l),0.0);
   if(ndl<=0.0){return vec3<f32>(0.0);}
   let ndv=max(dot(n,v),0.001);
   let h=normalize(v+l);
   let f0=mix(vec3<f32>(0.04),baseColor,metallic);
   let f=fresnelSchlick(max(dot(h,v),0.0),f0);
-  let d=distributionGGX(n,h,roughness);
-  let g=geometrySmith(n,v,l,roughness);
+  var d=distributionGGX(n,h,roughness);
+  var g=geometrySmith(n,v,l,roughness);
+  if(anisotropy>0.001){
+    let t=normalize(tangent-n*dot(n,tangent));
+    let b=normalize(cross(n,t));
+    d=distributionAnisotropicGGX(n,h,t,b,roughness,anisotropy);
+    g=geometrySmithAnisotropic(n,v,l,t,b,roughness,anisotropy);
+  }
   let specular=d*g*f;
   let kd=(vec3<f32>(1.0)-f)*(1.0-metallic);
   let eAverage=clamp(1.0-0.28*roughness,0.0,1.0);
@@ -519,16 +551,37 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let bitangent=dpdyPerp*duvdx.y+dpdxPerp*duvdy.y;
   let invMax=inverseSqrt(max(dot(tangent,tangent),dot(bitangent,bitangent)));
   n=normalize(mat3x3<f32>(tangent*invMax,bitangent*invMax,n)*normalize(tangentNormal));
-  let metallic=clamp(uniforms.material.x*metallicRoughnessMap.b,0.0,1.0);
+  var woodTangent=tangent-n*dot(n,tangent);
+  if(dot(woodTangent,woodTangent)<1e-8){woodTangent=normalize(cross(abs(n.y)<0.9?vec3<f32>(0.0,1.0,0.0):vec3<f32>(1.0,0.0,0.0),n));}
+  woodTangent=normalize(woodTangent);
+  let surfaceModel=uniforms.material.w;
+  let glassModel=surfaceModel>1.5;
+  let woodModel=surfaceModel>0.5&&surfaceModel<1.5;
+  if(woodModel){
+    let warp=valueNoise(input.uv*vec2<f32>(5.0,17.0));
+    let phase=input.uv.y*84.0+(warp-0.5)*8.0+sin(input.uv.x*13.0)*1.6;
+    let fine=valueNoise(vec2<f32>(input.uv.x*11.0,input.uv.y*260.0));
+    let antialias=1.0-smoothstep(0.08,0.65,fwidth(phase));
+    let bands=0.5+0.5*sin(phase*6.2831853);
+    let pores=smoothstep(0.42,0.78,fine);
+    let grain=mix(bands,pores,0.24);
+    let grainFactor=mix(0.78,1.12,grain);
+    baseColor=vec4<f32>(baseColor.rgb*grainFactor,baseColor.a);
+  }
+  let rawMetallic=clamp(uniforms.material.x*metallicRoughnessMap.b,0.0,1.0);
+  let metallic=select(rawMetallic,0.0,glassModel);
   let baseRoughness=clamp(uniforms.material.y*metallicRoughnessMap.g,0.045,1.0);
-  let groundMask=smoothstep(0.88,0.995,max(n.y,0.0));
+  let geometricNormal=normalize(input.worldNormal);
+  let groundMask=smoothstep(0.88,0.995,max(geometricNormal.y,0.0));
   let puddleField=puddleNoise(input.worldPosition.xz*0.22);
   let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
   let waterFilm=clamp(max(wetness,uniforms.waterParams.x),0.0,1.0);
-  let filmRoughness=max(0.045,baseRoughness*(1.0-0.78*waterFilm));
-  var roughness=filmRoughness;
+  let filmRoughness=mix(baseRoughness,0.065,waterFilm);
+  var roughness=filmRoughness+select(0.0,(1.0-smoothstep(0.15,0.85,0.5+0.5*sin(input.uv.y*520.0)))*0.055,woodModel);
+  let materialAnisotropy=select(0.0,clamp(uniforms.weatherParams.w,0.0,0.95),woodModel);
+  let pbrBaseColor=select(baseColor.rgb,vec3<f32>(0.0),glassModel);
   // Three traveling wave fields with distinct directions and wavelengths.
   // Analytic derivatives perturb the normal without finite-difference texture reads.
   let ripplePosition=input.worldPosition.xz;
@@ -561,7 +614,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   ));
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
-  let direct=evaluatePbrDirect(n,v,l,baseColor.rgb,metallic,roughness,vec3<f32>(3.2))*shadowVisibility(input,n,l);
+  let direct=evaluatePbrDirect(n,v,l,pbrBaseColor,metallic,roughness,vec3<f32>(3.2),woodTangent,materialAnisotropy)*shadowVisibility(input,n,l);
   var localDirect=vec3<f32>(0.0);
   let tilesX=max(u32(uniforms.clusterGrid.x),1u);
   let tilesY=max(u32(uniforms.clusterGrid.y),1u);
@@ -595,10 +648,10 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     if(directionType.w>0.5){
       spotFactor=smoothstep(cone.y,cone.x,dot(-localL,normalize(directionType.xyz)));
     }
-    localDirect+=evaluatePbrDirect(n,v,localL,baseColor.rgb,metallic,roughness,colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor);
+    localDirect+=evaluatePbrDirect(n,v,localL,pbrBaseColor,metallic,roughness,colorIntensity.rgb*colorIntensity.a*attenuation*spotFactor,woodTangent,materialAnisotropy);
   }
   let diffuseEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(n.y*0.5+0.5,0.0,1.0));
-  var ambient=baseColor.rgb*diffuseEnvironment*0.34;
+  var ambient=pbrBaseColor*diffuseEnvironment*0.34;
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
   let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
@@ -607,7 +660,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   ambient*=diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
-    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*baseColor.rgb*diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
+    ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*pbrBaseColor*diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
     specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
   }
   if(uniforms.radianceCacheOrigin.w>0.5){
@@ -615,7 +668,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let cacheUv=(input.worldPosition-uniforms.radianceCacheOrigin.xyz)/(cacheDimensions*uniforms.radianceCacheParams.x);
     if(all(cacheUv>=vec3<f32>(0.0))&&all(cacheUv<=vec3<f32>(1.0))){
       let cache=textureSampleLevel(radianceCacheTexture,radianceCacheSampler,cacheUv,0.0);
-      ambient+=baseColor.rgb*diffuseEnvironmentWeight*cache.rgb*(cache.a/3.14159265);
+      ambient+=pbrBaseColor*diffuseEnvironmentWeight*cache.rgb*(cache.a/3.14159265);
     }
   }
   let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,baseColor.rgb,metallic,roughness);
@@ -648,9 +701,13 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   var output:SceneOutput;
   output.color=vec4<f32>(color,baseColor.a);
   let reflectionNormal=normalize((uniforms.viewMatrix*vec4<f32>(n,0.0)).xyz);
-  output.normalData=vec4<f32>(encodeOctahedral(reflectionNormal),roughness,select(metallic,-1.0,baseColor.a<0.999));
+  let materialTransmission=clamp(max(uniforms.waterOptics.w,waterFilm),0.0,1.0);
+  let materialIor=clamp(uniforms.waterParams.w,1.0001,2.5);
+  let transmissive=materialTransmission>0.001||baseColor.a<0.999;
+  let glassAbsorption=uniforms.waterOptics.rgb+select(vec3<f32>(0.0),max(vec3<f32>(0.0),vec3<f32>(1.0)-baseColor.rgb)*0.45,glassModel);
+  output.normalData=vec4<f32>(encodeOctahedral(reflectionNormal),roughness,select(metallic,-materialIor,transmissive));
   output.reflection=vec4<f32>(specularEnvironment,1.0);
-  output.optics=vec4<f32>(uniforms.waterOptics.rgb,uniforms.waterOptics.w*waterFilm*(1.0-foamMask));
+  output.optics=vec4<f32>(glassAbsorption,materialTransmission*(1.0-foamMask));
   return output;
 }
 `;
@@ -2194,7 +2251,7 @@ export class WebGPUBackend {
     const color=material.color||[1,1,1];
     data.set([color[0],color[1],color[2],material.opacity??1],32);
     const textureId=material.baseColorMap?.id||material.baseColorMap||null;
-    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,1],36);
+    data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,materialOptics.modelCode],36);
     data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],40);
     data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],44);
     data.set(cascades.matrices[0],48);
@@ -2210,12 +2267,13 @@ export class WebGPUBackend {
     data.set([emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0],120);
     data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,Math.max(0,Math.min(1,material.reflectionProbeWeight??1))],124);
     const weather=scene.weather||{};
-    data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0],128);
+    const materialOptics=resolveMaterialOptics(material);
+    data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,materialOptics.anisotropy],128);
     const clusters=this.clusteredLighting;
     data.set([clusters.grid.tilesX,clusters.grid.tilesY,clusters.depthSlices,clusters.grid.tileSize],132);
     data.set([clusters.near,clusters.far,clusters.depthSlices/Math.log(clusters.far/clusters.near),clusters.grid.height],136);
     const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
-    data.set([Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1))],140);
+    data.set([Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),materialOptics.transmission],140);
     const probe=scene.reflectionProbe;
     if(probe){
       data.set([probe.position[0],probe.position[1],probe.position[2],probe.intensity],144);
@@ -2232,7 +2290,7 @@ export class WebGPUBackend {
     const cacheEnabled=scene.radianceCacheVolume instanceof Float32Array;
     data.set([scene.radianceCacheCellSize||1,32,32,32],180);
     data.set([cacheOrigin[0]||0,cacheOrigin[1]||0,cacheOrigin[2]||0,cacheEnabled?1:0],184);
-    data.set([material.waterDroplet?1:0,material.normalScale??1,material.occlusionStrength??1,0],188);
+    data.set([material.waterDroplet?1:0,material.normalScale??1,material.occlusionStrength??1,materialOptics.ior],188);
     this.device.queue.writeBuffer(buffer,0,data);
   }
 
