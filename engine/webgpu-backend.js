@@ -564,7 +564,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let antialias=1.0-smoothstep(0.08,0.65,fwidth(phase));
     let bands=0.5+0.5*sin(phase*6.2831853);
     let pores=smoothstep(0.42,0.78,fine);
-    let grain=mix(bands,pores,0.24);
+    let grain=mix(0.5,mix(bands,pores,0.24),antialias);
     let grainFactor=mix(0.78,1.12,grain);
     baseColor=vec4<f32>(baseColor.rgb*grainFactor,baseColor.a);
   }
@@ -671,7 +671,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
       ambient+=pbrBaseColor*diffuseEnvironmentWeight*cache.rgb*(cache.a/3.14159265);
     }
   }
-  let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,baseColor.rgb,metallic,roughness);
+  let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,pbrBaseColor,metallic,roughness);
   let boxProjection=boxProjectReflectionDirection(input.worldPosition,reflected);
   if(boxProjection.w>0.0&&uniforms.surfaceParams.w>0.0){
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
@@ -1152,10 +1152,34 @@ struct PostOutput {
     occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
   }
   let optics=textureLoad(opticsTexture,vec2<i32>(input.position.xy),0);
-  if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
+  if(optics.a>0.001&&rawDepth<0.999999){
     let waterPosition=reconstructViewPosition(input.uv,rawDepth);
-    let waterNormal=decodeOctahedral(normalData.xy);
-    var refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+    var interfaceNormal=decodeOctahedral(normalData.xy);
+    let incident=normalize(waterPosition);
+    let ior=clamp(abs(normalData.w),1.0001,2.5);
+    var etaIncident=1.0;
+    var etaTransmitted=ior;
+    if(dot(incident,interfaceNormal)>0.0){
+      interfaceNormal=-interfaceNormal;
+      etaIncident=ior;
+      etaTransmitted=1.0;
+    }
+    let eta=etaIncident/etaTransmitted;
+    let cosIncident=clamp(-dot(incident,interfaceNormal),0.0,1.0);
+    let sinTransmittedSquared=eta*eta*(1.0-cosIncident*cosIncident);
+    var fresnel=1.0;
+    var refractOffset=vec2<f32>(0.0);
+    if(sinTransmittedSquared<1.0){
+      let cosTransmitted=sqrt(max(0.0,1.0-sinTransmittedSquared));
+      let rs=(etaIncident*cosIncident-etaTransmitted*cosTransmitted)/
+        max(etaIncident*cosIncident+etaTransmitted*cosTransmitted,1e-6);
+      let rp=(etaIncident*cosTransmitted-etaTransmitted*cosIncident)/
+        max(etaIncident*cosTransmitted+etaTransmitted*cosIncident,1e-6);
+      fresnel=clamp(0.5*(rs*rs+rp*rp),0.0,1.0);
+      let refractedDirection=refract(incident,interfaceNormal,eta);
+      refractOffset=refractedDirection.xy/max(abs(refractedDirection.z),0.08)*
+        texel*clamp(centerDepth*0.28,2.0,16.0);
+    }
     var refractUv=clamp(input.uv+refractOffset,vec2<f32>(0.001),vec2<f32>(0.999));
     var behindDepth=linearDepth(depthAt(refractUv,dimensions));
     let minimumThickness=max(0.02,centerDepth*0.001);
@@ -1170,8 +1194,6 @@ struct PostOutput {
     let thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*2.0,0.035),pathLength);
     let transmittance=exp(-max(optics.rgb,vec3<f32>(0.0))*pathLength);
     let refracted=sampleFoggedScene(refractUv)*transmittance+color*(vec3<f32>(1.0)-transmittance);
-    let waterF0=0.0204;
-    let fresnel=waterF0+(1.0-waterF0)*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
     color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
   }
   let ao=1.0-(occlusion/8.0)*settings.params.x;
