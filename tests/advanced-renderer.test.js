@@ -212,3 +212,16 @@ test("default scene keeps full authored geometry without runtime LOD variants", 
   assert.equal(sphere.geometry.count,56*36*6);
   assert.equal(sphere.lodLevels,undefined);
 });
+
+test("material batching separates distinct optical models and reuses identical wood and glass surfaces",()=>{
+  const geometry={vertices:new Float32Array(24),count:3,topology:"triangle-list",boundsRadius:1};
+  const common={geometry,position:[0,0,0],scale:[1,1,1],color:[0.7,0.5,0.3],metalness:0,roughness:0.3};
+  const woodA={...common,surfaceModel:"wood",anisotropy:0.72,ior:1.5,transmission:0};
+  const woodB={...common,surfaceModel:"wood",anisotropy:0.72,ior:1.5,transmission:0};
+  const glass={...common,surfaceModel:"glass",anisotropy:0,ior:1.52,transmission:0.96};
+  const water={...common,surfaceModel:"water",anisotropy:0,ior:1.333,transmission:1};
+  const batcher=new RenderBatcher();
+  const result=batcher.build([woodA,woodB,glass,water],1,[0,0,8],[woodA,woodB,glass,water]);
+  assert.equal(result.colorBatches.length,3);
+  assert.equal(result.colorBatches.find(batch=>batch.instanceCount===2).material,woodA);
+});
