@@ -1,0 +1,83 @@
+export const SURFACE_MODEL_STANDARD="standard";
+export const SURFACE_MODEL_WOOD="wood";
+export const SURFACE_MODEL_GLASS="glass";
+
+const SURFACE_MODEL_CODES=Object.freeze({
+  [SURFACE_MODEL_STANDARD]:0,
+  [SURFACE_MODEL_WOOD]:1,
+  [SURFACE_MODEL_GLASS]:2
+});
+
+function bounded(value,min,max,fallback,label){
+  if(value===undefined||value===null)return fallback;
+  const number=Number(value);
+  if(!Number.isFinite(number))throw new TypeError(label+" must be a finite number.");
+  return Math.max(min,Math.min(max,number));
+}
+
+export function normalizeSurfaceModel(value){
+  if(value===undefined||value===null||value==="")return SURFACE_MODEL_STANDARD;
+  if(Object.hasOwn(SURFACE_MODEL_CODES,value))return value;
+  throw new RangeError("Unsupported material surface model: "+String(value));
+}
+
+export function surfaceModelCode(value){
+  return SURFACE_MODEL_CODES[normalizeSurfaceModel(value)];
+}
+
+export function resolveMaterialOptics(material={}){
+  const model=normalizeSurfaceModel(material.surfaceModel);
+  const waterDroplet=material.waterDroplet===true;
+  return {
+    model,
+    modelCode:SURFACE_MODEL_CODES[model],
+    ior:bounded(material.ior,1.0001,2.5,waterDroplet?1.333:1.5,"material.ior"),
+    transmission:bounded(material.transmission,0,1,waterDroplet?1:0,"material.transmission"),
+    anisotropy:bounded(material.anisotropy,0,0.95,model===SURFACE_MODEL_WOOD?0.72:0,"material.anisotropy")
+  };
+}
+
+/** Exact unpolarized dielectric Fresnel reflectance for an air/material interface. */
+export function fresnelDielectric(cosIncident,ior){
+  const cosine=bounded(cosIncident,0,1,1,"cosIncident");
+  const index=bounded(ior,1.0001,2.5,1.5,"ior");
+  const sinTransmittedSquared=(1-cosine*cosine)/(index*index);
+  if(sinTransmittedSquared>=1)return 1;
+  const cosTransmitted=Math.sqrt(Math.max(0,1-sinTransmittedSquared));
+  const rs=(cosine-index*cosTransmitted)/(cosine+index*cosTransmitted);
+  const rp=(index*cosine-cosTransmitted)/(index*cosine+cosTransmitted);
+  return Math.max(0,Math.min(1,0.5*(rs*rs+rp*rp)));
+}
+
+export function beerLambertTransmittance(absorption,distance){
+  if(!absorption||absorption.length<3||![absorption[0],absorption[1],absorption[2],distance].every(Number.isFinite)){
+    throw new TypeError("Beer-Lambert absorption requires three finite coefficients and a finite distance.");
+  }
+  if(distance<0)throw new RangeError("Optical path length cannot be negative.");
+  return [
+    Math.exp(-Math.max(0,absorption[0])*distance),
+    Math.exp(-Math.max(0,absorption[1])*distance),
+    Math.exp(-Math.max(0,absorption[2])*distance)
+  ];
+}
+
+/** Anisotropic GGX NDF in the local tangent frame. */
+export function distributionAnisotropicGGX(normal,halfVector,tangent,bitangent,roughness,anisotropy){
+  const vectors=[normal,halfVector,tangent,bitangent];
+  if(vectors.some(vector=>!vector||vector.length<3||!vector.slice(0,3).every(Number.isFinite))){
+    throw new TypeError("Anisotropic GGX vectors must be finite 3D vectors.");
+  }
+  const r=bounded(roughness,0.045,1,0.5,"roughness");
+  const a=bounded(anisotropy,0,0.95,0,"anisotropy");
+  if(a===0){
+    const ndh=Math.max(0,normal[0]*halfVector[0]+normal[1]*halfVector[1]+normal[2]*halfVector[2]);
+    const alpha=r*r,alpha2=alpha*alpha,d=ndh*ndh*(alpha2-1)+1;
+    return alpha2/(Math.PI*d*d);
+  }
+  const aspect=Math.sqrt(1-0.9*a);
+  const alpha=r*r,ax=Math.max(0.001,alpha/aspect),ay=Math.max(0.001,alpha*aspect);
+  const dot=(u,v)=>u[0]*v[0]+u[1]*v[1]+u[2]*v[2];
+  const ht=dot(halfVector,tangent),hb=dot(halfVector,bitangent),hn=Math.max(0,dot(halfVector,normal));
+  const q=ht*ht/(ax*ax)+hb*hb/(ay*ay)+hn*hn;
+  return 1/(Math.PI*ax*ay*q*q);
+}
