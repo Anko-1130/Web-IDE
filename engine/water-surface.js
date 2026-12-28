@@ -209,7 +209,9 @@ export class WaterSurfaceSimulation {
           advectedFoam * foamDecay + crestFoam * dt + foamDiffusion * dt
         ));
         if (!finite(nextSpeed) || !finite(nextValue) || !finite(nextFoamValue)) {
-          throw new RangeError("Water surface solver became non-finite; simulation step was rejected.");
+          throw new RangeError("Water surface solver became non-finite at cell "+index+
+            " (speed="+nextSpeed+", height="+nextValue+", foam="+nextFoamValue+
+            ", advectedFoam="+advectedFoam+", backtrace="+backtraceX+","+backtraceZ+");");
         }
         nextVelocity[index] = nextSpeed;
         nextHeight[index] = nextValue;
