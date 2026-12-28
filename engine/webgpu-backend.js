@@ -134,6 +134,11 @@ fn srgbToLinearMap(value:vec3<f32>)->vec3<f32> {
   let high=pow((value+vec3<f32>(0.055))/1.055,vec3<f32>(2.4));
   return select(high,low,value<=vec3<f32>(0.04045));
 }
+fn dielectricF0()->f32{
+  let ior=clamp(uniforms.waterParams.w,1.0001,2.5);
+  let ratio=(ior-1.0)/(ior+1.0);
+  return ratio*ratio;
+}
 fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
   return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
 }
@@ -211,7 +216,7 @@ fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,met
   if(ndl<=0.0){return vec3<f32>(0.0);}
   let ndv=max(dot(n,v),0.001);
   let h=normalize(v+l);
-  let f0=mix(vec3<f32>(0.04),baseColor,metallic);
+  let f0=mix(vec3<f32>(dielectricF0()),baseColor,metallic);
   let f=fresnelSchlick(max(dot(h,v),0.0),f0);
   var d=distributionGGX(n,h,roughness);
   var g=geometrySmith(n,v,l,roughness);
@@ -421,7 +426,7 @@ fn evaluateLtcAreaLights(
     vec3<f32>(0.0,1.0,0.0),
     vec3<f32>(matrixFit.z,0.0,matrixFit.w)
   );
-  let f0=mix(vec3<f32>(0.04),baseColor,metallic);
+  let f0=mix(vec3<f32>(dielectricF0()),baseColor,metallic);
   let diffuseWeight=(vec3<f32>(1.0)-f0)*(1.0-metallic);
   let specularMagnitude=f0*amplitudeFit.x+(vec3<f32>(1.0)-f0)*amplitudeFit.y;
   let identity=mat3x3<f32>(vec3<f32>(1.0,0.0,0.0),vec3<f32>(0.0,1.0,0.0),vec3<f32>(0.0,0.0,1.0));
@@ -555,7 +560,8 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   if(dot(woodTangent,woodTangent)<1e-8){woodTangent=normalize(cross(abs(n.y)<0.9?vec3<f32>(0.0,1.0,0.0):vec3<f32>(1.0,0.0,0.0),n));}
   woodTangent=normalize(woodTangent);
   let surfaceModel=uniforms.material.w;
-  let glassModel=surfaceModel>1.5;
+  let glassModel=surfaceModel>1.5&&surfaceModel<2.5;
+  let waterModel=surfaceModel>2.5;
   let woodModel=surfaceModel>0.5&&surfaceModel<1.5;
   if(woodModel){
     let warp=valueNoise(input.uv*vec2<f32>(5.0,17.0));
@@ -569,7 +575,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     baseColor=vec4<f32>(baseColor.rgb*grainFactor,baseColor.a);
   }
   let rawMetallic=clamp(uniforms.material.x*metallicRoughnessMap.b,0.0,1.0);
-  let metallic=select(rawMetallic,0.0,glassModel);
+  let metallic=select(rawMetallic,0.0,glassModel||waterModel);
   let baseRoughness=clamp(uniforms.material.y*metallicRoughnessMap.g,0.045,1.0);
   let geometricNormal=normalize(input.worldNormal);
   let groundMask=smoothstep(0.88,0.995,max(geometricNormal.y,0.0));
@@ -580,11 +586,11 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   }
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
-  let waterFilm=clamp(max(wetness,uniforms.waterParams.x),0.0,1.0);
+  let waterFilm=clamp(max(max(wetness,uniforms.waterParams.x),select(0.0,1.0,waterModel)),0.0,1.0);
   let filmRoughness=mix(baseRoughness,0.065,waterFilm);
   var roughness=filmRoughness+select(0.0,(1.0-smoothstep(0.15,0.85,0.5+0.5*sin(input.uv.y*520.0)))*0.055,woodModel);
   let materialAnisotropy=select(0.0,clamp(uniforms.weatherParams.w,0.0,0.95),woodModel);
-  let pbrBaseColor=select(baseColor.rgb,vec3<f32>(0.0),glassModel);
+  let pbrBaseColor=select(baseColor.rgb,vec3<f32>(0.0),glassModel||waterModel);
   var foamMask=0.0;
   if(waterFilm>0.001&&(uniforms.surfaceParams.z>0.001||puddleMask>0.001)){
     let ripplePosition=input.worldPosition.xz;
@@ -595,7 +601,8 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
     let waveSlopeA=cos(waveA)*0.010;
     let waveSlopeB=cos(waveB)*0.006;
     let waveSlopeC=cos(waveC)*0.003;
-    let rippleStrength=puddleMask*uniforms.surfaceParams.z*waterFilm;
+    let rippleMask=select(puddleMask,1.0,waterModel);
+    let rippleStrength=rippleMask*uniforms.surfaceParams.z*waterFilm;
     let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
       normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
       normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
@@ -658,7 +665,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   var ambient=pbrBaseColor*diffuseEnvironment*0.34;
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
-  let f0=mix(vec3<f32>(0.04),baseColor.rgb,metallic);
+  let f0=mix(vec3<f32>(dielectricF0()),baseColor.rgb,metallic);
   let environmentFresnel=fresnelSchlickRoughness(max(dot(n,v),0.001),f0,roughness);
   let diffuseEnvironmentWeight=(vec3<f32>(1.0)-environmentFresnel)*(1.0-metallic);
   ambient*=diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
