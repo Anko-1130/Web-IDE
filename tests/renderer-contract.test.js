@@ -785,3 +785,16 @@ test("clearcoat and spectral thin-film coatings are evaluated by both rendering 
   assert.match(batching,/thinFilmThickness/);
   assert.match(materials,/thinFilmReflectance/);
 });
+
+
+test("split-sum BRDF integration is sampled by both PBR backends without adding a WebGL2 sampler",async()=>{
+  const [webgpu,webgl]=await Promise.all([
+    readEngineFile("webgpu-backend.js"),readEngineFile("webgl2-backend.js")
+  ]);
+  assert.match(webgpu,/textureSampleLevel\(ltcAmplitudeTexture,ltcSampler,brdfUv,0\.0\)\.zw/);
+  assert.match(webgl,/texture\(uLtcAmplitude,brdfUv\)\.zw/);
+  assert.match(webgpu,/splitSumFresnel=f0\*integratedBrdf\.x/);
+  assert.match(webgl,/splitSumFresnel=f0\*integratedBrdf\.x/);
+  assert.match(webgl,/gl\.uniform1i\(this\.uniforms\.uLtcAmplitude,11\)/);
+  assert.doesNotMatch(webgl,/uniform sampler2D uBrdfIntegrationLut/);
+});
