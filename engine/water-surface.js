@@ -334,6 +334,7 @@ export class WaterSurfaceSimulation {
     this.accumulator = 0;
     this.rainImpactAccumulator = 0;
     this.totalImpacts = 0;
+    this.cachedEnergy = 0;
     this.windX=0;
     this.windZ=0;
     this.elapsed = 0;
