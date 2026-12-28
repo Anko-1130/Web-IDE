@@ -1105,7 +1105,7 @@ struct PostOutput {
   var temporalReflection=vec4<f32>(0.0);
   var currentViewPosition=vec3<f32>(0.0);
   var currentViewNormal=vec3<f32>(0.0,0.0,1.0);
-  if(metallic>=0.0&&roughness<0.88&&rawDepth<0.999999){
+  if(roughness<0.88&&rawDepth<0.999999){
     currentViewPosition=reconstructViewPosition(input.uv,rawDepth);
     currentViewNormal=decodeOctahedral(normalData.xy);
     temporalReflection=traceSSR(input.uv,currentViewPosition+currentViewNormal*0.035,
