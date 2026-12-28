@@ -731,13 +731,17 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let reflected=reflect(-v,n);
   var specularEnvironment=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
   let f0=mix(vec3<f32>(dielectricF0()),baseColor.rgb,metallic);
-  let environmentFresnel=fresnelSchlickRoughness(max(dot(n,v),0.001),f0,roughness);
+  let ndv=clamp(dot(n,v),0.0,1.0);
+  let environmentFresnel=fresnelSchlickRoughness(max(ndv,0.001),f0,roughness);
   let diffuseEnvironmentWeight=(vec3<f32>(1.0)-environmentFresnel)*(1.0-metallic);
+  let brdfUv=vec2<f32>(roughness,sqrt(max(1.0-ndv,0.0)))*(63.0/64.0)+vec2<f32>(0.5/64.0);
+  let integratedBrdf=textureSampleLevel(ltcAmplitudeTexture,ltcSampler,brdfUv,0.0).zw;
+  let splitSumFresnel=f0*integratedBrdf.x+vec3<f32>(integratedBrdf.y);
   ambient*=diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
   specularEnvironment*=environmentFresnel*(1.0-roughness*0.84)*uniforms.environmentParams.y;
   if(uniforms.environmentParams.z>0.5){
     ambient=textureSampleLevel(irradianceMap,environmentSampler,n,0.0).rgb*pbrBaseColor*diffuseEnvironmentWeight*mix(1.0,ambientOcclusion,clamp(uniforms.waterParams.z,0.0,1.0));
-    specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*environmentFresnel*uniforms.environmentParams.y;
+    specularEnvironment=textureSampleLevel(prefilteredMap,environmentSampler,reflected,roughness*uniforms.environmentParams.w).rgb*splitSumFresnel*uniforms.environmentParams.y;
   }
   if(uniforms.radianceCacheOrigin.w>0.5){
     let cacheDimensions=uniforms.radianceCacheParams.yzw;
@@ -752,11 +756,11 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   if(boxProjection.w>0.0&&uniforms.surfaceParams.w>0.0){
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
     let localProbeWeight=clamp(boxProjection.w*uniforms.surfaceParams.w,0.0,1.0);
-    specularEnvironment=mix(specularEnvironment,localProbeRadiance*environmentFresnel*uniforms.environmentParams.y,localProbeWeight);
+    specularEnvironment=mix(specularEnvironment,localProbeRadiance*splitSumFresnel*uniforms.environmentParams.y,localProbeWeight);
   }
   let multiProbe=evaluateReflectionProbes(input.worldPosition,reflected,roughness);
   if(multiProbe.a>0.0){
-    specularEnvironment=mix(specularEnvironment,multiProbe.rgb*environmentFresnel*uniforms.environmentParams.y,clamp(multiProbe.a*uniforms.surfaceParams.w,0.0,1.0));
+    specularEnvironment=mix(specularEnvironment,multiProbe.rgb*splitSumFresnel*uniforms.environmentParams.y,clamp(multiProbe.a*uniforms.surfaceParams.w,0.0,1.0));
   }
   if(uniforms.planarParams.x<0.5&&uniforms.planarParams.y>0.0){
     let planarClip=uniforms.planarViewProjection*vec4<f32>(input.worldPosition,1.0);
