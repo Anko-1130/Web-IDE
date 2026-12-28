@@ -1,11 +1,13 @@
 export const SURFACE_MODEL_STANDARD="standard";
 export const SURFACE_MODEL_WOOD="wood";
+export const SURFACE_MODEL_METAL="metal";
 export const SURFACE_MODEL_GLASS="glass";
 export const SURFACE_MODEL_WATER="water";
 
 const SURFACE_MODEL_CODES=Object.freeze({
   [SURFACE_MODEL_STANDARD]:0,
   [SURFACE_MODEL_WOOD]:1,
+  [SURFACE_MODEL_METAL]:4,
   [SURFACE_MODEL_GLASS]:2,
   [SURFACE_MODEL_WATER]:3
 });
@@ -35,7 +37,7 @@ export function resolveMaterialOptics(material={}){
     modelCode:SURFACE_MODEL_CODES[model],
     ior:bounded(material.ior,1.0001,2.5,waterDroplet||model===SURFACE_MODEL_WATER?1.333:1.5,"material.ior"),
     transmission:bounded(material.transmission,0,1,waterDroplet||model===SURFACE_MODEL_WATER?1:0,"material.transmission"),
-    anisotropy:bounded(material.anisotropy,0,0.95,model===SURFACE_MODEL_WOOD?0.72:0,"material.anisotropy")
+    anisotropy:bounded(material.anisotropy,0,0.95,model===SURFACE_MODEL_WOOD?0.72:model===SURFACE_MODEL_METAL?0.2:0,"material.anisotropy")
   };
 }
 
