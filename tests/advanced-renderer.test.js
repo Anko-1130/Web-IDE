@@ -9,6 +9,7 @@ import { getPostProcessSettings, estimateRenderTargetBytes } from "../engine/pos
 import { TextureStreamManager } from "../engine/texture-streaming.js";
 import { WebGPUBackend } from "../engine/webgpu-backend.js";
 import { createDefaultScene } from "../engine/scene.js";
+import { getLTCTables } from "../engine/ltc-tables.js";
 
 function makeHdr(width, height, pixels, rle = false) {
   const header = new TextEncoder().encode(
@@ -225,4 +226,29 @@ test("material batching separates distinct optical models and reuses identical w
   const result=batcher.build([woodA,woodB,glass,water,metal],1,[0,0,8],[woodA,woodB,glass,water,metal]);
   assert.equal(result.colorBatches.length,4);
   assert.equal(result.colorBatches.find(batch=>batch.instanceCount===2).material,woodA);
+});
+
+function halfToFloat(value){
+  const sign=(value&0x8000)?-1:1;
+  const exponent=(value>>>10)&0x1f;
+  const mantissa=value&0x3ff;
+  if(exponent===0)return sign*Math.pow(2,-14)*(mantissa/1024);
+  if(exponent===31)return mantissa===0?sign*Infinity:NaN;
+  return sign*Math.pow(2,exponent-15)*(1+mantissa/1024);
+}
+
+test("LTC amplitude texture also carries finite split-sum GGX BRDF scale and bias",()=>{
+  const {amplitude}=getLTCTables();
+  assert.equal(amplitude.length,64*64*4);
+  for(const y of [0,8,24,40,63]){
+    for(const x of [0,8,24,40,63]){
+      const offset=(y*64+x)*4;
+      const scale=halfToFloat(amplitude[offset+2]);
+      const bias=halfToFloat(amplitude[offset+3]);
+      assert.ok(Number.isFinite(scale)&&scale>=0&&scale<=1.01);
+      assert.ok(Number.isFinite(bias)&&bias>=0&&bias<=0.9);
+    }
+  }
+  assert.ok(halfToFloat(amplitude[(32*64+32)*4+2])>0,
+    "the integrated specular scale term must not be an empty placeholder");
 });
