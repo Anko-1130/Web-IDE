@@ -17,9 +17,9 @@ function normalize(value){
   return magnitude>EPSILON?value.map(component=>component/magnitude):[0,0,0];
 }
 function finiteVec3(value,fallback){
-  if(!value||value.length<3)return fallback.slice();
+  if(!value||value.length<3)return fallback?fallback.slice():null;
   const result=[Number(value[0]),Number(value[1]),Number(value[2])];
-  return result.every(Number.isFinite)?result:fallback.slice();
+  return result.every(Number.isFinite)?result:(fallback?fallback.slice():null);
 }
 function transformNormal(matrix,normal){
   return normalize([
@@ -274,15 +274,18 @@ export function buildSceneRadianceInputs(scene,{
         });
       }
       if(vertices.length!==3)continue;
-      const faceNormal=normalize(cross(
+      const faceVector=cross(
         vertices[1].p.map((value,index)=>value-vertices[0].p[index]),
         vertices[2].p.map((value,index)=>value-vertices[0].p[index])
-      ));
-      const area=0.5*length(cross(
-        vertices[1].p.map((value,index)=>value-vertices[0].p[index]),
-        vertices[2].p.map((value,index)=>value-vertices[0].p[index])
-      ));
+      );
+      const faceMagnitude=length(faceVector);
+      const faceNormal=faceMagnitude>EPSILON?faceVector.map(value=>value/faceMagnitude):[0,0,0];
+      const area=0.5*faceMagnitude;
       if(!Number.isFinite(area)||area<=1e-9)continue;
+      for(const vertex of vertices){
+        if(length(vertex.n)<=EPSILON)vertex.n=faceNormal.slice();
+        else if(dot(vertex.n,faceNormal)<0)vertex.n=vertex.n.map(value=>-value);
+      }
       sourceTriangleCount++;
       const a=vertices[0].p,b=vertices[1].p,c=vertices[2].p;
       occluderTriangles.push({
