@@ -7,7 +7,7 @@ import { WebGL2Backend } from "./webgl2-backend.js";
 import { WebGPUBackend } from "./webgpu-backend.js";
 import { RenderBatcher } from "./batching.js";
 import { buildDirectionalCascades } from "./shadow-cascades.js";
-import { getPostProcessSettings } from "./post-processing.js";
+import { getPostProcessSettings, normalizeColorGrading } from "./post-processing.js";
 import { TextureStreamManager } from "./texture-streaming.js";
 import { loadRadianceHDR } from "./hdr-environment.js";
 import { createRainStreakGeometry, createWaterSplashGeometry, createSphere } from "./geometry.js";
@@ -365,6 +365,28 @@ export class EngineRenderer {
     this.lastHeight = height;
     this.backend.resize(width, height);
     if (!this.running && !document.hidden) this.startLoop();
+  }
+
+  setColorGrading(settings={}) {
+    const current=this.postSettings.colorGrading||normalizeColorGrading();
+    this.postSettings={
+      ...this.postSettings,
+      colorGrading:normalizeColorGrading({...current,...settings})
+    };
+    this.backend?.setPostProcessSettings?.(this.postSettings);
+    return {
+      ...this.postSettings.colorGrading,
+      lift:this.postSettings.colorGrading.lift.slice(),
+      gamma:this.postSettings.colorGrading.gamma.slice(),
+      gain:this.postSettings.colorGrading.gain.slice()
+    };
+  }
+
+  resetColorGrading() {
+    return this.setColorGrading({
+      lift:[0,0,0],gamma:[1,1,1],gain:[1,1,1],
+      saturation:1,contrast:1,temperature:0
+    });
   }
 
   updatePostSettings() {
