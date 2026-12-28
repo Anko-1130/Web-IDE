@@ -12,7 +12,7 @@ export const WATER_FIELD_CELL_SIZE = WATER_WORLD_SIZE / WATER_FIELD_SIZE;
 export const WATER_FIXED_STEP = 1 / 60;
 
 const finite = Number.isFinite;
-const wrap = (value, size) => { const wrapped = value % size; return wrapped < 0 ? wrapped + size : wrapped; };
+const wrap = (value, size) => { let wrapped = value % size; if (wrapped < 0) wrapped += size; return wrapped >= size ? 0 : wrapped; };
 
 function samplePeriodicBilinear(field,size,x,y) {
   const px=wrap(x,size),py=wrap(y,size);
