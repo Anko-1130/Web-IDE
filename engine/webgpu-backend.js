@@ -1122,6 +1122,22 @@ fn sampleFoggedScene(uv:vec2<f32>)->vec3<f32>{
   let volume=textureSampleLevel(froxelVolume,froxelSampler,vec3<f32>(safeUv,fogZ),0.0);
   return colorAt(safeUv)*volume.a+volume.rgb;
 }
+fn ssrHash21(point:vec2<f32>)->f32{
+  return fract(sin(dot(point,vec2<f32>(127.1,311.7)))*43758.5453);
+}
+fn sampleGgxReflection(normal:vec3<f32>,viewDirection:vec3<f32>,roughness:f32,seed:vec2<f32>)->vec3<f32>{
+  if(roughness<=0.045){return normalize(reflect(-viewDirection,normal));}
+  let alpha=max(roughness*roughness,0.002);
+  let alphaSquared=alpha*alpha;
+  let phi=6.28318530718*seed.x;
+  let cosTheta=sqrt((1.0-seed.y)/max(1.0+(alphaSquared-1.0)*seed.y,0.0001));
+  let sinTheta=sqrt(max(0.0,1.0-cosTheta*cosTheta));
+  let helper=select(vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,0.0,0.0),abs(normal.y)>0.999);
+  let tangent=normalize(cross(helper,normal));
+  let bitangent=cross(normal,tangent);
+  let halfVector=normalize(tangent*(cos(phi)*sinTheta)+bitangent*(sin(phi)*sinTheta)+normal*cosTheta);
+  return normalize(reflect(-viewDirection,halfVector));
+}
 fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f32,dimensions:vec2<u32>)->vec4<f32>{
   if(direction.z>=-0.015||roughness>=0.88){return vec4<f32>(0.0);}
   let maxMip=i32(textureNumLevels(hiZTexture))-1;
@@ -1181,8 +1197,22 @@ fn traceSSR(sourceUv:vec2<f32>,origin:vec3<f32>,direction:vec3<f32>,roughness:f3
     }
   }
   if(!hit){return vec4<f32>(0.0);}
+  let dimensionsF=vec2<f32>(dimensions);
+  let hitCoord=clamp(vec2<i32>(hitUv*dimensionsF),vec2<i32>(0),vec2<i32>(dimensions)-vec2<i32>(1));
+  let hitRawDepth=textureLoad(depthTexture,hitCoord,0);
+  if(hitRawDepth>=0.999999){return vec4<f32>(0.0);}
+  let reconstructedHit=reconstructViewPosition(hitUv,hitRawDepth);
+  let rayHit=origin+direction*hitT;
+  let positionError=length(reconstructedHit-rayHit);
+  let positionTolerance=max(0.08,-rayHit.z*0.012)*1.5;
+  if(positionError>positionTolerance){return vec4<f32>(0.0);}
+  let hitNormalData=textureLoad(normalTexture,hitCoord,0);
+  let hitNormal=decodeOctahedral(hitNormalData.xy);
+  let hitFacing=dot(hitNormal,-direction);
+  if(hitFacing<=0.01){return vec4<f32>(0.0);}
   let edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
-  let confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
+  let confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*
+    (1.0-smoothstep(0.45,0.88,roughness))*smoothstep(0.01,0.28,hitFacing)*0.88;
   return vec4<f32>(colorAt(hitUv),confidence);
 }
 struct PostOutput {
@@ -1209,8 +1239,11 @@ struct PostOutput {
   if(roughness<0.88&&rawDepth<0.999999){
     currentViewPosition=reconstructViewPosition(input.uv,rawDepth);
     currentViewNormal=decodeOctahedral(normalData.xy);
+    let pixel=floor(input.uv*dimensionsF);
+    let ssrSeed=vec2<f32>(ssrHash21(pixel),ssrHash21(pixel+vec2<f32>(19.19,73.73)));
+    let ssrDirection=sampleGgxReflection(currentViewNormal,normalize(-currentViewPosition),roughness,ssrSeed);
     temporalReflection=traceSSR(input.uv,currentViewPosition+currentViewNormal*0.035,
-      reflect(normalize(currentViewPosition),currentViewNormal),roughness,dimensions);
+      ssrDirection,roughness,dimensions);
     if(settings.depth.z>0.5){
       let worldPosition=settings.inverseView*vec4<f32>(currentViewPosition,1.0);
       let previousClip=settings.previousViewProjection*worldPosition;
