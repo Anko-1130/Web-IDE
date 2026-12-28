@@ -1,4 +1,5 @@
 import { updateWorldTransforms } from "./scene-transform.js";
+import { normalizeSurfaceModel } from "./material-models.js";
 
 const DATABASE_NAME = "webide-scene-library";
 const DATABASE_VERSION = 1;
@@ -72,6 +73,8 @@ export function serializeScene(scene) {
       } else if (key === "localMatrix") {
         if (value.length !== 16) throw new TypeError("Object localMatrix must have 16 elements.");
         result[key] = copyVector(value, 16);
+      } else if(key==="surfaceModel"){
+        result[key]=normalizeSurfaceModel(value);
       } else if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) {
         result[key] = value;
       }
@@ -173,6 +176,7 @@ export function deserializeScene(snapshot) {
       if (["position", "rotation", "scale", "color", "emissiveColor", "waterAbsorptionColor"].includes(key)) object[key] = copyVector(value);
       else if (key === "rotationQuaternion") object.rotationQuaternion = copyVector(value, 4);
       else if (key === "localMatrix") object.localMatrix = new Float32Array(copyVector(value, 16));
+      else if(key==="surfaceModel") object[key]=normalizeSurfaceModel(value);
       else if (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) object[key] = value;
       else throw new TypeError("Scene property '" + key + "' has an unsupported value.");
     }
