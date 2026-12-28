@@ -719,10 +719,33 @@ void main() {
     float delta=centerDepth-sampleDepth;
     occlusion+=smoothstep(0.035,0.42,delta)*(1.0-smoothstep(1.2,8.0,abs(delta)));
   }
-  if(optics.a>0.001&&metallic>=0.0&&rawDepth<0.999999){
-    vec3 waterPosition=reconstructViewPosition(vUv,rawDepth);
-    vec3 waterNormal=decodeOctahedral(normalData.xy);
-    vec2 refractOffset=waterNormal.xy*texel*clamp(centerDepth*0.28,2.0,16.0);
+  if(optics.a>0.001&&rawDepth<0.999999){
+    vec3 interfacePosition=reconstructViewPosition(vUv,rawDepth);
+    vec3 interfaceNormal=decodeOctahedral(normalData.xy);
+    vec3 incident=normalize(interfacePosition);
+    float ior=clamp(abs(normalData.w),1.0001,2.5);
+    float etaIncident=1.0,etaTransmitted=ior;
+    if(dot(incident,interfaceNormal)>0.0){
+      interfaceNormal=-interfaceNormal;
+      etaIncident=ior;
+      etaTransmitted=1.0;
+    }
+    float eta=etaIncident/etaTransmitted;
+    float cosIncident=clamp(-dot(incident,interfaceNormal),0.0,1.0);
+    float sinTransmittedSquared=eta*eta*(1.0-cosIncident*cosIncident);
+    float fresnel=1.0;
+    vec2 refractOffset=vec2(0.0);
+    if(sinTransmittedSquared<1.0){
+      float cosTransmitted=sqrt(max(0.0,1.0-sinTransmittedSquared));
+      float rs=(etaIncident*cosIncident-etaTransmitted*cosTransmitted)/
+        max(etaIncident*cosIncident+etaTransmitted*cosTransmitted,1e-6);
+      float rp=(etaIncident*cosTransmitted-etaTransmitted*cosIncident)/
+        max(etaIncident*cosTransmitted+etaTransmitted*cosIncident,1e-6);
+      fresnel=clamp(0.5*(rs*rs+rp*rp),0.0,1.0);
+      vec3 refractedDirection=refract(incident,interfaceNormal,eta);
+      refractOffset=refractedDirection.xy/max(abs(refractedDirection.z),0.08)*
+        texel*clamp(centerDepth*0.28,2.0,16.0);
+    }
     vec2 refractUv=clamp(vUv+refractOffset,vec2(0.001),vec2(0.999));
     float behindDepth=linearDepth(texture(uDepthTexture,refractUv).r);
     float minimumThickness=max(0.02,centerDepth*0.001);
@@ -737,8 +760,6 @@ void main() {
     float thicknessConfidence=smoothstep(minimumThickness,max(minimumThickness*2.0,0.035),pathLength);
     vec3 transmittance=exp(-max(optics.rgb,vec3(0.0))*pathLength);
     vec3 refracted=sampleFoggedColor(refractUv)*transmittance+color*(vec3(1.0)-transmittance);
-    float waterF0=0.0204;
-    float fresnel=waterF0+(1.0-waterF0)*pow(1.0-max(dot(normalize(-waterPosition),waterNormal),0.0),5.0);
     color=mix(color,refracted,clamp(optics.a*(1.0-fresnel)*thicknessConfidence,0.0,1.0));
   }
   float ao=1.0-(occlusion/8.0)*uPostParams.x;
