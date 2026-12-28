@@ -1253,6 +1253,20 @@ export function initializeEditorWorkspace(root = document) {
       selectedObject.color = color;
       return;
     }
+    if(["absorptionR","absorptionG","absorptionB"].includes(kind)){
+      const raw=Number(input.value);
+      if(input.value.trim()===""||!Number.isFinite(raw)){
+        updateInspector(selectedObject);
+        toast("吸収係数には有効な数値を入力してください。");
+        return;
+      }
+      const channel={absorptionR:0,absorptionG:1,absorptionB:2}[kind];
+      const absorption=[...(selectedObject.waterAbsorptionColor||[0.12,0.045,0.018])];
+      absorption[channel]=Math.max(0,Math.min(10,raw));
+      selectedObject.waterAbsorptionColor=absorption;
+      updateInspector(selectedObject);
+      return;
+    }
     if(kind==="surfaceModel"){
       try{
         selectedObject.surfaceModel=normalizeSurfaceModel(input.value);
@@ -1293,7 +1307,10 @@ export function initializeEditorWorkspace(root = document) {
       rippleStrength: [0, 1],
       ior: [1.0001, 2.5],
       transmission: [0, 1],
-      anisotropy: [0, 0.95]
+      anisotropy: [0, 0.95],
+      clearcoat: [0, 1],
+      clearcoatRoughness: [0.045, 1],
+      thinFilmThickness: [0, 2000]
     };
     const range = ranges[kind];
     const raw = Number(input.value);
@@ -1399,10 +1416,15 @@ export function initializeEditorWorkspace(root = document) {
           input.value=resolveMaterialOptics(object).model;
           return;
         }
+        if(["absorptionR","absorptionG","absorptionB"].includes(kind)){
+          const channel={absorptionR:0,absorptionG:1,absorptionB:2}[kind];
+          input.value=Number((object.waterAbsorptionColor||[0.12,0.045,0.018])[channel]).toFixed(3);
+          return;
+        }
         const optics=resolveMaterialOptics(object);
-        const defaults={roughness:1,ior:optics.ior,transmission:optics.transmission,anisotropy:optics.anisotropy};
+        const defaults={roughness:1,ior:optics.ior,transmission:optics.transmission,anisotropy:optics.anisotropy,clearcoat:0,clearcoatRoughness:0.1,thinFilmThickness:0};
         const value = object[kind] ?? defaults[kind] ?? 0;
-        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : kind==="ior"?3:2);
+        input.value = Number(value).toFixed(kind === "emissiveIntensity" ? 1 : kind==="ior"?3:kind==="thinFilmThickness"?0:2);
       });
       const visibility = container.querySelector("[data-object-visibility]");
       if (visibility) {
