@@ -877,7 +877,7 @@ export class WebGL2Backend {
       "uLightDirection", "uCameraPosition", "uLightViewProjection[0]", "uCascadeSplits", "uShadowMap", "uShadowTexel",
       "uEnvironmentTop", "uEnvironmentBottom", "uFogColor", "uEnvironmentParams",
       "uIrradianceMap", "uPrefilterMap", "uEnvironmentReady", "uPrefilterMaxMip",
-      "uMaterialMaps", "uMapParams", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
+      "uMaterialMaps", "uMapParams", "uClusterLightData", "uClusterRangeTexture", "uClusterIndexTexture", "uClusterGrid", "uClusterDepth", "uClusterIndexTextureWidth", "uWaterHeightField", "uWaterFoamField", "uWaterOptics", "uWaterDroplet", "uMaterialIor", "uReflectionProbePosition", "uReflectionProbeBoundsMin", "uReflectionProbeBoundsMax", "uPlanarReflectionTexture", "uPlanarViewProjection", "uCapturePlane", "uPlanarCaptureMode", "uPlanarReflectionWeight", "uLtcMatrix", "uLtcAmplitude", "uAreaLightData", "uAreaLightCount", "uReflectionProbeArray", "uReflectionProbeData", "uReflectionProbeCount", "uReflectionProbeMaxMip", "uEmissive", "uSurface", "uWeather", "uRadianceCache", "uRadianceCacheParams", "uRadianceCacheOrigin"
     ].map(name => [name, gl.getUniformLocation(program, name)]));
     gl.useProgram(program);
     gl.uniform1i(this.uniforms.uIrradianceMap, 1);
@@ -1955,7 +1955,7 @@ export class WebGL2Backend {
       const material=batch.material;
       const color=material.color||[1,1,1];
       gl.uniform4f(this.uniforms.uBaseColor,color[0],color[1],color[2],material.opacity??1);
-      gl.uniform4f(this.uniforms.uMaterial,material.metalness||0,material.roughness??0.72,0,material.unlit?1:0);
+      const materialOptics=resolveMaterialOptics(material);\n      gl.uniform4f(this.uniforms.uMaterial,material.metalness||0,material.roughness??0.72,materialOptics.modelCode,material.unlit?1:0);
       const emissive=material.emissiveColor||[0,0,0];
       gl.uniform4f(this.uniforms.uEmissive,emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0);
       gl.uniform4f(this.uniforms.uSurface,material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,
@@ -1963,14 +1963,14 @@ export class WebGL2Backend {
       const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
       gl.uniform4f(this.uniforms.uWaterOptics,
         Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),
-        Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+        Math.max(0,Number(absorption[2])||0),materialOptics.transmission);\n      gl.uniform1f(this.uniforms.uMaterialIor,materialOptics.ior);
       gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
       const probe=scene.reflectionProbe;
       gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
       gl.uniform1f(this.uniforms.uPlanarReflectionWeight,0);
-      gl.uniform4f(this.uniforms.uWeather,weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,weather.windX||0);
+      gl.uniform4f(this.uniforms.uWeather,weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,materialOptics.anisotropy);
       const textureArray=this.getMaterialMapArray(material);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY,textureArray.texture);
@@ -2118,20 +2118,20 @@ export class WebGL2Backend {
       const material = batch.material;
       const color = material.color || [1, 1, 1];
       gl.uniform4f(this.uniforms.uBaseColor, color[0], color[1], color[2], material.opacity ?? 1);
-      gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, 0, material.unlit ? 1 : 0);
+      const materialOptics=resolveMaterialOptics(material);\n      gl.uniform4f(this.uniforms.uMaterial, material.metalness || 0, material.roughness ?? 0.72, materialOptics.modelCode, material.unlit ? 1 : 0);
       const emissive = material.emissiveColor || [0,0,0];
       gl.uniform4f(this.uniforms.uEmissive, emissive[0], emissive[1], emissive[2], material.emissiveIntensity || 0);
       gl.uniform4f(this.uniforms.uSurface, material.wetness || 0, material.puddleStrength || 0, material.rippleStrength || 0, Math.max(0,Math.min(1,material.reflectionProbeWeight??1)));
       gl.uniform1f(this.uniforms.uPlanarReflectionWeight,scene.planarReflection?.enabled?Math.max(0,Math.min(1,material.planarReflectionWeight??0))*scene.planarReflection.weight:0);
       const absorption=material.waterAbsorptionColor||[0.12,0.045,0.018];
-      gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),Math.max(0,Math.min(1,material.transmission??1)));
+      gl.uniform4f(this.uniforms.uWaterOptics,Math.max(0,Number(absorption[0])||0),Math.max(0,Number(absorption[1])||0),Math.max(0,Number(absorption[2])||0),materialOptics.transmission);\n      gl.uniform1f(this.uniforms.uMaterialIor,materialOptics.ior);
       gl.uniform1f(this.uniforms.uWaterDroplet,material.waterDroplet?1:0);
       const probe=scene.reflectionProbe;
       gl.uniform4f(this.uniforms.uReflectionProbePosition,probe?.position[0]??0,probe?.position[1]??0,probe?.position[2]??0,probe?.intensity??0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMin,probe?.boundsMin[0]??0,probe?.boundsMin[1]??0,probe?.boundsMin[2]??0,probe?1:0);
       gl.uniform4f(this.uniforms.uReflectionProbeBoundsMax,probe?.boundsMax[0]??0,probe?.boundsMax[1]??0,probe?.boundsMax[2]??0,probe?.fadeDistance??1);
       const weather = scene.weather || {};
-      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, weather.windX || 0);
+      gl.uniform4f(this.uniforms.uWeather, weather.timeSeconds || 0, weather.rainIntensity || 0, weather.surfaceWetness || 0, materialOptics.anisotropy);
       const textureArray=this.getMaterialMapArray(material);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY,textureArray.texture);
