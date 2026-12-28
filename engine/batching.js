@@ -34,7 +34,13 @@ function materialKey(object) {
     Number(object.emissiveIntensity || 0).toPrecision(7),
     Number(object.wetness || 0).toPrecision(7),
     Number(object.puddleStrength || 0).toPrecision(7),
-    Number(object.rippleStrength || 0).toPrecision(7)
+    Number(object.rippleStrength || 0).toPrecision(7),
+    object.surfaceModel||"standard",
+    Number(object.ior??(object.waterDroplet?1.333:1.5)).toPrecision(7),
+    Number(object.transmission??(object.waterDroplet?1:0)).toPrecision(7),
+    Number(object.anisotropy??(object.surfaceModel==="wood"?0.72:0)).toPrecision(7),
+    (object.waterAbsorptionColor||[0.12,0.045,0.018]).map(value=>Number(value).toPrecision(7)).join(","),
+    Number(object.reflectionProbeWeight??1).toPrecision(7)
   ].join("|");
 }
 
