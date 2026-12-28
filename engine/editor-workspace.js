@@ -1236,11 +1236,15 @@ export function initializeEditorWorkspace(root = document) {
       engine.scene.planarReflection.waterSurfaceId!==object.webIDEId)return;
     updateWorldTransforms(engine.scene.objects);
     const position=getWorldPosition(object)||object.position||[0,0,0];
-    const height=Number(position[1])||0;
+    const rawNormal=getWorldAxis(object,1)||[0,1,0];
+    const normalLength=Math.hypot(rawNormal[0],rawNormal[1],rawNormal[2]);
+    if(!Number.isFinite(normalLength)||normalLength<1e-8)return;
+    const normal=rawNormal.map(value=>value/normalLength);
+    const planeOffset=-(normal[0]*position[0]+normal[1]*position[1]+normal[2]*position[2]);
     const current=engine.scene.planarReflection.plane;
-    if(current&&Math.abs(current[3]+height)<1e-5)return;
+    if(current&&current.length===4&&current.every((value,index)=>Math.abs(value-[...normal,planeOffset][index])<1e-5))return;
     const weight=engine.scene.planarReflection.weight??1;
-    engine.setPlanarReflection({enabled:true,plane:[0,1,0,-height],weight});
+    engine.setPlanarReflection({enabled:true,plane:[...normal,planeOffset],weight});
     engine.scene.planarReflection.waterSurfaceId=object.webIDEId;
   }
 
@@ -1290,7 +1294,11 @@ export function initializeEditorWorkspace(root = document) {
           if(engine&&!engine.scene.planarReflection){
             updateWorldTransforms(engine.scene.objects);
             const position=getWorldPosition(selectedObject)||selectedObject.position||[0,0,0];
-            engine.setPlanarReflection({enabled:true,plane:[0,1,0,-(Number(position[1])||0)],weight:1});
+            const rawNormal=getWorldAxis(selectedObject,1)||[0,1,0];
+            const normalLength=Math.hypot(rawNormal[0],rawNormal[1],rawNormal[2])||1;
+            const normal=rawNormal.map(value=>value/normalLength);
+            const planeOffset=-(normal[0]*position[0]+normal[1]*position[1]+normal[2]*position[2]);
+            engine.setPlanarReflection({enabled:true,plane:[...normal,planeOffset],weight:1});
             engine.scene.planarReflection.waterSurfaceId=selectedObject.webIDEId;
           }
         }
