@@ -637,6 +637,22 @@ vec3 sampleFoggedColor(vec2 uv) {
   vec4 volume=texture(uFroxelVolume,vec3(safeUv,z));
   return sampleColor(safeUv)*volume.a+volume.rgb;
 }
+float ssrHash21(vec2 point){
+  return fract(sin(dot(point,vec2(127.1,311.7)))*43758.5453);
+}
+vec3 sampleGgxReflection(vec3 normal,vec3 viewDirection,float roughness,vec2 seed){
+  if(roughness<=0.045)return normalize(reflect(-viewDirection,normal));
+  float alpha=max(roughness*roughness,0.002);
+  float alphaSquared=alpha*alpha;
+  float phi=6.28318530718*seed.x;
+  float cosTheta=sqrt((1.0-seed.y)/max(1.0+(alphaSquared-1.0)*seed.y,0.0001));
+  float sinTheta=sqrt(max(0.0,1.0-cosTheta*cosTheta));
+  vec3 helper=abs(normal.y)>0.999?vec3(1.0,0.0,0.0):vec3(0.0,1.0,0.0);
+  vec3 tangent=normalize(cross(helper,normal));
+  vec3 bitangent=cross(normal,tangent);
+  vec3 halfVector=normalize(tangent*(cos(phi)*sinTheta)+bitangent*(sin(phi)*sinTheta)+normal*cosTheta);
+  return normalize(reflect(-viewDirection,halfVector));
+}
 vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
   if(direction.z>=-0.015||roughness>=0.88) return vec4(0.0);
   float previousT=0.08;
@@ -694,8 +710,21 @@ vec4 traceSSR(vec2 sourceUv,vec3 origin,vec3 direction,float roughness) {
     }
   }
   if(!hit) return vec4(0.0);
+  ivec2 hitCoord=clamp(ivec2(hitUv*uResolution),ivec2(0),ivec2(uResolution)-1);
+  float hitRawDepth=texelFetch(uDepthTexture,hitCoord,0).r;
+  if(hitRawDepth>=0.999999)return vec4(0.0);
+  vec3 reconstructedHit=reconstructViewPosition(hitUv,hitRawDepth);
+  vec3 rayHit=origin+direction*hitT;
+  float positionError=length(reconstructedHit-rayHit);
+  float positionTolerance=max(0.08,-rayHit.z*0.012)*1.5;
+  if(positionError>positionTolerance)return vec4(0.0);
+  vec4 hitNormalData=texelFetch(uNormalTexture,hitCoord,0);
+  vec3 hitNormal=decodeOctahedral(hitNormalData.xy);
+  float hitFacing=dot(hitNormal,-direction);
+  if(hitFacing<=0.01)return vec4(0.0);
   float edge=min(min(hitUv.x,1.0-hitUv.x),min(hitUv.y,1.0-hitUv.y));
-  float confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*(1.0-smoothstep(0.45,0.88,roughness))*0.88;
+  float confidence=smoothstep(0.015,0.12,edge)*(1.0-smoothstep(16.0,34.0,hitT))*
+    (1.0-smoothstep(0.45,0.88,roughness))*smoothstep(0.01,0.28,hitFacing)*0.88;
   return vec4(sampleFoggedColor(hitUv),confidence);
 }
 void main() {
@@ -716,8 +745,11 @@ void main() {
   if(rawDepth<0.999999&&roughness<0.88) {
     currentViewPosition=reconstructViewPosition(vUv,rawDepth);
     currentViewNormal=decodeOctahedral(normalData.xy);
+    vec2 ssrPixel=floor(vUv*uResolution);
+    vec2 ssrSeed=vec2(ssrHash21(ssrPixel),ssrHash21(ssrPixel+vec2(19.19,73.73)));
+    vec3 ssrDirection=sampleGgxReflection(currentViewNormal,normalize(-currentViewPosition),roughness,ssrSeed);
     temporalReflection=traceSSR(vUv,currentViewPosition+currentViewNormal*0.035,
-      reflect(normalize(currentViewPosition),currentViewNormal),roughness);
+      ssrDirection,roughness);
     if(uHistoryValid==1){
       vec4 worldPosition=uInverseViewMatrix*vec4(currentViewPosition,1.0);
       vec4 previousClip=uPreviousViewProjectionMatrix*worldPosition;
