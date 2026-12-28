@@ -573,8 +573,11 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   let baseRoughness=clamp(uniforms.material.y*metallicRoughnessMap.g,0.045,1.0);
   let geometricNormal=normalize(input.worldNormal);
   let groundMask=smoothstep(0.88,0.995,max(geometricNormal.y,0.0));
-  let puddleField=puddleNoise(input.worldPosition.xz*0.22);
-  let puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
+  var puddleMask=0.0;
+  if(uniforms.surfaceParams.y>0.001&&groundMask>0.001&&max(uniforms.weatherParams.y,uniforms.weatherParams.z)>0.001){
+    let puddleField=puddleNoise(input.worldPosition.xz*0.22);
+    puddleMask=smoothstep(0.57,0.79,puddleField)*uniforms.surfaceParams.y*groundMask*max(uniforms.weatherParams.y,uniforms.weatherParams.z);
+  }
   let wetness=clamp(uniforms.surfaceParams.x*uniforms.weatherParams.z+puddleMask,0.0,1.0);
   baseColor=vec4<f32>(baseColor.rgb*(1.0-wetness*0.24),baseColor.a);
   let waterFilm=clamp(max(wetness,uniforms.waterParams.x),0.0,1.0);
@@ -582,36 +585,37 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
   var roughness=filmRoughness+select(0.0,(1.0-smoothstep(0.15,0.85,0.5+0.5*sin(input.uv.y*520.0)))*0.055,woodModel);
   let materialAnisotropy=select(0.0,clamp(uniforms.weatherParams.w,0.0,0.95),woodModel);
   let pbrBaseColor=select(baseColor.rgb,vec3<f32>(0.0),glassModel);
-  // Three traveling wave fields with distinct directions and wavelengths.
-  // Analytic derivatives perturb the normal without finite-difference texture reads.
-  let ripplePosition=input.worldPosition.xz;
-  let rippleTime=uniforms.weatherParams.x;
-  let waveA=dot(ripplePosition,normalize(vec2<f32>(0.83,0.56)))*8.2-rippleTime*4.6;
-  let waveB=dot(ripplePosition,normalize(vec2<f32>(-0.42,0.91)))*13.7-rippleTime*6.1;
-  let waveC=dot(ripplePosition,normalize(vec2<f32>(0.97,-0.24)))*21.3-rippleTime*8.4;
-  let waveSlopeA=cos(waveA)*0.010;
-  let waveSlopeB=cos(waveB)*0.006;
-  let waveSlopeC=cos(waveC)*0.003;
-  let rippleStrength=puddleMask*uniforms.surfaceParams.z*waterFilm;
-  let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
-    normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
-    normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
-  let waterUv=fract(input.worldPosition.xz/WATER_WORLD_SIZE+vec2<f32>(0.5));
-  let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(f32(WATER_FIELD_SIZE),f32(WATER_FIELD_SIZE))));
-  let waterLeft=waterFieldAt(waterPixel+vec2<i32>(-1,0));
-  let waterRight=waterFieldAt(waterPixel+vec2<i32>(1,0));
-  let waterDown=waterFieldAt(waterPixel+vec2<i32>(0,-1));
-  let waterUp=waterFieldAt(waterPixel+vec2<i32>(0,1));
-  let simulatedWaterGradient=vec2<f32>(waterRight-waterLeft,waterUp-waterDown)*2.0;
-  let foamField=textureLoad(waterFoamField,waterPixel,0).r;
-  let foamMask=clamp(foamField*waterFilm,0.0,1.0);
-  baseColor=vec4<f32>(mix(baseColor.rgb,vec3<f32>(0.82,0.9,0.95),foamMask*0.72),baseColor.a);
-  roughness=mix(roughness,0.86,foamMask*0.82);
-  n=normalize(n+vec3<f32>(
-    rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,
-    0.0,
-    rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength
-  ));
+  var foamMask=0.0;
+  if(waterFilm>0.001&&(uniforms.surfaceParams.z>0.001||puddleMask>0.001)){
+    let ripplePosition=input.worldPosition.xz;
+    let rippleTime=uniforms.weatherParams.x;
+    let waveA=dot(ripplePosition,normalize(vec2<f32>(0.83,0.56)))*8.2-rippleTime*4.6;
+    let waveB=dot(ripplePosition,normalize(vec2<f32>(-0.42,0.91)))*13.7-rippleTime*6.1;
+    let waveC=dot(ripplePosition,normalize(vec2<f32>(0.97,-0.24)))*21.3-rippleTime*8.4;
+    let waveSlopeA=cos(waveA)*0.010;
+    let waveSlopeB=cos(waveB)*0.006;
+    let waveSlopeC=cos(waveC)*0.003;
+    let rippleStrength=puddleMask*uniforms.surfaceParams.z*waterFilm;
+    let rippleGradient=normalize(vec2<f32>(0.83,0.56))*waveSlopeA+
+      normalize(vec2<f32>(-0.42,0.91))*waveSlopeB+
+      normalize(vec2<f32>(0.97,-0.24))*waveSlopeC;
+    let waterUv=fract(input.worldPosition.xz/WATER_WORLD_SIZE+vec2<f32>(0.5));
+    let waterPixel=vec2<i32>(floor(waterUv*vec2<f32>(f32(WATER_FIELD_SIZE),f32(WATER_FIELD_SIZE))));
+    let waterLeft=waterFieldAt(waterPixel+vec2<i32>(-1,0));
+    let waterRight=waterFieldAt(waterPixel+vec2<i32>(1,0));
+    let waterDown=waterFieldAt(waterPixel+vec2<i32>(0,-1));
+    let waterUp=waterFieldAt(waterPixel+vec2<i32>(0,1));
+    let simulatedWaterGradient=vec2<f32>(waterRight-waterLeft,waterUp-waterDown)*2.0;
+    let foamField=textureLoad(waterFoamField,waterPixel,0).r;
+    foamMask=clamp(foamField*waterFilm,0.0,1.0);
+    baseColor=vec4<f32>(mix(baseColor.rgb,vec3<f32>(0.82,0.9,0.95),foamMask*0.72),baseColor.a);
+    roughness=mix(roughness,0.86,foamMask*0.82);
+    n=normalize(n+vec3<f32>(
+      rippleGradient.x*rippleStrength-simulatedWaterGradient.x*rippleStrength,
+      0.0,
+      rippleGradient.y*rippleStrength-simulatedWaterGradient.y*rippleStrength
+    ));
+  }
   let v=normalize(uniforms.cameraPosition.xyz-input.worldPosition);
   let l=normalize(-uniforms.lightDirection.xyz);
   let direct=evaluatePbrDirect(n,v,l,pbrBaseColor,metallic,roughness,vec3<f32>(3.2),woodTangent,materialAnisotropy)*shadowVisibility(input,n,l);
