@@ -121,7 +121,9 @@ test("scene persistence round-trips wood, glass and water optics and reflection 
   const water=object("Water","water");
   Object.assign(water,{surfaceModel:"water",metalness:0,roughness:0.045,ior:1.333,transmission:1,
     waterAbsorptionColor:[0.12,0.045,0.018],rippleStrength:1,planarReflectionWeight:1});
-  const restored=deserializeScene(serializeScene({objects:[wood,glass,water]}));
+  const restored=deserializeScene(serializeScene({objects:[wood,glass,water],planarReflection:{
+    enabled:true,plane:[0,1,0,-2.5],weight:0.9,waterSurfaceId:"water"
+  }}));
   assert.deepEqual(restored.map(item=>item.surfaceModel),["wood","glass","water"]);
   assert.equal(restored[0].anisotropy,0.78);
   assert.equal(restored[1].ior,1.52);
@@ -130,4 +132,7 @@ test("scene persistence round-trips wood, glass and water optics and reflection 
   assert.equal(restored[1].planarReflectionWeight,0.85);
   assert.deepEqual(restored[2].waterAbsorptionColor,[0.12,0.045,0.018]);
   assert.equal(restored[2].planarReflectionWeight,1);
+  assert.deepEqual(restored.sceneSettings.planarReflection,{
+    enabled:true,plane:[0,1,0,-2.5],weight:0.9,waterSurfaceId:"water"
+  });
 });
