@@ -111,3 +111,23 @@ test("scene persistence restores skinned vertex data, joint links and animation 
   assert.equal(restored.sceneAnimations.length,1);
   assert.equal(restored.sceneAnimations[0].channels[0].targetObject,restoredMesh);
 });
+
+test("scene persistence round-trips wood, glass and water optics and reflection settings",()=>{
+  const wood=object("Wood","wood");
+  Object.assign(wood,{surfaceModel:"wood",metalness:0,roughness:0.48,anisotropy:0.78,ior:1.5,transmission:0,wetness:0.25});
+  const glass=object("Glass","glass");
+  Object.assign(glass,{surfaceModel:"glass",metalness:0,roughness:0.08,ior:1.52,transmission:0.96,
+    waterAbsorptionColor:[0.04,0.015,0.008],planarReflectionWeight:0.85});
+  const water=object("Water","water");
+  Object.assign(water,{surfaceModel:"water",metalness:0,roughness:0.045,ior:1.333,transmission:1,
+    waterAbsorptionColor:[0.12,0.045,0.018],rippleStrength:1,planarReflectionWeight:1});
+  const restored=deserializeScene(serializeScene({objects:[wood,glass,water]}));
+  assert.deepEqual(restored.map(item=>item.surfaceModel),["wood","glass","water"]);
+  assert.equal(restored[0].anisotropy,0.78);
+  assert.equal(restored[1].ior,1.52);
+  assert.equal(restored[1].transmission,0.96);
+  assert.deepEqual(restored[1].waterAbsorptionColor,[0.04,0.015,0.008]);
+  assert.equal(restored[1].planarReflectionWeight,0.85);
+  assert.deepEqual(restored[2].waterAbsorptionColor,[0.12,0.045,0.018]);
+  assert.equal(restored[2].planarReflectionWeight,1);
+});
