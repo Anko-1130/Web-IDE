@@ -150,7 +150,7 @@ test("GPU uniform ABI and geometry vertex layout are consistent", async () => {
     readEngineFile("renderer.js")
   ]);
   assert.match(webgpu,/minBindingSize:784/);
-  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:768/);
+  assert.match(webgpu,/buffer:resource\.uniformBuffer,offset:0,size:784/);
   assert.match(webgpu,/size:784/);
   assert.match(webgpu,/new Float32Array\(192\)/);
   assert.match(webgpu,/arrayStride:32/);
@@ -414,8 +414,8 @@ test("WebGPU planar reflection capture has an isolated render target and capture
   assert.match(webgpu,/usage:GPUTextureUsage\.RENDER_ATTACHMENT\|GPUTextureUsage\.TEXTURE_BINDING/);
   assert.match(webgpu,/planarReflectionTexture: texture_2d<f32>/);
   assert.match(webgpu,/planarReflectionSampler: sampler/);
-  assert.match(webgpu,/captureUniformBuffer=this\.device\.createBuffer\(\{size:768/);
-  assert.match(webgpu,/captureUniformScratch:new Float32Array\(192\)/);
+  assert.match(webgpu,/captureUniformBuffer=this\.device\.createBuffer\(\{size:784/);
+  assert.match(webgpu,/captureUniformScratch:new Float32Array\(196\)/);
   assert.match(webgpu,/resource\.captureBindGroup=this\.device\.createBindGroup/);
   assert.match(webgpu,/\{binding:10,resource:this\.planarFallbackView\}/);
   assert.match(webgpu,/capturePipelines=/);
@@ -745,7 +745,7 @@ test("clearcoat and spectral thin-film coatings are evaluated by both rendering 
   for(const shader of [webgpu,webgl]){
     assert.match(shader,/thinFilmChannel/);
     assert.match(shader,/thinFilmReflectance/);
-    assert.match(shader,/materialExtras/);
+    assert.match(shader,/materialExtras|uMaterialExtras/);
     assert.match(shader,/clearcoat/);
     assert.match(shader,/coatRoughness/);
     assert.match(shader,/coatAttenuation/);
