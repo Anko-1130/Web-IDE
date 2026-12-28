@@ -2001,7 +2001,7 @@ export class WebGL2Backend {
 
     const weather=scene.weather||{};
     for(const batch of colorBatches){
-      if(batch.transparent) continue;
+      if(batch.transparent||batch.material?.surfaceModel==="water") continue;
       const resource=this.getResource(batch.geometry);
       this.uploadInstances(resource,batch.instanceData.subarray(0,batch.instanceCount*32));
       const material=batch.material;
