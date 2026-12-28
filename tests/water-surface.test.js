@@ -19,6 +19,7 @@ test("water field uses deterministic, periodic shallow-water propagation",()=>{
   assert.ok(a.height.some(value=>value!==0));
   assert.ok(a.height.some(value=>Math.abs(value)>1e-6));
   assert.ok(a.energy()>0);
+  assert.ok(Math.abs(a.energy()-a.cachedEnergy)<1e-8*Math.max(1,a.energy()));
   assert.equal(a.getHeightAt(-16,0),a.getHeightAt(16,0));
 });
 
@@ -73,6 +74,7 @@ test("height sampling is periodic, bilinear and clear resets all solver state",(
   assert.equal(sim.height.length,sim.size*sim.size);
   assert.equal(sim.getHeightAt(0,0),0);
   assert.equal(sim.totalImpacts,0);
+  assert.equal(sim.cachedEnergy,0);
   assert.equal(sim.foam.some(value=>value!==0),false);
   assert.equal(sim.pendingSplashEvents.length,0);
   assert.equal(sim.elapsed,0);
@@ -125,4 +127,16 @@ test("water wind rejects unbounded finite values to protect periodic backtracing
   const sim=create();
   assert.throws(()=>sim.update(1/60,{windX:1e12}),/within the rain system range/);
   assert.throws(()=>sim.update(1/60,{windZ:-19}),/within the rain system range/);
+});
+
+test("water update returns cached field energy without rescanning the full field",()=>{
+  const sim=create();
+  sim.addImpact(1,-2,-0.8,0.4);
+  const before=sim.energy();
+  const state=sim.update(1/60,{rainIntensity:0});
+  assert.ok(Math.abs(state.activeEnergy-sim.energy())<1e-8*Math.max(1,sim.energy()));
+  assert.ok(state.activeEnergy>0);
+  sim.clear();
+  assert.equal(sim.energy(),0);
+  assert.equal(sim.cachedEnergy,0);
 });
