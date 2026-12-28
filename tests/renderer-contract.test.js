@@ -724,6 +724,9 @@ test("both native shaders provide separate wood anisotropy, glass and water diel
     assert.match(source,/glassAbsorption/);
     assert.match(source,/groundMask=.*geometricNormal/);
     assert.match(source,/planarRadiance\*environmentFresnel/);
+    assert.match(source,/woodHeight/);
+    assert.match(source,/woodGradient/);
+    assert.match(source,/materialAnisotropy=clamp/);
   }
 });
 
