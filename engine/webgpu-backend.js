@@ -140,6 +140,35 @@ fn dielectricF0()->f32{
   let ratio=(ior-1.0)/(ior+1.0);
   return ratio*ratio;
 }
+fn thinFilmChannel(cosIncident:f32,thicknessNm:f32,filmIor:f32,substrateIor:f32,wavelengthNm:f32)->f32{
+  let c=clamp(cosIncident,0.0,1.0);
+  let sinFilmSquared=(1.0-c*c)/(filmIor*filmIor);
+  if(sinFilmSquared>=1.0){return 1.0;}
+  let cosFilm=sqrt(max(0.0,1.0-sinFilmSquared));
+  let sinSubstrateSquared=(1.0-c*c)/(substrateIor*substrateIor);
+  if(sinSubstrateSquared>=1.0){return 1.0;}
+  let cosSubstrate=sqrt(max(0.0,1.0-sinSubstrateSquared));
+  let rs01=(c-filmIor*cosFilm)/(c+filmIor*cosFilm);
+  let rp01=(filmIor*c-cosFilm)/(filmIor*c+cosFilm);
+  let rs12=(filmIor*cosFilm-substrateIor*cosSubstrate)/(filmIor*cosFilm+substrateIor*cosSubstrate);
+  let rp12=(substrateIor*cosFilm-filmIor*cosSubstrate)/(substrateIor*cosFilm+filmIor*cosSubstrate);
+  let phase=4.0*PI*filmIor*thicknessNm*cosFilm/wavelengthNm;
+  let phaseCos=cos(phase);
+  let productS=rs01*rs12;
+  let productP=rp01*rp12;
+  let intensityS=(rs01*rs01+rs12*rs12+2.0*productS*phaseCos)/
+    max(1.0+2.0*productS*phaseCos+productS*productS,0.000001);
+  let intensityP=(rp01*rp01+rp12*rp12+2.0*productP*phaseCos)/
+    max(1.0+2.0*productP*phaseCos+productP*productP,0.000001);
+  return clamp(0.5*(intensityS+intensityP),0.0,1.0);
+}
+fn thinFilmReflectance(cosIncident:f32,filmIor:f32,substrateIor:f32,thicknessNm:f32)->vec3<f32>{
+  return vec3<f32>(
+    thinFilmChannel(cosIncident,thicknessNm,filmIor,substrateIor,650.0),
+    thinFilmChannel(cosIncident,thicknessNm,filmIor,substrateIor,510.0),
+    thinFilmChannel(cosIncident,thicknessNm,filmIor,substrateIor,475.0)
+  );
+}
 fn fresnelSchlick(cosine:f32,f0:vec3<f32>)->vec3<f32> {
   return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);
 }
@@ -236,7 +265,24 @@ fn evaluatePbrDirect(n:vec3<f32>,v:vec3<f32>,l:vec3<f32>,baseColor:vec3<f32>,met
   let fAverage=f0+(vec3<f32>(1.0)-f0)/21.0;
   let fMultiple=fAverage*fAverage*eLoss/max(vec3<f32>(1.0)-fAverage*(1.0-eAverage),vec3<f32>(0.0001));
   let multipleScatter=(vec3<f32>(1.0)-eView)*(vec3<f32>(1.0)-eLight)*fMultiple/(3.14159265*eLoss);
-  return (kd*baseColor/3.14159265+specular+multipleScatter)*radiance*ndl;
+  var baseBrdf=kd*baseColor/3.14159265+specular+multipleScatter;
+  let clearcoat=clamp(uniforms.materialExtras.x,0.0,1.0);
+  if(clearcoat>0.001){
+    let coatRoughness=clamp(uniforms.materialExtras.y,0.045,1.0);
+    let filmThickness=clamp(uniforms.materialExtras.z,0.0,2000.0);
+    let cosCoat=max(dot(h,v),0.0);
+    var coatF=fresnelSchlick(cosCoat,vec3<f32>(0.04));
+    if(filmThickness>0.001){
+      let substrateIor=select(clamp(uniforms.waterParams.w,1.0001,2.5),2.5,metallic>0.001);
+      coatF=thinFilmReflectance(cosCoat,1.38,substrateIor,filmThickness);
+    }
+    let coatD=distributionGGX(n,h,coatRoughness);
+    let coatG=geometrySmith(n,v,l,coatRoughness);
+    let coatSpecular=coatD*coatG*coatF*clearcoat;
+    let coatAttenuation=vec3<f32>(1.0)-coatF*clearcoat;
+    baseBrdf=baseBrdf*coatAttenuation*coatAttenuation+coatSpecular;
+  }
+  return baseBrdf*radiance*ndl;
 }
 fn sampleCascade(lightPosition:vec4<f32>,layer:i32,n:vec3<f32>,l:vec3<f32>)->f32 {
   let ndc=lightPosition.xyz/lightPosition.w;
