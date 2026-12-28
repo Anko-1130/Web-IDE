@@ -220,8 +220,9 @@ test("material batching separates distinct optical models and reuses identical w
   const woodB={...common,surfaceModel:"wood",anisotropy:0.72,ior:1.5,transmission:0};
   const glass={...common,surfaceModel:"glass",anisotropy:0,ior:1.52,transmission:0.96};
   const water={...common,surfaceModel:"water",anisotropy:0,ior:1.333,transmission:1};
+  const metal={...common,surfaceModel:"metal",metalness:1,anisotropy:0.2,ior:1.5,transmission:0};
   const batcher=new RenderBatcher();
-  const result=batcher.build([woodA,woodB,glass,water],1,[0,0,8],[woodA,woodB,glass,water]);
-  assert.equal(result.colorBatches.length,3);
+  const result=batcher.build([woodA,woodB,glass,water,metal],1,[0,0,8],[woodA,woodB,glass,water,metal]);
+  assert.equal(result.colorBatches.length,4);
   assert.equal(result.colorBatches.find(batch=>batch.instanceCount===2).material,woodA);
 });
