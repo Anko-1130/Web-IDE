@@ -606,11 +606,26 @@ uniform vec4 uPostParams;
 uniform vec4 uLensParams;
 uniform float uFocusDistance;
 uniform float uExposure;
+uniform vec4 uColorLift;
+uniform vec4 uColorGamma;
+uniform vec4 uColorGain;
 uniform mat4 uInverseProjectionMatrix;
 uniform mat4 uProjectionMatrix;
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 outHistory;
 layout(location=2) out float outHistoryDepth;
+vec3 applyColorGrading(vec3 inputColor){
+  vec3 graded=max(inputColor+uColorLift.rgb,vec3(0.0));
+  graded=pow(graded,vec3(1.0)/max(uColorGamma.rgb,vec3(0.1)));
+  graded*=max(uColorGain.rgb,vec3(0.0));
+  float luminance=dot(graded,vec3(0.2126,0.7152,0.0722));
+  graded=mix(vec3(luminance),graded,clamp(uColorLift.a,0.0,2.0));
+  graded=(graded-vec3(0.18))*clamp(uColorGamma.a,0.0,2.0)+vec3(0.18);
+  float temperature=clamp(uColorGain.a,-1.0,1.0);
+  graded.r*=1.0+max(temperature,0.0)*0.08;
+  graded.b*=1.0+max(-temperature,0.0)*0.08;
+  return max(graded,vec3(0.0));
+}
 vec3 aces(vec3 x) {
   const float a=2.51,b=0.03,c=2.43,d=0.59,e=0.14;
   return clamp((x*(a*x+b))/(x*(c*x+d)+e),0.0,1.0);
@@ -841,7 +856,7 @@ void main() {
   float blurAmount=clamp((focusDelta-uLensParams.w)/max(uLensParams.w,0.001),0.0,1.0)*uPostParams.z;
   vec3 blurred=sampleFoggedColor(vUv+texel*vec2(2.0,0.0))+sampleFoggedColor(vUv-texel*vec2(2.0,0.0))+sampleFoggedColor(vUv+texel*vec2(0.0,2.0))+sampleFoggedColor(vUv-texel*vec2(0.0,2.0));
   color=mix(color,blurred*0.25,blurAmount);
-  color=aces((color*ao+bloom)*max(uExposure,0.0001));
+  color=aces(applyColorGrading((color*ao+bloom)*max(uExposure,0.0001)));
   outColor=vec4(pow(color,vec3(1.0/2.2)),1.0);
   outHistory=temporalReflection;
   outHistoryDepth=rawDepth;
@@ -1050,7 +1065,7 @@ export class WebGL2Backend {
     gl.deleteShader(postVertex);
     gl.deleteShader(postFragment);
     if (!gl.getProgramParameter(this.postProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.postProgram) || "Post process pipeline link failed");
-    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uInverseProjectionMatrix","uProjectionMatrix","uFroxelVolume"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
+    this.postUniforms = Object.fromEntries(["uSceneTexture","uDepthTexture","uNormalTexture","uReflectionTexture","uOpticsTexture","uHiZTexture","uHiZMaxMip","uHiZScale","uHistoryTexture","uHistoryDepthTexture","uHistoryValid","uInverseViewMatrix","uPreviousViewProjectionMatrix","uResolution","uPostParams","uLensParams","uFocusDistance","uExposure","uColorLift","uColorGamma","uColorGain","uInverseProjectionMatrix","uProjectionMatrix","uFroxelVolume"].map(name=>[name,gl.getUniformLocation(this.postProgram,name)]));
     gl.useProgram(this.postProgram);
     gl.uniform1i(this.postUniforms.uSceneTexture,0);
     gl.uniform1i(this.postUniforms.uDepthTexture,1);
@@ -2311,6 +2326,11 @@ export class WebGL2Backend {
       this.postSettings.bloomRadius,this.postSettings.focusRange);
     gl.uniform1f(this.postUniforms.uFocusDistance,this.postSettings.focusDistance);
     gl.uniform1f(this.postUniforms.uExposure,this.postSettings.exposure??1.0);
+    const grading=this.postSettings.colorGrading||{};
+    const lift=grading.lift||[0,0,0],gamma=grading.gamma||[1,1,1],gain=grading.gain||[1,1,1];
+    gl.uniform4f(this.postUniforms.uColorLift,lift[0],lift[1],lift[2],grading.saturation??1);
+    gl.uniform4f(this.postUniforms.uColorGamma,gamma[0],gamma[1],gamma[2],grading.contrast??1);
+    gl.uniform4f(this.postUniforms.uColorGain,gain[0],gain[1],gain[2],grading.temperature??0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.historyFramebuffers[writeIndex]);
