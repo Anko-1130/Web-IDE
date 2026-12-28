@@ -10,6 +10,7 @@ import { TextureStreamManager } from "../engine/texture-streaming.js";
 import { WebGPUBackend } from "../engine/webgpu-backend.js";
 import { createDefaultScene } from "../engine/scene.js";
 import { getLTCTables } from "../engine/ltc-tables.js";
+import { getPostProcessSettings, normalizeColorGrading } from "../engine/post-processing.js";
 
 function makeHdr(width, height, pixels, rle = false) {
   const header = new TextEncoder().encode(
@@ -251,4 +252,24 @@ test("LTC amplitude texture also carries finite split-sum GGX BRDF scale and bia
   }
   assert.ok(halfToFloat(amplitude[(32*64+32)*4+2])>0,
     "the integrated specular scale term must not be an empty placeholder");
+});
+
+
+test("color grading defaults are neutral and all artist controls are bounded",()=>{
+  const defaults=normalizeColorGrading();
+  assert.deepEqual(defaults,{
+    lift:[0,0,0],gamma:[1,1,1],gain:[1,1,1],
+    saturation:1,contrast:1,temperature:0
+  });
+  const settings=normalizeColorGrading({
+    lift:[-5,0.25,5],gamma:[0,1,8],gain:[-1,2,8],
+    saturation:5,contrast:-1,temperature:3
+  });
+  assert.deepEqual(settings,{
+    lift:[-1,0.25,1],gamma:[0.1,1,4],gain:[0,2,4],
+    saturation:2,contrast:0,temperature:1
+  });
+  assert.throws(()=>normalizeColorGrading({lift:[0,NaN,0]}),/finite/);
+  assert.throws(()=>normalizeColorGrading({gamma:[1,1]}),/three components/);
+  assert.deepEqual(getPostProcessSettings().colorGrading,defaults);
 });
