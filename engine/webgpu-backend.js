@@ -729,7 +729,7 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
       ambient+=pbrBaseColor*diffuseEnvironmentWeight*cache.rgb*(cache.a/3.14159265);
     }
   }
-  let areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,pbrBaseColor,metallic,roughness);
+  var areaDirect=evaluateLtcAreaLights(n,v,input.worldPosition,pbrBaseColor,metallic,roughness);
   let boxProjection=boxProjectReflectionDirection(input.worldPosition,reflected);
   if(boxProjection.w>0.0&&uniforms.surfaceParams.w>0.0){
     let localProbeRadiance=textureSampleLevel(prefilteredMap,environmentSampler,normalize(boxProjection.xyz),roughness*uniforms.environmentParams.w).rgb;
@@ -753,6 +753,27 @@ fn fragmentMain(input:VertexOutput,@builtin(position) fragCoord:vec4<f32>)->Scen
         specularEnvironment=mix(specularEnvironment,planarRadiance*environmentFresnel*uniforms.environmentParams.y,planarWeight);
       }
     }
+  }
+  let clearcoatAmount=clamp(uniforms.materialExtras.x,0.0,1.0);
+  if(clearcoatAmount>0.001){
+    let coatRoughness=clamp(uniforms.materialExtras.y,0.045,1.0);
+    let filmThickness=clamp(uniforms.materialExtras.z,0.0,2000.0);
+    let cosCoat=max(dot(n,v),0.0);
+    var coatF=fresnelSchlick(cosCoat,vec3<f32>(0.04));
+    if(filmThickness>0.001){
+      let substrateIor=select(clamp(uniforms.waterParams.w,1.0001,2.5),2.5,metallic>0.001);
+      coatF=thinFilmReflectance(cosCoat,1.38,substrateIor,filmThickness);
+    }
+    let coatAttenuation=vec3<f32>(1.0)-coatF*clearcoatAmount;
+    areaDirect=areaDirect*coatAttenuation*coatAttenuation+
+      evaluateLtcAreaLights(n,v,input.worldPosition,vec3<f32>(0.0),0.0,coatRoughness)*coatF*clearcoatAmount/0.04;
+    ambient*=coatAttenuation*coatAttenuation;
+    var coatRadiance=mix(uniforms.environmentBottom.rgb,uniforms.environmentTop.rgb,clamp(reflected.y*0.5+0.5,0.0,1.0));
+    if(uniforms.environmentParams.z>0.5){
+      coatRadiance=textureSampleLevel(prefilteredMap,environmentSampler,reflected,coatRoughness*uniforms.environmentParams.w).rgb;
+    }
+    specularEnvironment=specularEnvironment*coatAttenuation*coatAttenuation+
+      coatRadiance*coatF*clearcoatAmount*uniforms.environmentParams.y;
   }
   var color=direct+localDirect+areaDirect+ambient+specularEnvironment+uniforms.emissive.rgb*uniforms.emissive.a*emissiveMap;
   // Froxel fog is composed in the depth-aware post pass.
