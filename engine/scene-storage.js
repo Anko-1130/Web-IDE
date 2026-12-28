@@ -142,7 +142,12 @@ export function serializeScene(scene) {
       environmentBottom: copyVector(scene.environmentBottom),
       fogColor: copyVector(scene.fogColor),
       fogDensity: Number.isFinite(scene.fogDensity) ? scene.fogDensity : 0,
-      environmentIntensity: Number.isFinite(scene.environmentIntensity) ? scene.environmentIntensity : 1
+      environmentIntensity: Number.isFinite(scene.environmentIntensity) ? scene.environmentIntensity : 1,
+      planarReflection:scene.planarReflection?{
+        enabled:scene.planarReflection.enabled!==false,
+        plane:copyVector(scene.planarReflection.plane,4),
+        weight:Number.isFinite(scene.planarReflection.weight)?scene.planarReflection.weight:1
+      }:null
     },
     objects
   };
@@ -247,6 +252,15 @@ export function deserializeScene(snapshot) {
   }
   sceneSettings.fogDensity = Number.isFinite(rawSettings.fogDensity) ? rawSettings.fogDensity : 0;
   sceneSettings.environmentIntensity = Number.isFinite(rawSettings.environmentIntensity) ? rawSettings.environmentIntensity : 1;
+  if(rawSettings.planarReflection){
+    const weight=Number(rawSettings.planarReflection.weight??1);
+    if(!Number.isFinite(weight)||weight<0||weight>1)throw new RangeError("Saved planar reflection weight is invalid.");
+    sceneSettings.planarReflection={
+      enabled:rawSettings.planarReflection.enabled!==false,
+      plane:copyVector(rawSettings.planarReflection.plane,4),
+      weight
+    };
+  }else sceneSettings.planarReflection=null;
   Object.defineProperty(objects, "sceneSettings", { value: sceneSettings, enumerable: false });
   const sceneAnimations=(snapshot.animations||[]).map(clip=>{
     if(!clip||typeof clip.name!=="string"||!Array.isArray(clip.channels)) throw new Error("Saved animation clip is invalid.");
