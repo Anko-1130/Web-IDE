@@ -2284,6 +2284,7 @@ export class WebGPUBackend {
     const color=material.color||[1,1,1];
     data.set([color[0],color[1],color[2],material.opacity??1],32);
     const textureId=material.baseColorMap?.id||material.baseColorMap||null;
+    const materialOptics=resolveMaterialOptics(material);
     data.set([material.metalness||0,material.roughness??0.72,material.unlit?1:0,materialOptics.modelCode],36);
     data.set([scene.lightDirection[0],scene.lightDirection[1],scene.lightDirection[2],0],40);
     data.set([cameraPosition[0],cameraPosition[1],cameraPosition[2],1],44);
@@ -2300,7 +2301,6 @@ export class WebGPUBackend {
     data.set([emissive[0],emissive[1],emissive[2],material.emissiveIntensity||0],120);
     data.set([material.wetness||0,material.puddleStrength||0,material.rippleStrength||0,Math.max(0,Math.min(1,material.reflectionProbeWeight??1))],124);
     const weather=scene.weather||{};
-    const materialOptics=resolveMaterialOptics(material);
     data.set([weather.timeSeconds||0,weather.rainIntensity||0,weather.surfaceWetness||0,materialOptics.anisotropy],128);
     const clusters=this.clusteredLighting;
     data.set([clusters.grid.tilesX,clusters.grid.tilesY,clusters.depthSlices,clusters.grid.tileSize],132);
