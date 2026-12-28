@@ -146,7 +146,8 @@ export function serializeScene(scene) {
       planarReflection:scene.planarReflection?{
         enabled:scene.planarReflection.enabled!==false,
         plane:copyVector(scene.planarReflection.plane,4),
-        weight:Number.isFinite(scene.planarReflection.weight)?scene.planarReflection.weight:1
+        weight:Number.isFinite(scene.planarReflection.weight)?scene.planarReflection.weight:1,
+        waterSurfaceId:typeof scene.planarReflection.waterSurfaceId==="string"?scene.planarReflection.waterSurfaceId:null
       }:null
     },
     objects
@@ -258,7 +259,8 @@ export function deserializeScene(snapshot) {
     sceneSettings.planarReflection={
       enabled:rawSettings.planarReflection.enabled!==false,
       plane:copyVector(rawSettings.planarReflection.plane,4),
-      weight
+      weight,
+      waterSurfaceId:typeof rawSettings.planarReflection.waterSurfaceId==="string"?rawSettings.planarReflection.waterSurfaceId:null
     };
   }else sceneSettings.planarReflection=null;
   Object.defineProperty(objects, "sceneSettings", { value: sceneSettings, enumerable: false });
