@@ -10,7 +10,7 @@ import { TextureStreamManager } from "../engine/texture-streaming.js";
 import { WebGPUBackend } from "../engine/webgpu-backend.js";
 import { createDefaultScene } from "../engine/scene.js";
 import { getLTCTables } from "../engine/ltc-tables.js";
-import { getPostProcessSettings, normalizeColorGrading } from "../engine/post-processing.js";
+import { normalizeColorGrading } from "../engine/post-processing.js";
 
 function makeHdr(width, height, pixels, rle = false) {
   const header = new TextEncoder().encode(
